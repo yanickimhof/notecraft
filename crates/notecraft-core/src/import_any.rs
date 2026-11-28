@@ -272,7 +272,10 @@ fn links(line: &str, files: &BTreeMap<String, PathBuf>) -> String {
                     if image {
                         out.push_str(&format!("\n\n![]({enc})\n\n"));
                     } else {
-                        out.push_str(&format!("\n\n[📎 {}]({enc})\n\n", p.file_name().unwrap().to_string_lossy()));
+                        out.push_str(&format!(
+                            "\n\n[📎 {}]({enc})\n\n",
+                            p.file_name().unwrap_or_default().to_string_lossy()
+                        ));
                     }
                 }
                 None => out.push_str(&format!("`missing file: {page}`")),
@@ -733,7 +736,7 @@ pub fn import_any(ws: &mut Workspace, path: &Path, parent: Option<&str>) -> Resu
                 let wrapper = scratch.0.join(&name);
                 fs::create_dir_all(&wrapper)?;
                 let mut count = 0;
-                copy_tree(path, &wrapper.join(path.file_name().unwrap()), 0, &mut count)?;
+                copy_tree(path, &wrapper.join(path.file_name().unwrap_or_default()), 0, &mut count)?;
                 import_markdown_folder_with(ws, &wrapper, parent, &|t, _| t.to_string())?
             }
             _ => import_folder(ws, path, parent, &name, source)?,

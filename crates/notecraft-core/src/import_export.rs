@@ -129,7 +129,7 @@ fn import_dir(
         match import_file(ws, p, parent, report, pre) {
             Ok(id) => {
                 titles.insert(canonical(p), ws.pages[&id].meta.title.clone());
-                let stem = p.file_stem().unwrap().to_string_lossy().to_string();
+                let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
                 md_pages.insert(stem, id.clone());
                 created.push((id, p.clone()));
                 report.pages += 1;
@@ -138,7 +138,7 @@ fn import_dir(
         }
     }
     for p in entries.iter().filter(|p| p.is_dir()) {
-        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
         if name.to_lowercase().ends_with(".textbundle") || name.to_lowercase().ends_with(".bearnote") {
             // Bear: the note is text.md (or text.markdown) next to its assets/ folder
             let note = ["text.md", "text.markdown", "text.txt"].iter().map(|f| p.join(f)).find(|f| f.is_file());

@@ -214,6 +214,10 @@ pub struct NcApp {
     pub focus_title: bool,
     pub toast: Option<(String, Instant)>,
     pub settings_open: bool,
+    /// The settings window was closed since it was last drawn, and the tab it showed: a reopened window or a
+    /// new tab starts at the top.
+    pub settings_fresh: bool,
+    pub settings_seen_tab: u8,
     pub trash_open: bool,
     #[allow(dead_code)]
     pub settings_tab: crate::settings::Tab,
@@ -316,6 +320,8 @@ impl NcApp {
             focus_title: false,
             toast: None,
             settings_open: false,
+            settings_fresh: true,
+            settings_seen_tab: 0,
             trash_open: false,
             settings_tab: Default::default(),
             vault: Default::default(),

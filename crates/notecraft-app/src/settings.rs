@@ -108,11 +108,17 @@ impl NcApp {
 
     pub fn settings_ui(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
+            self.settings_fresh = true;
             return;
         }
         let pal = self.pal;
         let lang = self.prefs.lang;
         let mut close = false;
+        // a window opened again, or another tab, starts at the top instead of where it was left
+        let tab_id = self.settings_tab as u8;
+        let fresh = self.settings_fresh || tab_id != self.settings_seen_tab;
+        self.settings_fresh = false;
+        self.settings_seen_tab = tab_id;
         let height = (ctx.content_rect().height() - 110.0).clamp(420.0, 620.0);
         let modal = egui::Modal::new(Id::unique("settings")).show(ctx, |ui| {
             // one text scale for the whole window
@@ -135,40 +141,43 @@ impl NcApp {
             ui.set_width(480.0);
             ui.set_height(height);
             ui.vertical(|ui| {
-                egui::ScrollArea::vertical()
+                let mut area = egui::ScrollArea::vertical()
                     .id_salt(("settings-page", self.settings_tab as u8))
                     .max_height(height - 44.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width(460.0);
-                        match self.settings_tab {
-                            Tab::General => self.page_main(ui),
-                            Tab::Data => {
-                                self.sub_header(ui, tr(lang, "set_data_security"));
-                                self.tab_data(ui);
-                            }
-                            Tab::Ai => {
-                                self.sub_header(ui, tr(lang, "set_meeting"));
-                                self.meeting_card(ui);
-                            }
-                            Tab::Assistants => {
-                                self.sub_header(ui, tr(lang, "set_assistants"));
-                                self.tab_assistants(ui);
-                            }
-                            Tab::Shortcuts => {
-                                self.sub_header(ui, tr(lang, "shortcuts"));
-                                self.tab_shortcuts(ui);
-                            }
-                            Tab::About => {
-                                self.sub_header(ui, tr(lang, "set_about"));
-                                self.tab_about(ui);
-                            }
-                            Tab::Backups => {
-                                self.sub_header(ui, tr(lang, "restore_points"));
-                                self.restore_page(ui);
-                            }
+                    .auto_shrink([false, false]);
+                if fresh {
+                    area = area.vertical_scroll_offset(0.0);
+                }
+                area.show(ui, |ui| {
+                    ui.set_width(460.0);
+                    match self.settings_tab {
+                        Tab::General => self.page_main(ui),
+                        Tab::Data => {
+                            self.sub_header(ui, tr(lang, "set_data_security"));
+                            self.tab_data(ui);
                         }
-                    });
+                        Tab::Ai => {
+                            self.sub_header(ui, tr(lang, "set_meeting"));
+                            self.meeting_card(ui);
+                        }
+                        Tab::Assistants => {
+                            self.sub_header(ui, tr(lang, "set_assistants"));
+                            self.tab_assistants(ui);
+                        }
+                        Tab::Shortcuts => {
+                            self.sub_header(ui, tr(lang, "shortcuts"));
+                            self.tab_shortcuts(ui);
+                        }
+                        Tab::About => {
+                            self.sub_header(ui, tr(lang, "set_about"));
+                            self.tab_about(ui);
+                        }
+                        Tab::Backups => {
+                            self.sub_header(ui, tr(lang, "restore_points"));
+                            self.restore_page(ui);
+                        }
+                    }
+                });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
                     ui.set_max_width(460.0);
                     if crate::widgets::link(ui, &pal, tr(lang, "done")).clicked() {

@@ -27,6 +27,7 @@ impl EditorState {
         let mut geom = (width, 0.0f32);
         let r = ui.vertical(|ui| {
             ui.set_width(width);
+            let column = ui.max_rect();
             if abs.is_file() {
                 let uri = format!("file://{}", abs.display());
                 let mut img = egui::Image::new(uri).corner_radius(CornerRadius::same(6)).sense(Sense::click());
@@ -115,6 +116,7 @@ impl EditorState {
                             .order(egui::Order::Foreground)
                             .pivot(Align2::CENTER_TOP)
                             .fixed_pos(pos)
+                            .constrain_to(column.expand2(egui::vec2(24.0, 0.0)))
                             .show(ui.ctx(), |ui| {
                                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                                     ui.horizontal(|ui| {

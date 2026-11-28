@@ -46,6 +46,7 @@ More views: [table](docs/screenshots/table.png), [calendar](docs/screenshots/cal
 
 - [User guide](docs/user-guide.md): everything the app does, shortcuts, how your data is handled.
 - [Technical guide](docs/technical.md) and [architecture](docs/architecture.md): build instructions, file format, sync, the MCP server.
+- [Security](SECURITY.md): how your data is handled, and how to report a problem.
 - [Changelog](CHANGELOG.md)
 
 ## License
