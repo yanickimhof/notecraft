@@ -168,6 +168,10 @@ impl EditorState {
                 );
             }
             let id = text_id(bid);
+            // a request for the caret in a hidden caption (arrow keys, a click on the block) opens the caption
+            if self.focus.is_some_and(|(b, _)| b == bid) {
+                self.caption_open = Some(bid);
+            }
             self.apply_focus_request(ui.ctx(), &blocks[i], id);
             let before = blocks[i].text.clone();
             // the caption is optional: shown when it has text, was asked for, or has the caret

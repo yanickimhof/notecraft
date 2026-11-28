@@ -192,7 +192,17 @@ impl EditorState {
             self.selected = None;
             self.sel_anchor = None;
             self.block_menu = None;
-            self.focus = Some((sel, Caret::End));
+            if matches!(blocks[i].kind, BlockKind::Image { .. } | BlockKind::File { .. }) {
+                // a picture has no line of its own to type in: Enter opens a new line below it
+                let before = blocks.clone();
+                let p = Block::paragraph("").with_depth(blocks[i].depth);
+                self.focus = Some((p.id, Caret::Start));
+                blocks.insert(i + 1, p);
+                self.record(env.key, &before, None);
+                out.changed = true;
+            } else {
+                self.focus = Some((sel, Caret::End));
+            }
         } else if consume(Modifiers::SHIFT, Key::ArrowUp) {
             self.extend_block_selection(blocks, i, false);
         } else if consume(Modifiers::SHIFT, Key::ArrowDown) {

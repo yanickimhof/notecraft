@@ -1168,3 +1168,35 @@ fn the_caption_button_removes_the_caption() {
     assert_eq!(h.state().1[0].text, "");
     assert!(h.state().0.caption_open.is_none());
 }
+
+#[test]
+fn enter_on_a_selected_image_opens_a_line_below() {
+    let img = Block::new(BlockKind::Image { path: "../../docs/screenshots/ai.png".into() }, "");
+    let bid = img.id;
+    let tail = Block::new(BlockKind::Paragraph, "after");
+    let mut h = editor_harness(vec![img, tail]);
+    h.state_mut().0.selected = Some(bid);
+    for _ in 0..3 {
+        h.step();
+    }
+    h.event(key_event(Key::Enter, egui::Modifiers::NONE));
+    for _ in 0..4 {
+        h.step();
+    }
+    let kinds: Vec<_> = h.state().1.iter().map(|b| b.text.clone()).collect();
+    assert_eq!(kinds, vec!["".to_string(), "".to_string(), "after".to_string()]);
+    assert!(matches!(h.state().1[1].kind, BlockKind::Paragraph));
+    assert!(h.state().0.focus.is_none(), "the new line took the caret");
+}
+
+#[test]
+fn a_caret_request_on_an_image_never_spins_the_repaint_loop() {
+    let img = Block::new(BlockKind::Image { path: "../../docs/screenshots/ai.png".into() }, "");
+    let bid = img.id;
+    let mut h = editor_harness(vec![img]);
+    h.state_mut().0.focus = Some((bid, Caret::End));
+    for _ in 0..4 {
+        h.step();
+    }
+    assert!(h.state().0.focus.is_none());
+}

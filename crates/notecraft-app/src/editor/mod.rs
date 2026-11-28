@@ -226,6 +226,7 @@ pub struct EditorState {
     pub insert_hint: Option<usize>,
     /// Index of the block that holds (or last held) the text caret.
     caret_hint: Option<usize>,
+    focus_age: u8,
     /// Image whose caption field is open (empty captions are hidden otherwise).
     caption_open: Option<u64>,
     /// Image bar of the last frame: (image block, rectangle), so it stays while the pointer is on it.
@@ -311,6 +312,7 @@ impl Default for EditorState {
             at_last_row: true,
             insert_hint: None,
             caret_hint: None,
+            focus_age: 0,
             caption_open: None,
             img_bar: None,
             hover_start: None,
@@ -923,8 +925,17 @@ impl EditorState {
         }
         // a focus request made in this frame (the new line after Enter) is applied when its block is drawn,
         // which can be next frame: without a repaint, the next key would still go to the old block
+        // (given up after a few frames: a block that draws no text field must not keep the loop running)
         if self.focus.is_some_and(|(b, _)| blocks.iter().any(|x| x.id == b)) {
-            ctx.request_repaint();
+            self.focus_age += 1;
+            if self.focus_age > 8 {
+                self.focus = None;
+                self.focus_age = 0;
+            } else {
+                ctx.request_repaint();
+            }
+        } else {
+            self.focus_age = 0;
         }
         out
     }
