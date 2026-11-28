@@ -1127,6 +1127,14 @@ fn an_image_caption_is_optional_and_opens_from_the_image_bar() {
         h.step();
     }
     assert_eq!(inputs(&h), 1, "the bar opens the caption field");
+    for _ in 0..6 {
+        h.step();
+    }
+    h.event(egui::Event::Text("hello".into()));
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_eq!(h.state().1[0].text, "hello", "the caret is in the caption field");
 }
 
 #[test]

@@ -138,8 +138,11 @@ impl EditorState {
                                             if has_caption {
                                                 clear_caption = true;
                                             } else {
+                                                // the caret goes in a few frames later: right after the click, egui
+                                                // would still take the focus back
                                                 self.caption_open = Some(bid);
-                                                self.focus = Some((bid, Caret::End));
+                                                self.focus_later = Some((bid, Caret::End, self.frame + 3));
+                                                ui.ctx().request_repaint();
                                             }
                                         }
                                         if ui.button(tr(env.lang, "img_replace")).clicked() {
