@@ -1,4 +1,4 @@
-//! The menu bar icon (macOS): open the window, start a new page, jump to the quick finder, quit.
+//! The menu bar icon (macOS): open the window, start a new page, write a quick note, jump to the quick finder, quit.
 //! The window itself is unchanged; this is only a shortcut that is always within reach.
 
 /// What the person picked in the menu bar menu.
@@ -6,6 +6,7 @@
 pub enum TrayAction {
     Open,
     NewPage,
+    QuickNote,
     Search,
     Quit,
 }
@@ -61,16 +62,19 @@ mod imp {
 
     impl Tray {
         /// Must be called on the main thread once the event loop runs (eframe's creation callback).
-        pub fn new(ctx: &eframe::egui::Context, labels: [&str; 4]) -> Option<Tray> {
+        pub fn new(ctx: &eframe::egui::Context, labels: [&str; 5]) -> Option<Tray> {
             let menu = Menu::new();
             let open = MenuItem::new(labels[0], true, None);
             let new_page = MenuItem::new(labels[1], true, None);
-            let search = MenuItem::new(labels[2], true, None);
-            let quit = MenuItem::new(labels[3], true, None);
-            menu.append_items(&[&open, &new_page, &search, &PredefinedMenuItem::separator(), &quit]).ok()?;
+            let quick_note = MenuItem::new(labels[2], true, None);
+            let search = MenuItem::new(labels[3], true, None);
+            let quit = MenuItem::new(labels[4], true, None);
+            menu.append_items(&[&open, &new_page, &quick_note, &search, &PredefinedMenuItem::separator(), &quit])
+                .ok()?;
             let ids = [
                 (open.id().clone(), TrayAction::Open),
                 (new_page.id().clone(), TrayAction::NewPage),
+                (quick_note.id().clone(), TrayAction::QuickNote),
                 (search.id().clone(), TrayAction::Search),
                 (quit.id().clone(), TrayAction::Quit),
             ];
@@ -103,7 +107,7 @@ mod imp {
     use super::TrayAction;
     pub struct Tray;
     impl Tray {
-        pub fn new(_ctx: &eframe::egui::Context, _labels: [&str; 4]) -> Option<Tray> {
+        pub fn new(_ctx: &eframe::egui::Context, _labels: [&str; 5]) -> Option<Tray> {
             None
         }
         pub fn poll(&self) -> Option<TrayAction> {

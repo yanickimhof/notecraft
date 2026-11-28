@@ -207,6 +207,8 @@ pub struct NcApp {
     pub editor: EditorState,
     pub dbui: DbUi,
     pub finder: Option<Finder>,
+    /// The quick note window: (text, first frame).
+    pub quick_note: Option<(String, bool)>,
     /// Menu bar icon (macOS); `None` elsewhere and in screenshot mode.
     tray: Option<crate::tray::Tray>,
     pub dirty: Option<(Target, Instant)>,
@@ -282,6 +284,7 @@ impl NcApp {
         let tray_labels = [
             tr(prefs.lang, "tray_open"),
             tr(prefs.lang, "tray_new_page"),
+            tr(prefs.lang, "tray_quick_note"),
             tr(prefs.lang, "tray_search"),
             tr(prefs.lang, "tray_quit"),
         ];
@@ -314,6 +317,7 @@ impl NcApp {
             editor: EditorState::default(),
             dbui: DbUi::default(),
             finder: None,
+            quick_note: None,
             tray,
             dirty: None,
             title_before: None,
@@ -899,6 +903,7 @@ impl NcApp {
         }
         match action {
             TrayAction::NewPage => self.new_page(None),
+            TrayAction::QuickNote => self.open_quick_note(),
             TrayAction::Search => self.finder = Some(Finder::new(FinderMode::Jump)),
             TrayAction::Open | TrayAction::Quit => {}
         }
@@ -1002,6 +1007,7 @@ impl eframe::App for NcApp {
         }
 
         self.finder_ui(&ctx);
+        self.quick_note_ui(&ctx);
         self.reminder_window(&ctx);
         self.reminders_list(&ctx);
         self.graph_window(&ctx);

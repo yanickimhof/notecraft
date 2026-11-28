@@ -27,6 +27,7 @@ mod mermaid_more;
 mod pageview;
 mod present;
 mod publish;
+mod quick_note;
 mod remind;
 mod settings;
 mod sidebar;
