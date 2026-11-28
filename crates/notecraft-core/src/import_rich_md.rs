@@ -1214,4 +1214,12 @@ mod tests {
         assert!(md.contains("<summary>Transcript</summary>") && md.contains("Hello there"), "{md}");
         assert!(!md.contains("&nbsp;"), "{md}");
     }
+
+    #[test]
+    fn a_meeting_block_keeps_its_title_and_date() {
+        let src = "<meeting-notes view-url=\"https://x\" legacy=\"true\">\n<b>Réunion Préparatoire</b> <date start=\"2026-05-17\" />\n\n<meeting-notes-section-summary>\n### Points\n\n- [ ] Un\n</meeting-notes-section-summary>\n<meeting-notes-section-notes>\n<p />\n</meeting-notes-section-notes>\n</meeting-notes>\n";
+        let (md, _) = convert(src);
+        assert!(md.contains("Réunion Préparatoire"), "{md}");
+        assert!(md.contains("2026-05-17") || md.contains("17.05.2026"), "{md}");
+    }
 }

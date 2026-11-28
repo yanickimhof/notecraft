@@ -895,6 +895,14 @@ impl NcApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+        if action == TrayAction::QuickNote {
+            // a window of its own: the main window stays where it is
+            if self.ws.is_some() {
+                self.open_quick_note();
+            }
+            ctx.request_repaint();
+            return;
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -903,9 +911,8 @@ impl NcApp {
         }
         match action {
             TrayAction::NewPage => self.new_page(None),
-            TrayAction::QuickNote => self.open_quick_note(),
             TrayAction::Search => self.finder = Some(Finder::new(FinderMode::Jump)),
-            TrayAction::Open | TrayAction::Quit => {}
+            TrayAction::Open | TrayAction::QuickNote | TrayAction::Quit => {}
         }
     }
 }

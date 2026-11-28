@@ -3,7 +3,7 @@
 
 use crate::app::NcApp;
 use crate::i18n::tr;
-use eframe::egui::{self, Align2, Key, Modifiers, TextEdit};
+use eframe::egui::{self, Key, Modifiers, TextEdit};
 use notecraft_core::blocks::{Block, BlockKind};
 use notecraft_core::DocId;
 
@@ -30,35 +30,74 @@ impl NcApp {
         self.quick_note = Some((String::new(), true));
     }
 
-    /// The window itself; call once per frame.
+    /// The window itself, a small system window of its own so that the main window stays where
+    /// it is; call once per frame.
     pub fn quick_note_ui(&mut self, ctx: &egui::Context) {
         let Some((mut text, mut fresh)) = self.quick_note.take() else { return };
         let lang = self.prefs.lang;
-        let save_key = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
-        let escape = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        let mut save = save_key;
-        let mut cancel = escape;
-        egui::Window::new(tr(lang, "tray_quick_note"))
-            .collapsible(false)
-            .resizable(true)
-            .anchor(Align2::CENTER_TOP, egui::vec2(0.0, 80.0))
-            .default_width(420.0)
-            .show(ctx, |ui| {
-                ui.label(tr(lang, "qn_hint"));
-                let r = ui.add(TextEdit::multiline(&mut text).desired_rows(5).desired_width(f32::INFINITY));
+        let (title, hint) = (tr(lang, "tray_quick_note"), tr(lang, "qn_hint"));
+        let (save_label, keys) = (tr(lang, "save"), tr(lang, "qn_keys"));
+        let builder = egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_inner_size([270.0, 230.0])
+            .with_min_inner_size([220.0, 150.0])
+            .with_always_on_top()
+            .with_active(true)
+            // the content runs under the title bar, so the window is one dark (or light) card
+            .with_fullsize_content_view(true)
+            .with_title_shown(false)
+            .with_titlebar_buttons_shown(false);
+        let (mut save, mut cancel) = (false, false);
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("quick_note"), builder, |ui, _class| {
+            let ctx = ui.ctx().clone();
+            save = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
+            cancel = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+                || ctx.input(|i| i.viewport().close_requested());
+            let frame = egui::Frame::new().fill(ctx.global_style().visuals.panel_fill).inner_margin(egui::Margin {
+                left: 14,
+                right: 14,
+                top: 30,
+                bottom: 12,
+            });
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                let bottom = 28.0;
+                let h = (ui.available_height() - bottom).max(40.0);
+                let r = ui
+                    .allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
+                        egui::ScrollArea::vertical()
+                            .show(ui, |ui| {
+                                ui.add_sized(
+                                    ui.available_size(),
+                                    TextEdit::multiline(&mut text)
+                                        .frame(egui::Frame::new())
+                                        .hint_text(hint)
+                                        .font(egui::TextStyle::Body)
+                                        .lock_focus(true)
+                                        .desired_width(f32::INFINITY),
+                                )
+                            })
+                            .inner
+                    })
+                    .inner;
                 if fresh {
                     r.request_focus();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                     fresh = false;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button(tr(lang, "save")).clicked() {
-                        save = true;
-                    }
-                    if ui.button(tr(lang, "cancel")).clicked() {
-                        cancel = true;
-                    }
+                    ui.label(egui::RichText::new(keys).small().weak());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(egui::Button::new(save_label).small()).clicked() {
+                            save = true;
+                        }
+                    });
                 });
             });
+            // the whole card moves with the mouse, since there is no title bar to grab
+            if ctx.input(|i| i.pointer.primary_pressed() && i.pointer.hover_pos().is_some_and(|p| p.y < 24.0)) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+        });
         if save {
             if !text.trim().is_empty() {
                 self.save_quick_note(&text);
