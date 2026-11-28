@@ -291,9 +291,15 @@ enum Expr {
     Not(Box<Expr>),
 }
 
+/// Nesting and length caps: a formula is typed by hand, and a hostile or damaged file must not
+/// be able to overflow the stack through the parser, the evaluator or the drop of the tree.
+const MAX_DEPTH: usize = 64;
+const MAX_TOKENS: usize = 2000;
+
 struct Parser {
     t: Vec<Tok>,
     i: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -358,6 +364,15 @@ impl Parser {
         Ok(l)
     }
     fn unary(&mut self) -> Result<Expr, String> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err("the formula is nested too deeply".into());
+        }
+        let r = self.unary_inner();
+        self.depth -= 1;
+        r
+    }
+    fn unary_inner(&mut self) -> Result<Expr, String> {
         if matches!(self.peek(), Some(Tok::Op("-"))) {
             self.i += 1;
             return Ok(Expr::Neg(Box::new(self.unary()?)));
@@ -421,7 +436,11 @@ fn parse(src: &str) -> Result<Expr, String> {
     if src.trim().is_empty() {
         return Err("empty formula".into());
     }
-    let mut p = Parser { t: lex(src)?, i: 0 };
+    let tokens = lex(src)?;
+    if tokens.len() > MAX_TOKENS {
+        return Err("the formula is too long".into());
+    }
+    let mut p = Parser { t: tokens, i: 0, depth: 0 };
     let e = p.or()?;
     if p.i < p.t.len() {
         return Err("something is left after the end of the formula".into());

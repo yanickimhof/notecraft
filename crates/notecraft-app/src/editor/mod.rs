@@ -24,6 +24,9 @@ use std::time::Instant;
 use text_paint::{base_for, inline_job, paint_underlines, placeholder, Base};
 use text_util::*;
 
+/// Frames to wait before a delayed focus request is applied.
+const FOCUS_DELAY_FRAMES: u64 = 3;
+
 /// Where to put the cursor when focusing a block.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Caret {
@@ -541,11 +544,31 @@ impl EditorState {
     }
 
     /// After undo/redo, put the caret in the block that changed.
+    /// Asks for the caret in a block on the next frame. Every focus change in the
+    /// editor goes through this and its two siblings, so the bookkeeping that
+    /// keeps a pending request from lingering lives in one place.
+    pub(super) fn request_focus(&mut self, block: u64, caret: Caret) {
+        self.focus = Some((block, caret));
+        self.focus_age = 0;
+    }
+
+    /// Like [`Self::request_focus`], but a few frames later: right after a
+    /// click egui takes the focus back, so an immediate request would be lost.
+    pub(super) fn request_focus_later(&mut self, block: u64, caret: Caret) {
+        self.focus_later = Some((block, caret, self.frame + FOCUS_DELAY_FRAMES));
+    }
+
+    /// Drops any pending focus request.
+    pub(super) fn clear_focus(&mut self) {
+        self.focus = None;
+        self.focus_age = 0;
+    }
+
     fn focus_after_history(&mut self, before: &[Block], after: &[Block]) {
         let changed = after.iter().find(|b| !before.iter().any(|o| o == *b)).or_else(|| after.last());
         if let Some(b) = changed {
             if b.kind.has_rich_text() || matches!(b.kind, BlockKind::Code { .. }) {
-                self.focus = Some((b.id, Caret::End));
+                self.request_focus(b.id, Caret::End);
             }
         }
     }
@@ -556,7 +579,7 @@ impl EditorState {
         if let Some(b) = blocks.iter_mut().find(|b| b.id == block) {
             let at = at.min(char_len(&b.text));
             b.text = insert_at_char(&b.text, at, text);
-            self.focus = Some((block, Caret::At(at + char_len(text))));
+            self.request_focus(block, Caret::At(at + char_len(text)));
             self.record(key, &before, None);
             return true;
         }
@@ -565,7 +588,7 @@ impl EditorState {
 
     pub fn focus_first(&mut self, blocks: &[Block]) {
         if let Some(b) = blocks.iter().find(|b| b.kind.has_rich_text()) {
-            self.focus = Some((b.id, Caret::Start));
+            self.request_focus(b.id, Caret::Start);
         }
     }
 
@@ -602,7 +625,7 @@ impl EditorState {
                 self.slash = None;
                 if let Some(b) = blocks.iter().find(|b| b.id == slash.block) {
                     let caret = cursor_range(&ctx, text_id(b.id)).map(|c| c.1).unwrap_or(char_len(&b.text));
-                    self.focus = Some((b.id, Caret::At(caret)));
+                    self.request_focus(b.id, Caret::At(caret));
                 }
             }
         }
@@ -610,7 +633,7 @@ impl EditorState {
         // undo a caret placed in the same frame; so the caret is placed a few frames later
         if let Some((b, c, at)) = self.focus_later {
             if self.frame >= at {
-                self.focus = Some((b, c));
+                self.request_focus(b, c);
                 self.focus_later = None;
             }
             ctx.request_repaint();
@@ -696,7 +719,7 @@ impl EditorState {
         let tail_resp = ui.allocate_rect(tail, Sense::click());
         if tail_resp.clicked() {
             match blocks.last() {
-                Some(b) if b.kind == BlockKind::Paragraph && b.text.is_empty() => self.focus = Some((b.id, Caret::End)),
+                Some(b) if b.kind == BlockKind::Paragraph && b.text.is_empty() => self.request_focus(b.id, Caret::End),
                 _ => deferred.push(Deferred::AppendParagraph),
             }
         }
@@ -850,7 +873,7 @@ impl EditorState {
         if self.focus.is_some_and(|(b, _)| blocks.iter().any(|x| x.id == b)) {
             self.focus_age += 1;
             if self.focus_age > 8 {
-                self.focus = None;
+                self.clear_focus();
                 self.focus_age = 0;
             } else {
                 ctx.request_repaint();

@@ -34,7 +34,7 @@ impl EditorState {
                     }
                     self.slash = None;
                     let caret = cursor_range(ctx, id).map(|c| c.1).unwrap_or(char_len(&blocks[i].text));
-                    self.focus = Some((bid, Caret::At(caret)));
+                    self.request_focus(bid, Caret::At(caret));
                     return;
                 }
                 let n = items.len().max(1);
@@ -81,7 +81,7 @@ impl EditorState {
                     let before = blocks.clone();
                     let kept: String = blocks[i].text.chars().take(a).chain(blocks[i].text.chars().skip(b)).collect();
                     blocks[i].text = kept;
-                    self.focus = Some((bid, Caret::At(a)));
+                    self.request_focus(bid, Caret::At(a));
                     self.record(env.key, &before, None);
                     out.changed = true;
                     return;
@@ -141,7 +141,7 @@ impl EditorState {
                     let before = blocks.clone();
                     let (t, sel) = inline::toggle_style(&blocks[i].text, caret, *style);
                     blocks[i].text = t;
-                    self.focus = Some((bid, Caret::Select(sel.0, sel.1)));
+                    self.request_focus(bid, Caret::Select(sel.0, sel.1));
                     self.record(env.key, &before, None);
                     out.changed = true;
                     return;
@@ -166,7 +166,7 @@ impl EditorState {
             let (a, b) = (caret.0.min(caret.1), caret.0.max(caret.1));
             let kept = remove_chars(&blocks[i].text, a, b);
             blocks[i].text = insert_at_char(&kept, a, &text);
-            self.focus = Some((bid, Caret::At(a + char_len(&text))));
+            self.request_focus(bid, Caret::At(a + char_len(&text)));
             self.record(env.key, &before, None);
             out.changed = true;
             return;
@@ -233,7 +233,7 @@ impl EditorState {
             } else if blocks[i].text.is_empty() && consume(Modifiers::NONE, Key::Backspace) {
                 let before = blocks.clone();
                 blocks[i].kind = BlockKind::Paragraph;
-                self.focus = Some((bid, Caret::Start));
+                self.request_focus(bid, Caret::Start);
                 self.record(env.key, &before, None);
                 out.changed = true;
             }
@@ -263,7 +263,7 @@ impl EditorState {
                 let mut snap = blocks.clone();
                 snap[i].text = blocks[i].text.clone();
                 blocks[i].text = t;
-                self.focus = Some((bid, Caret::At(c)));
+                self.request_focus(bid, Caret::At(c));
                 self.record(env.key, &snap, Some(&format!("t{bid}")));
                 out.changed = true;
             }
@@ -273,7 +273,7 @@ impl EditorState {
             if let Some((t, c)) = inline::delete_visible(&blocks[i].text, caret.0, false) {
                 let snap = blocks.clone();
                 blocks[i].text = t;
-                self.focus = Some((bid, Caret::At(c)));
+                self.request_focus(bid, Caret::At(c));
                 self.record(env.key, &snap, Some(&format!("t{bid}")));
                 out.changed = true;
             } else if !visible_after {
@@ -290,22 +290,22 @@ impl EditorState {
         // ⌥← ⌥→: a word at a time over the visible text; hidden link targets and markers are skipped
         if plain && !no_alt && !shift && consume(Modifiers::ALT, Key::ArrowRight) {
             if visible_after {
-                self.focus = Some((bid, Caret::At(inline::step_word(&blocks[i].text, caret.0, true))));
+                self.request_focus(bid, Caret::At(inline::step_word(&blocks[i].text, caret.0, true)));
             } else {
                 self.focus_adjacent(blocks, i, false);
                 if self.focus.is_none() {
-                    self.focus = Some((bid, Caret::End));
+                    self.request_focus(bid, Caret::End);
                 }
             }
             return;
         }
         if plain && !no_alt && !shift && consume(Modifiers::ALT, Key::ArrowLeft) {
             if visible_before {
-                self.focus = Some((bid, Caret::At(inline::step_word(&blocks[i].text, caret.0, false))));
+                self.request_focus(bid, Caret::At(inline::step_word(&blocks[i].text, caret.0, false)));
             } else {
                 self.focus_adjacent(blocks, i, true);
                 if self.focus.is_none() {
-                    self.focus = Some((bid, Caret::Start));
+                    self.request_focus(bid, Caret::Start);
                 }
             }
             return;
@@ -313,22 +313,22 @@ impl EditorState {
         // (`consume_key` also matches with Shift held, which would move the caret instead of extending the selection)
         if plain && no_alt && !shift && consume(Modifiers::NONE, Key::ArrowRight) {
             if visible_after {
-                self.focus = Some((bid, Caret::At(inline::step_caret(&blocks[i].text, caret.0, true))));
+                self.request_focus(bid, Caret::At(inline::step_caret(&blocks[i].text, caret.0, true)));
             } else {
                 self.focus_adjacent(blocks, i, false);
                 if self.focus.is_none() {
-                    self.focus = Some((bid, Caret::End));
+                    self.request_focus(bid, Caret::End);
                 }
             }
             return;
         }
         if plain && no_alt && !shift && consume(Modifiers::NONE, Key::ArrowLeft) {
             if visible_before {
-                self.focus = Some((bid, Caret::At(inline::step_caret(&blocks[i].text, caret.0, false))));
+                self.request_focus(bid, Caret::At(inline::step_caret(&blocks[i].text, caret.0, false)));
             } else {
                 self.focus_adjacent(blocks, i, true);
                 if self.focus.is_none() {
-                    self.focus = Some((bid, Caret::Start));
+                    self.request_focus(bid, Caret::Start);
                 }
             }
             return;
@@ -345,7 +345,7 @@ impl EditorState {
                     let text = &blocks[i].text;
                     let to =
                         if alt { inline::step_word(text, head, right) } else { inline::step_caret(text, head, right) };
-                    self.focus = Some((bid, Caret::Select(anchor, to)));
+                    self.request_focus(bid, Caret::Select(anchor, to));
                     return;
                 }
             }
@@ -363,11 +363,11 @@ impl EditorState {
         let head = super::cursor_head(ctx, id).unwrap_or(caret.1);
         let anchor = super::cursor_anchor(ctx, id).unwrap_or(caret.0);
         if self.at_first_row && head != 0 && consume(Modifiers::SHIFT, Key::ArrowUp) {
-            self.focus = Some((bid, Caret::Select(anchor, 0)));
+            self.request_focus(bid, Caret::Select(anchor, 0));
             return;
         }
         if self.at_last_row && head < len && consume(Modifiers::SHIFT, Key::ArrowDown) {
-            self.focus = Some((bid, Caret::Select(anchor, len)));
+            self.request_focus(bid, Caret::Select(anchor, len));
             return;
         }
         let edge_select = (self.at_first_row && head == 0 && consume(Modifiers::SHIFT, Key::ArrowUp))
@@ -425,7 +425,7 @@ impl EditorState {
         if !right.is_empty() {
             blocks.insert(last + 1, Block::new(kind, right).with_depth(depth));
         }
-        self.focus = Some((blocks[last].id, Caret::End));
+        self.request_focus(blocks[last].id, Caret::End);
         self.record(env.key, &before, None);
         out.changed = true;
     }
@@ -455,7 +455,7 @@ impl EditorState {
             (i + 1..blocks.len()).find(|j| !hidden[*j] && editable(&blocks[*j]))
         };
         if let Some(j) = j {
-            self.focus = Some((blocks[j].id, if up { Caret::End } else { Caret::Start }));
+            self.request_focus(blocks[j].id, if up { Caret::End } else { Caret::Start });
             // keep the horizontal position: land on the last row going up, the first going down
             self.goal = Some((blocks[j].id, self.caret_x, up, self.frame));
         }
@@ -483,7 +483,7 @@ impl EditorState {
             } else {
                 blocks[i].kind = BlockKind::Paragraph;
             }
-            self.focus = Some((b.id, Caret::Start));
+            self.request_focus(b.id, Caret::Start);
             self.record(env.key, &before_snapshot, None);
             out.changed = true;
             return;
@@ -499,7 +499,7 @@ impl EditorState {
         if left.is_empty() && !right.is_empty() {
             let kind = if b.kind.continues_on_enter() { next_kind } else { BlockKind::Paragraph };
             blocks.insert(i, Block::new(kind, "").with_depth(b.depth));
-            self.focus = Some((b.id, Caret::Start));
+            self.request_focus(b.id, Caret::Start);
             self.record(env.key, &before_snapshot, None);
             out.changed = true;
             return;
@@ -511,7 +511,7 @@ impl EditorState {
         let nid = nb.id;
         let at = if open_toggle || b.kind.continues_on_enter() { i + 1 } else { blocks::subtree_end(blocks, i) };
         blocks.insert(at, nb);
-        self.focus = Some((nid, Caret::Start));
+        self.request_focus(nid, Caret::Start);
         self.history(env.key).break_group();
         self.record(env.key, &before_snapshot, None);
         out.changed = true;
@@ -522,13 +522,13 @@ impl EditorState {
         let b = blocks[i].clone();
         if b.kind != BlockKind::Paragraph {
             blocks[i].kind = BlockKind::Paragraph;
-            self.focus = Some((b.id, Caret::Start));
+            self.request_focus(b.id, Caret::Start);
         } else if b.depth > 0 {
             let end = blocks::subtree_end(blocks, i);
             for bl in &mut blocks[i..end] {
                 bl.depth -= 1;
             }
-            self.focus = Some((b.id, Caret::Start));
+            self.request_focus(b.id, Caret::Start);
         } else {
             let hidden = blocks::hidden_by_toggles(blocks);
             let Some(p) = (0..i).rev().find(|j| !hidden[*j]) else { return };
@@ -537,18 +537,18 @@ impl EditorState {
                 let join = char_len(&prev.text);
                 blocks[p].text.push_str(&b.text);
                 blocks.remove(i);
-                self.focus = Some((prev.id, Caret::At(join)));
+                self.request_focus(prev.id, Caret::At(join));
             } else if b.text.is_empty() {
                 blocks.remove(i);
                 if matches!(prev.kind, BlockKind::Code { .. }) {
-                    self.focus = Some((prev.id, Caret::End));
+                    self.request_focus(prev.id, Caret::End);
                 } else {
                     self.sel_anchor = None;
                     self.selected = Some(prev.id);
                 }
             } else {
                 blocks.remove(p);
-                self.focus = Some((b.id, Caret::Start));
+                self.request_focus(b.id, Caret::Start);
             }
         }
         self.record(env.key, &before, None);
@@ -566,7 +566,7 @@ impl EditorState {
             let tail = blocks[n].text.clone();
             blocks[i].text.push_str(&tail);
             blocks.remove(n);
-            self.focus = Some((id, Caret::At(join)));
+            self.request_focus(id, Caret::At(join));
         } else if blocks[i].text.is_empty() {
             // an empty line before a picture, a divider...: the empty line goes
             blocks.remove(i);
@@ -620,7 +620,7 @@ impl EditorState {
             self.sel_anchor = None;
             self.selected = Some(first);
         } else {
-            self.focus = Some((first, Caret::End));
+            self.request_focus(first, Caret::End);
         }
         self.record(env.key, &before, None);
         out.changed = true;
@@ -659,7 +659,7 @@ impl EditorState {
             self.sel_anchor = None;
             self.selected = Some(bid);
         } else {
-            self.focus = Some((bid, Caret::End));
+            self.request_focus(bid, Caret::End);
         }
         self.record(env.key, &before, None);
         out.changed = true;

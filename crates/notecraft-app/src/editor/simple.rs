@@ -98,6 +98,7 @@ impl EditorState {
                     if self.focus.is_some_and(|(fb, _)| fb == bid) {
                         o.request_focus();
                         self.focus = None;
+                        self.focus_age = 0;
                     }
                     if o.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !buf.trim().is_empty() {
                         let mut u = buf.trim().to_string();

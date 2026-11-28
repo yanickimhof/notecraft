@@ -139,7 +139,7 @@ impl EditorState {
         let (mut add_row, mut add_col) = (false, false);
         // a new table puts the caret in its first cell
         if self.focus.is_some_and(|(fb, _)| fb == bid) {
-            self.focus = None;
+            self.clear_focus();
             self.table_focus = Some((bid, 0, 0));
         }
         // Keys inside the grid: Tab and Shift+Tab, Enter (cell below), the arrows at the edges of a cell

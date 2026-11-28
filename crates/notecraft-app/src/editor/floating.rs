@@ -91,7 +91,7 @@ impl EditorState {
             let before = blocks.to_vec();
             let (t, sel) = inline::set_color(&blocks[i].text, (a, b), pick);
             blocks[i].text = t;
-            self.focus = Some((bid, Caret::Select(sel.0, sel.1)));
+            self.request_focus(bid, Caret::Select(sel.0, sel.1));
             self.record(env.key, &before, None);
             self.fmt_colors = false;
             ctx.request_repaint();
@@ -99,7 +99,7 @@ impl EditorState {
             let before = blocks.to_vec();
             let (t, sel) = inline::toggle_style(&blocks[i].text, (a, b), kind);
             blocks[i].text = t;
-            self.focus = Some((bid, Caret::Select(sel.0, sel.1)));
+            self.request_focus(bid, Caret::Select(sel.0, sel.1));
             self.record(env.key, &before, None);
             ctx.request_repaint();
         } else if link {
@@ -109,7 +109,7 @@ impl EditorState {
         } else if turn {
             self.slash =
                 Some(Slash { block: bid, start: 0, query: String::new(), selected: 0, mode: SlashMode::TurnInto });
-            self.focus = Some((bid, Caret::Select(a, b)));
+            self.request_focus(bid, Caret::Select(a, b));
         }
     }
 

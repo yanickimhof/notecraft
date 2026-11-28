@@ -143,7 +143,7 @@ impl EditorState {
                                                 // the caret goes in a few frames later: right after the click, egui
                                                 // would still take the focus back
                                                 self.caption_open = Some(bid);
-                                                self.focus_later = Some((bid, Caret::End, self.frame + 3));
+                                                self.request_focus_later(bid, Caret::End);
                                                 ui.ctx().request_repaint();
                                             }
                                         }

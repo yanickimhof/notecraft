@@ -198,7 +198,7 @@ impl EditorState {
             if fb == b.id {
                 ctx.memory_mut(|m| m.request_focus(id));
                 set_cursor(ctx, id, caret, char_len(&b.text));
-                self.focus = None;
+                self.clear_focus();
                 self.focused_block = Some(b.id);
                 self.selected = None;
                 self.sel_anchor = None;
@@ -255,7 +255,7 @@ impl EditorState {
                     }
                 }
                 if resp.secondary_clicked() {
-                    self.focus = Some((bid, Caret::End));
+                    self.request_focus(bid, Caret::End);
                 }
                 return resp;
             }

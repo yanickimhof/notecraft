@@ -78,7 +78,7 @@ impl EditorState {
                 b.depth += 1;
             }
             let head = Block::new(kind, "").with_depth(depth);
-            self.focus = Some((head.id, Caret::Start));
+            self.request_focus(head.id, Caret::Start);
             blocks.insert(lo, head);
             self.selected = None;
             self.sel_anchor = None;
@@ -185,7 +185,7 @@ impl EditorState {
             self.selected = None;
             self.sel_anchor = None;
             self.block_menu = None;
-            self.focus = Some((blocks[next].id, Caret::End));
+            self.request_focus(blocks[next].id, Caret::End);
             self.record(env.key, &before, None);
             out.changed = true;
         } else if consume(Modifiers::NONE, Key::Enter) {
@@ -196,12 +196,12 @@ impl EditorState {
                 // a picture has no line of its own to type in: Enter opens a new line below it
                 let before = blocks.clone();
                 let p = Block::paragraph("").with_depth(blocks[i].depth);
-                self.focus = Some((p.id, Caret::Start));
+                self.request_focus(p.id, Caret::Start);
                 blocks.insert(i + 1, p);
                 self.record(env.key, &before, None);
                 out.changed = true;
             } else {
-                self.focus = Some((sel, Caret::End));
+                self.request_focus(sel, Caret::End);
             }
         } else if consume(Modifiers::SHIFT, Key::ArrowUp) {
             self.extend_block_selection(blocks, i, false);
@@ -226,7 +226,7 @@ impl EditorState {
                 self.selected = None;
                 self.sel_anchor = None;
                 self.block_menu = None;
-                self.focus_later = Some((blocks[j].id, if left { Caret::Start } else { Caret::End }, self.frame + 3));
+                self.request_focus_later(blocks[j].id, if left { Caret::Start } else { Caret::End });
                 ctx.request_repaint();
             }
         } else if consume(Modifiers::NONE, Key::ArrowUp) {

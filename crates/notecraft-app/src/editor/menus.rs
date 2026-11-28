@@ -22,7 +22,7 @@ impl EditorState {
                 self.record(env.key, &before, None);
                 out.changed = true;
                 if self.selected.is_none() && self.focus.is_none() {
-                    self.focus = Some((bid, Caret::End));
+                    self.request_focus(bid, Caret::End);
                 }
             }
             self.block_menu = None;
@@ -49,7 +49,7 @@ impl EditorState {
                     insert_at + 1
                 };
                 let p = Block::paragraph("").with_depth(depth);
-                self.focus = Some((p.id, Caret::Start));
+                self.request_focus(p.id, Caret::Start);
                 blocks.insert(at, p);
             }
             "columns2" | "columns3" => {
@@ -69,7 +69,10 @@ impl EditorState {
                 group.push(Block::new(BlockKind::ColumnsEnd, "").with_depth(depth));
                 let tail = Block::paragraph("").with_depth(depth);
                 group.push(tail);
-                self.focus = first_text.map(|id| (id, Caret::Start));
+                match first_text {
+                    Some(id) => self.request_focus(id, Caret::Start),
+                    None => self.clear_focus(),
+                }
                 let at = if empty {
                     blocks.remove(i);
                     i
@@ -86,13 +89,13 @@ impl EditorState {
                 self.date_key = SLASH_ITEMS.iter().find(|it| it.key == k).map_or("date_short", |it| it.key);
                 let at = slash.start.min(char_len(&blocks[i].text));
                 blocks[i].text = insert_at_char(&blocks[i].text, at, &text);
-                self.focus = Some((bid, Caret::At(at + char_len(&text))));
+                self.request_focus(bid, Caret::At(at + char_len(&text)));
             }
             "template" => out.actions.push(Action::InsertTemplate { index: target, replace: empty }),
             "page" => out.actions.push(Action::CreateSubpage { index: target, replace: empty }),
             "link" => {
                 out.actions.push(Action::LinkToPage { block: bid, at: slash.start });
-                self.focus = Some((bid, Caret::At(slash.start)));
+                self.request_focus(bid, Caret::At(slash.start));
             }
             "image" => out.actions.push(Action::PickFile { index: target, replace: empty, image: true }),
             "file" => out.actions.push(Action::PickFile { index: target, replace: empty, image: false }),
@@ -110,10 +113,10 @@ impl EditorState {
                     if empty {
                         blocks[i].kind = kind;
                         blocks[i].text = sample.to_string();
-                        self.focus = Some((bid, Caret::Start));
+                        self.request_focus(bid, Caret::Start);
                     } else {
                         let nb = Block::new(kind, sample).with_depth(depth);
-                        self.focus = Some((nb.id, Caret::Start));
+                        self.request_focus(nb.id, Caret::Start);
                         blocks.insert(insert_at, nb);
                     }
                 }
@@ -534,7 +537,7 @@ impl EditorState {
                     let now_open = *open;
                     if now_open && blocks::subtree_end(blocks, i) == i + 1 {
                         let child = Block::paragraph("").with_depth((blocks[i].depth + 1).min(MAX_DEPTH));
-                        self.focus = Some((child.id, Caret::Start));
+                        self.request_focus(child.id, Caret::Start);
                         blocks.insert(i + 1, child);
                     }
                 }
@@ -546,19 +549,19 @@ impl EditorState {
                     blocks[i].kind = BlockKind::Divider;
                     blocks[i].text.clear();
                     let p = Block::paragraph(text).with_depth(blocks[i].depth);
-                    self.focus = Some((p.id, Caret::Start));
+                    self.request_focus(p.id, Caret::Start);
                     blocks.insert(i + 1, p);
                 } else {
                     blocks[i].kind = kind;
                     blocks[i].text = text;
-                    self.focus = Some((id, Caret::Start));
+                    self.request_focus(id, Caret::Start);
                 }
                 self.slash = None;
             }
             Deferred::PlusAfter(i) => {
                 let end = blocks::subtree_end(blocks, i);
                 let nb = Block::paragraph("/").with_depth(blocks[i].depth);
-                self.focus = Some((nb.id, Caret::End));
+                self.request_focus(nb.id, Caret::End);
                 self.slash =
                     Some(Slash { block: nb.id, start: 0, query: String::new(), selected: 0, mode: SlashMode::Insert });
                 blocks.insert(end, nb);
@@ -566,7 +569,7 @@ impl EditorState {
             Deferred::AddColumn(s) => {
                 if let Some((e, _)) = blocks::column_layout(blocks, s) {
                     let p = Block::paragraph("");
-                    self.focus = Some((p.id, Caret::Start));
+                    self.request_focus(p.id, Caret::Start);
                     blocks.insert(e, p);
                     blocks.insert(e, Block::new(BlockKind::ColumnBreak, ""));
                 }
@@ -590,18 +593,18 @@ impl EditorState {
             }
             Deferred::AppendParagraph => {
                 let nb = Block::paragraph("");
-                self.focus = Some((nb.id, Caret::Start));
+                self.request_focus(nb.id, Caret::Start);
                 blocks.push(nb);
             }
             Deferred::SetCalloutIcon(i, e) => blocks[i].kind = BlockKind::Callout { icon: e },
             Deferred::TurnInto(i, key) => {
                 let bid = blocks[i].id;
-                self.focus = None;
+                self.clear_focus();
                 self.turn_range(blocks, i, key);
                 self.selected = None;
                 self.sel_anchor = None;
                 if self.focus.is_none() {
-                    self.focus = Some((bid, Caret::End));
+                    self.request_focus(bid, Caret::End);
                 }
             }
             Deferred::Slash(i, key) => {
@@ -725,7 +728,7 @@ impl EditorState {
                 self.record(env.key, &before, None);
                 out.changed = true;
             }
-            self.focus = Some((bid, Caret::At(a)));
+            self.request_focus(bid, Caret::At(a));
             self.link_edit = None;
             self.link_replace = None;
         } else if apply && !url.trim().is_empty() {
@@ -737,12 +740,12 @@ impl EditorState {
                 &format!("]({})", normalize_url(&url).replace(' ', "%20")),
             );
             blocks[i].text = t;
-            self.focus = Some((bid, Caret::At(sel.1)));
+            self.request_focus(bid, Caret::At(sel.1));
             self.record(env.key, &before, None);
             out.changed = true;
             self.link_edit = None;
         } else if cancel {
-            self.focus = Some((bid, Caret::Select(a, b)));
+            self.request_focus(bid, Caret::Select(a, b));
             self.link_edit = None;
             self.link_replace = None;
         } else {

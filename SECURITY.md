@@ -16,6 +16,18 @@ Only the latest release is supported.
 - **Publishing** creates a page at a private link that you can update or unpublish. Only web and mail links are kept on a published page; links to unpublished pages stay plain text.
 - **MCP server.** Claude Desktop or Claude Code reach your notes only through the permissions you set (read-only, no delete, limited to chosen pages and folders). A snapshot is taken before any destructive change, and only a person can unlock a page or restore a snapshot.
 
+## Hostile-input tests
+
+Two test suites run in CI on every change (`crates/notecraft-core/tests/adversarial.rs` and `crates/notecraft-mcp/tests/adversarial.rs`). They feed the importers, parsers and renderers thousands of randomly damaged files with a fixed seed, and cover:
+
+- zip files that try to write outside their folder, and decompression bombs;
+- very deep nesting in Markdown, HTML and formulas (these found and fixed a stack overflow in the formula parser);
+- scripts and dangerous links in published HTML;
+- every MCP tool called with junk arguments, and every MCP tool aimed at a page outside the configured scope;
+- file tools reached through symbolic links into hidden folders.
+
+They are automated checks, not an independent penetration test.
+
 ## Dependencies and builds
 
 - `cargo deny` checks advisories, licences and sources in CI. The few accepted advisories are listed with their reason in `deny.toml`.
