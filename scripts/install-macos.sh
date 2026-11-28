@@ -21,7 +21,7 @@ if [ "$DMG" = 1 ]; then
   # writable image first, so Finder can lay the window out (icons, size), then compress it
   RW=$(mktemp -u).dmg
   rm -f target/release/NoteCraft.dmg
-  hdiutil create -quiet -size 80m -fs HFS+ -volname NoteCraft -ov "$RW"
+  hdiutil create -quiet -size 200m -fs HFS+ -volname NoteCraft -ov "$RW"
   MOUNT=$(hdiutil attach -nobrowse -noverify -noautoopen "$RW" | awk -F'\t' '/\/Volumes\// {print $NF}' | head -1)
   cp -R "$APP" "$MOUNT/"
   ln -s /Applications "$MOUNT/Applications"
