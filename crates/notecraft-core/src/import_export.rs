@@ -531,7 +531,14 @@ pub fn replace_row_body(ws: &mut Workspace, db: &str, row: &str, text: &str, dir
     Ok(report)
 }
 
-/// `[Text](Other%20Page.md)` → `[[Other Page]]` for files we imported.
+/// Link text that just repeats the page title (ignoring case, spaces and an `.md` suffix).
+fn same_label(label: &str, title: &str) -> bool {
+    let norm = |s: &str| s.trim().trim_end_matches(".md").trim().to_lowercase();
+    norm(label) == norm(title)
+}
+
+/// `[Text](Other%20Page.md)` → `[[Other Page]]` for files we imported. When the text differs
+/// from the page title it is kept: `Text ([[Other Page]])`.
 pub(crate) fn rewrite_md_links(text: &str, dir: &Path, titles: &BTreeMap<PathBuf, String>) -> Option<String> {
     let mut out = String::new();
     let mut rest = text;
@@ -550,8 +557,15 @@ pub(crate) fn rewrite_md_links(text: &str, dir: &Path, titles: &BTreeMap<PathBuf
         if is_md {
             let p = canonical(&dir.join(percent_decode(target)));
             if let Some(t) = titles.get(&p) {
+                let label = after[1..mid].trim();
                 out.push_str(&rest[..open]);
-                out.push_str(&format!("[[{t}]]"));
+                if label.is_empty() || same_label(label, t) {
+                    out.push_str(&format!("[[{t}]]"));
+                } else {
+                    // The link text says something else (an e-mail address, a name, a date):
+                    // keep it, and keep the reference to the page next to it.
+                    out.push_str(&format!("{label} ([[{t}]])"));
+                }
                 rest = &after[mid + close + 1..];
                 changed = true;
                 continue;
@@ -962,5 +976,15 @@ mod replace_tests {
         assert_eq!(rep.assets, 1);
         assert_eq!(ws.pages[&child].meta.parent.as_deref(), Some(id.as_str()), "children stay");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_link_whose_text_is_not_the_title_keeps_its_text() {
+        let dir = std::path::Path::new("/nonexistent-import-root");
+        let mut titles = std::collections::BTreeMap::new();
+        titles.insert(canonical(&dir.join("Analyse Comptes.md")), "Analyse Comptes".to_string());
+        let same = rewrite_md_links("see [Analyse Comptes](Analyse%20Comptes.md) now", dir, &titles).unwrap();
+        assert_eq!(same, "see [[Analyse Comptes]] now");
+        let other = rewrite_md_links("mail [sevbeguin@gmail.com ](Analyse%20Comptes.md)", dir, &titles).unwrap();
+        assert_eq!(other, "mail sevbeguin@gmail.com ([[Analyse Comptes]])");
     }
 }
