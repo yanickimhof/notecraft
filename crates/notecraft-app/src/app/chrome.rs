@@ -720,19 +720,39 @@ impl NcApp {
         let age = at.elapsed().as_secs_f32();
         if age > 4.0 {
             self.toast = None;
+            self.toast_open = None;
             return;
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
         let screen = ctx.content_rect();
+        let (open_link, open_label, accent) = (self.toast_open.is_some(), self.t("open"), self.pal.accent);
+        let mut go = false;
         egui::Area::new(Id::unique("toast"))
             .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -24.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
                     ui.set_max_width(screen.width() * 0.6);
-                    ui.label(RichText::new(msg).size(13.5));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(msg).size(13.5));
+                        if open_link {
+                            let r = ui.add(
+                                egui::Label::new(RichText::new(open_label).size(13.5).underline().color(accent))
+                                    .sense(egui::Sense::click()),
+                            );
+                            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                go = true;
+                            }
+                        }
+                    });
                 });
             });
+        if go {
+            if let Some(doc) = self.toast_open.take() {
+                self.navigate(Target::Doc(doc));
+            }
+            self.toast = None;
+        }
     }
 
     pub(super) fn handle_dropped_files(&mut self, ctx: &egui::Context) {

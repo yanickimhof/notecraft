@@ -109,12 +109,17 @@ impl NcApp {
 
     fn save_quick_note(&mut self, text: &str) {
         self.flush_save();
-        let saved = tr(self.prefs.lang, "qn_saved");
+        let lang = self.prefs.lang;
+        let title = match self.prefs.quick_note_page.trim() {
+            "" => "Inbox".to_string(),
+            t => t.to_string(),
+        };
+        let pin = !self.prefs.quick_note_pinned;
         let Some(ws) = self.ws.as_mut() else { return };
-        let id = match ws.resolve_title("Inbox") {
-            Some(DocId::Page(id)) => id,
-            _ => match ws.create_page(None, "Inbox") {
-                Ok(id) => id,
+        let (id, created) = match ws.resolve_title(&title) {
+            Some(DocId::Page(id)) => (id, false),
+            _ => match ws.create_page(None, &title) {
+                Ok(id) => (id, true),
                 Err(e) => return self.notify(e.to_string()),
             },
         };
@@ -123,10 +128,17 @@ impl NcApp {
             p.blocks.retain(|b| !(b.kind == BlockKind::Paragraph && b.text.is_empty()));
             p.blocks.extend(note_blocks(&stamp, text));
         }
-        match ws.save_page(&id) {
-            Ok(()) => self.notify(saved),
-            Err(e) => self.notify(e.to_string()),
+        if let Err(e) = ws.save_page(&id) {
+            return self.notify(e.to_string());
         }
+        // the first time, the page goes to the favourites so it is one click away
+        let doc = DocId::Page(id);
+        if pin || created {
+            let _ = ws.set_favorite(&doc, true);
+            self.prefs.quick_note_pinned = true;
+        }
+        self.notify(format!("{} {title}", tr(lang, "qn_saved")));
+        self.toast_open = Some(doc);
     }
 }
 

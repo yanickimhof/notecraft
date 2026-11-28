@@ -240,6 +240,9 @@ impl NcApp {
             ];
             cycle(ui, &pal, &mut self.prefs.lang, &opts, false);
         });
+        srow(ui, &pal, tr(lang, "qn_page"), tr(lang, "qn_page_sub"), None, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.prefs.quick_note_page).hint_text("Inbox").desired_width(150.0));
+        });
         if let Some(root) = self.ws.as_ref().map(|w| w.root.clone()) {
             srow(ui, &pal, tr(lang, "files_notes"), &tilde(&root), None, |ui| {
                 if text_link(ui, &pal, tr(lang, "show_short")).clicked() {

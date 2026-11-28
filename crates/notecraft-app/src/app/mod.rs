@@ -79,6 +79,10 @@ pub struct Prefs {
     pub demo_seen: bool,
     /// Asks GitHub once at start whether a newer version exists.
     pub check_updates: bool,
+    /// Title of the page the quick note is added to.
+    pub quick_note_page: String,
+    /// The quick note page was pinned to the favourites once (never again, so unpinning sticks).
+    pub quick_note_pinned: bool,
     /// Open tabs of the last session (`Target::key`), with the active one and the workspace they belong to.
     pub tabs: Vec<String>,
     pub active_tab: usize,
@@ -118,6 +122,8 @@ impl Default for Prefs {
             onboarded: false,
             demo_seen: false,
             check_updates: true,
+            quick_note_page: "Inbox".to_string(),
+            quick_note_pinned: false,
             tabs: Vec::new(),
             active_tab: 0,
             tabs_workspace: None,
@@ -215,6 +221,8 @@ pub struct NcApp {
     pub title_before: Option<(Target, String)>,
     pub focus_title: bool,
     pub toast: Option<(String, Instant)>,
+    /// A page the current toast offers to open.
+    pub toast_open: Option<DocId>,
     pub settings_open: bool,
     /// The settings window was closed since it was last drawn, and the tab it showed: a reopened window or a
     /// new tab starts at the top.
@@ -323,6 +331,7 @@ impl NcApp {
             title_before: None,
             focus_title: false,
             toast: None,
+            toast_open: None,
             settings_open: false,
             settings_fresh: true,
             settings_seen_tab: 0,

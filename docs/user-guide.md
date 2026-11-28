@@ -136,4 +136,4 @@ The full list is also in **Settings, Shortcuts**.
 
 ## Everyday comfort
 
-Light and dark mode, English and French, zoom and VoiceOver labels. The menu bar mark opens the window, creates a page, takes a quick note (a small window; the text is added to your Inbox page, with the date and time), jumps to the finder or quits. A `notecraft` command line tool (index, search, import, export, backups) is described in the [technical guide](technical.md).
+Light and dark mode, English and French, zoom and VoiceOver labels. The menu bar mark opens the window, creates a page, takes a quick note (a small window of its own; the text is added with the date and time to your Inbox page, or to the page chosen in Settings), jumps to the finder or quits. A `notecraft` command line tool (index, search, import, export, backups) is described in the [technical guide](technical.md).
