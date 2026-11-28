@@ -601,7 +601,7 @@ impl Workspace {
                 return self.divert_to_conflict_copy(&DocId::Page(id.into()), &on_disk, &text);
             }
         }
-        let p = self.pages.get_mut(id).unwrap();
+        let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         atomic_write(&target, text.as_bytes())?;
         let mut removed = None;
         if let Some(old) = &p.path {
@@ -636,7 +636,7 @@ impl Workspace {
                 return self.divert_to_conflict_copy(&DocId::Database(id.into()), &on_disk, &format!("{json}\n"));
             }
         }
-        let d = self.dbs.get_mut(id).unwrap();
+        let d = self.dbs.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         let moved = d.dir != target && d.dir.exists() && !target.exists();
         if moved {
             fs::rename(&d.dir, &target)?;
@@ -688,8 +688,8 @@ impl Workspace {
                 return self.divert_to_conflict_copy(&DocId::Row(db.into(), row.into()), &on_disk, &text);
             }
         }
-        let d = self.dbs.get_mut(db).unwrap();
-        let r = d.rows.get_mut(row).unwrap();
+        let d = self.dbs.get_mut(db).ok_or_else(|| Error::NotFound(db.into()))?;
+        let r = d.rows.get_mut(row).ok_or_else(|| Error::NotFound(row.into()))?;
         atomic_write(&target, text.as_bytes())?;
         let mut removed = None;
         if let Some(old) = &r.path {

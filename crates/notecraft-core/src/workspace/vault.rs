@@ -171,7 +171,7 @@ impl Workspace {
                 let t = Page::parse(&text, "")?;
                 let m = blocks::merge_blocks(base, &mine, &t.blocks);
                 if let (Some(m), DocId::Page(id)) = (&m, doc) {
-                    let p = self.pages.get_mut(id).unwrap();
+                    let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.clone()))?;
                     let title = p.meta.title.clone();
                     p.meta = PageMetaMerge::take(t.meta, &title);
                     p.blocks = m.clone();
@@ -182,7 +182,11 @@ impl Workspace {
                 let t = Row::parse(&text)?;
                 let m = blocks::merge_blocks(base, &mine, &t.blocks);
                 if let Some(m) = &m {
-                    let row = self.dbs.get_mut(db).unwrap().rows.get_mut(r).unwrap();
+                    let row = self
+                        .dbs
+                        .get_mut(db)
+                        .and_then(|d| d.rows.get_mut(r))
+                        .ok_or_else(|| Error::NotFound(r.clone()))?;
                     let title = row.meta.title.clone();
                     row.meta = crate::database::RowMeta { title, ..t.meta };
                     row.blocks = m.clone();

@@ -198,14 +198,14 @@ impl Workspace {
             let parent = new_parent.map(String::from);
             let changed = match d {
                 DocId::Page(id) => {
-                    let p = self.pages.get_mut(id).unwrap();
+                    let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.clone()))?;
                     let c = p.meta.order != order || p.meta.parent != parent;
                     p.meta.order = order;
                     p.meta.parent = parent;
                     c
                 }
                 DocId::Database(id) => {
-                    let s = &mut self.dbs.get_mut(id).unwrap().schema;
+                    let s = &mut self.dbs.get_mut(id).ok_or_else(|| Error::NotFound(id.clone()))?.schema;
                     let c = s.order != order || s.parent != parent;
                     s.order = order;
                     s.parent = parent;
