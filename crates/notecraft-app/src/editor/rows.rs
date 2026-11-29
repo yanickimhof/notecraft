@@ -81,11 +81,8 @@ impl EditorState {
             );
             let rounding = if last { CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 } } else { CornerRadius::ZERO };
             let mut shapes = Vec::new();
-            if let Some((_, Some(bg))) = theme::block_color(&blocks[c].color, env.pal.dark) {
-                let wide = Rect::from_min_max(egui::pos2(rect.min.x - 6.0, rect.min.y), rect.max);
-                shapes.push(egui::epaint::RectShape::filled(wide, CornerRadius::ZERO, bg).into());
-            }
-            shapes.push(egui::epaint::RectShape::filled(rect, rounding, env.pal.callout_bg).into());
+            let tint = theme::block_color(&blocks[c].color, env.pal.dark).and_then(|(_, bg)| bg);
+            shapes.push(egui::epaint::RectShape::filled(rect, rounding, tint.unwrap_or(env.pal.callout_bg)).into());
             ui.painter().set(grp_slot, egui::Shape::Vec(shapes));
             if last {
                 ui.add_space(8.0);

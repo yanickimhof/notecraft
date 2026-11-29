@@ -17,8 +17,10 @@ impl EditorState {
         let pal = env.pal;
         let bid = blocks[i].id;
         let has_kids = blocks.get(i + 1).is_some_and(|b| b.depth > blocks[i].depth);
+        // a colour on the callout tints the whole box (grey by default)
+        let fill = theme::block_color(&blocks[i].color, pal.dark).and_then(|(_, bg)| bg).unwrap_or(pal.callout_bg);
         let fr = egui::Frame::NONE
-            .fill(pal.callout_bg)
+            .fill(fill)
             .corner_radius(if has_kids { CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 } } else { CornerRadius::same(6) })
             .inner_margin(egui::Margin { left: 12, right: 16, top: 12, bottom: if has_kids { 4 } else { 12 } })
             .show(ui, |ui| {
