@@ -79,7 +79,7 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     if cleaned.chars().count() <= SINGLE_PASS_CHARS {
         progress.set_total(1);
         let md = crate::clean_answer(&llm(&single_pass_prompt(req, &cleaned, &speakers))?);
-        let md = clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes);
+        let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
         progress.advance();
         let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
         return Ok(NotesOutput { markdown, flagged, parts: 1 });
@@ -103,7 +103,7 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     let extracts = thin(extracts, EXTRACT_BUDGET);
 
     let md = crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts))?);
-    let md = clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes);
+    let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
     Ok(NotesOutput { markdown, flagged, parts: parts.len() })
@@ -357,7 +357,7 @@ Rules: use only this part. A decision is only what was explicitly agreed, and an
 
 fn write_prompt(req: &NotesRequest, context: &str, speakers: &[String], extracts: &[Extract]) -> Prompt {
     let system = format!(
-        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Keep it short enough to be read in two minutes: the summary has at most 6 topics of at most 4 bullets each, merge what belongs together and drop what is minor. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
+        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Follow the template exactly: its headings, in its order, and add no section it does not have. Write actions as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Keep it short enough to be read in two minutes: the summary has at most 6 topics of at most 4 bullets each, merge what belongs together and drop what is minor. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. They are the only source of the notes.\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language of the extracts.",
@@ -701,6 +701,55 @@ fn compact(s: &str) -> String {
     fold(s).chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
+const NOTHING: &[&str] = &["none", "aucun", "aucune", "nothing", "noneexplicit", "nodecision", "notmentioned", "nonmentionne", "nomention", "nodate", "n/a", "na", "tbd"];
+
+/// Tidies the lists a small model writes its own way: sections that only say "none" go, checkboxes belong to
+/// actions only, and "owner | action | date" becomes "Action (owner, date)".
+pub fn tidy_lists(notes: &str) -> String {
+    let mut sections: Vec<(Option<&str>, Vec<String>)> = vec![(None, Vec::new())];
+    for line in notes.lines() {
+        if line.starts_with("## ") {
+            sections.push((Some(line), Vec::new()));
+        } else if let Some(last) = sections.last_mut() {
+            last.1.push(line.to_string());
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for (head, body) in sections {
+        let is_actions = head.is_some_and(|h| {
+            let f = fold(h);
+            f.contains("action") || f.contains("aktion") || f.contains("todo") || f.contains("tache")
+        });
+        let text: String = body.iter().map(|l| l.trim_start_matches(['-', '*', ' ', '[', ']', 'x']).trim()).collect::<Vec<_>>().join(" ");
+        let c = compact(&text);
+        if head.is_some() && c.chars().count() < 60 && NOTHING.iter().any(|n| c.starts_with(n)) {
+            continue;
+        }
+        out.extend(head.map(str::to_string));
+        for l in body {
+            let t = l.trim_start();
+            let box_item = t.starts_with("- [ ] ") || t.starts_with("- [x] ") || t.starts_with("- [X] ");
+            if box_item && !is_actions {
+                out.push(format!("- {}", &t[6..]));
+            } else if box_item && t[6..].contains(" | ") {
+                let f: Vec<&str> = t[6..].split(" | ").map(str::trim).collect();
+                let unknown = |o: &str| o.is_empty() || o == "-" || is_generic_speaker(o);
+                let (owner, action, due) = match f.as_slice() {
+                    [o, a] => (*o, *a, "-"),
+                    [o, a, d, ..] => (*o, *a, *d),
+                    _ => ("-", t[6..].trim(), "-"),
+                };
+                let owner = if unknown(owner) { "TBD" } else { owner };
+                let due = if due.is_empty() || due == "-" { "TBD" } else { due };
+                out.push(format!("- [ ] {action} ({owner}, {due})"));
+            } else {
+                out.push(l);
+            }
+        }
+    }
+    out.join("\n")
+}
+
 /// Removes sections whose whole content is a line of the template copied as it is (small models do that
 /// for a section they have nothing for).
 pub fn drop_echoed_sections(notes: &str, structure: &str) -> String {
@@ -928,6 +977,16 @@ mod tests {
     fn only_the_first_questions_are_kept() {
         let items: Vec<Extract> = (0..30).map(|i| Extract { kind: Kind::Question, text: format!("question {i}") }).collect();
         assert_eq!(thin(items, 100_000).len(), MAX_QUESTIONS);
+    }
+
+    #[test]
+    fn lists_are_tidied() {
+        let notes = "## Decisions\n- [ ] None explicitly stated.\n\n## Actions\n- [ ] Bob | send the offer | 4 Dec\n- [ ] Speaker 6 | review it | -\n\n## Summary\n- [x] kept as a bullet\n\n## Next meeting\nNone mentioned.";
+        let out = tidy_lists(notes);
+        assert!(!out.contains("Decisions") && !out.contains("Next meeting"), "{out}");
+        assert!(out.contains("- [ ] send the offer (Bob, 4 Dec)"), "{out}");
+        assert!(out.contains("- [ ] review it (TBD, TBD)"), "{out}");
+        assert!(out.contains("- kept as a bullet") && !out.contains("[x]"), "{out}");
     }
 
     #[test]
