@@ -647,6 +647,16 @@ impl NcApp {
 
     fn start_notes(&mut self, target: Target, block: u64, transcript: String) {
         let prefs = self.prefs.meeting.clone();
+        let page_notes = self
+            .ws
+            .as_mut()
+            .and_then(|ws| {
+                NcApp::blocks_mut(ws, &target).map(|b| {
+                    // what is written above the meeting: agenda, attendees
+                    b.iter().take_while(|x| x.id != block).map(|x| x.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+                })
+            })
+            .unwrap_or_default();
         let (title, date) = {
             let t = self
                 .ws
@@ -698,7 +708,7 @@ impl NcApp {
             let result = if matches!(engine, Engine::Ollama { .. }) {
                 // a local model cannot read an hour in one go: read it part by part
                 let llm = |p: &notecraft_ai::Prompt| notecraft_ai::complete_with_retry(&engine, p, t);
-                let req = notecraft_ai::pipeline::NotesRequest { structure: &structure, title: &title, date: &date, transcript: &transcript };
+                let req = notecraft_ai::pipeline::NotesRequest { structure: &structure, title: &title, date: &date, transcript: &transcript, page_notes: &page_notes };
                 notecraft_ai::pipeline::write_notes(&llm, &req, &shared).map(|o| o.markdown)
             } else {
                 // cloud models take the whole transcript

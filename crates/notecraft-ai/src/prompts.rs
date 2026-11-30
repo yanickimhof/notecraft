@@ -51,6 +51,14 @@ impl AiAction {
 pub struct Prompt {
     pub system: String,
     pub user: String,
+    /// Longest answer wanted, in tokens (local models: stops a model that loops). None: the default cap.
+    pub max_tokens: Option<u32>,
+}
+
+impl Prompt {
+    pub fn new(system: impl Into<String>, user: impl Into<String>) -> Self {
+        Prompt { system: system.into(), user: user.into(), max_tokens: None }
+    }
 }
 
 /// Longest page text sent (characters); the rest is cut.
@@ -97,7 +105,7 @@ pub fn build_prompt(action: &AiAction, title: &str, page_markdown: &str, selecti
     } else {
         FORMAT.to_string()
     };
-    Prompt { system, user: format!("{subject}\n\nTask: {task}") }
+    Prompt::new(system, format!("{subject}\n\nTask: {task}"))
 }
 
 /// The built-in note templates, in the order they are offered. `custom` uses the person's own instructions.
@@ -185,7 +193,7 @@ pub fn build_notes_prompt(
         "Meeting: {title}\nDate: {date}\n\n<transcript>\n{}\n</transcript>\n\nTask: {structure}\n\nLanguage: write every word of the notes, headings included, in the language the transcript is spoken in (a French transcript gives French notes with French headings). Never answer in English unless the transcript is in English.",
         clip_transcript(transcript)
     );
-    Prompt { system, user }
+    Prompt::new(system, user)
 }
 
 #[cfg(test)]

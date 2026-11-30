@@ -568,7 +568,8 @@ pub fn ollama_body(model: &str, p: &Prompt) -> Value {
         // reasoning models (qwen3, deepseek-r1...) otherwise spend minutes "thinking" before answering
         "think": false,
         "keep_alive": "30m",
-        "options": {"num_ctx": num_ctx, "temperature": 0.3},
+        // a model that loops would otherwise write until the timeout
+        "options": {"num_ctx": num_ctx, "temperature": 0.3, "num_predict": p.max_tokens.unwrap_or(4096)},
         "messages": [
             {"role": "system", "content": p.system},
             {"role": "user", "content": p.user}
