@@ -693,14 +693,17 @@ pub fn drop_echoed_sections(notes: &str, structure: &str) -> String {
 /// Marks "(?)" on every line of the notes holding a number or a proper name that neither the transcript nor
 /// `allowed` (template, title, date) contains. Returns the notes and how many lines were marked.
 pub fn flag_unsupported(notes: &str, transcript: &str, allowed: &str) -> (String, usize) {
-    let numbers = number_set(transcript);
+    let mut numbers = number_set(transcript);
+    numbers.extend(number_set(allowed));
     let mut words = word_set(transcript);
     words.extend(word_set(allowed));
     let mut flagged = 0;
     let mut out: Vec<String> = Vec::new();
     for line in notes.lines() {
         let t = line.trim_start();
-        if t.starts_with('#') || t.is_empty() || line.contains("(?)") {
+        // headings and bold topic titles are the model's own words, not facts
+        let is_title = t.starts_with("**") && t.trim_end().ends_with("**") && t.matches("**").count() == 2;
+        if t.starts_with('#') || t.is_empty() || is_title || line.contains("(?)") {
             out.push(line.to_string());
             continue;
         }
@@ -867,6 +870,13 @@ mod tests {
         // inline list
         let inline = clean_participants("Participants: Alice, Bob Martin, Excel", &speakers, "Bob Martin was there");
         assert_eq!(inline, "Participants: Alice, Bob Martin");
+    }
+
+    #[test]
+    fn titles_and_the_meeting_date_are_not_flagged() {
+        let notes = "# Plan\n27 Nov 2026 14:34\n\n**Demonstrations and Partnerships**\n- We ship Friday";
+        let (out, n) = flag_unsupported(notes, "Alice : we ship Friday", "27 Nov 2026 14:34");
+        assert_eq!(n, 0, "{out}");
     }
 
     #[test]
