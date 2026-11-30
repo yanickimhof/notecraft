@@ -16,7 +16,7 @@ pub mod publish;
 pub mod update;
 pub mod webpage;
 
-pub use prompts::{build_notes_prompt, build_prompt, note_structure_text, AiAction, Prompt, MAX_CHARS, NOTE_TEMPLATES};
+pub use prompts::{build_notes_prompt, build_prompt, meeting_date_from_title, DATE_UNKNOWN, note_structure_text, AiAction, Prompt, MAX_CHARS, NOTE_TEMPLATES};
 
 use serde_json::{json, Value};
 use std::time::Duration;

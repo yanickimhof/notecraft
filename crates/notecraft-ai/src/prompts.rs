@@ -135,6 +135,32 @@ fn clip_transcript(s: &str) -> String {
 
 /// Build the prompt that turns a meeting transcript into notes.
 /// `template` is one of [`NOTE_TEMPLATES`]; for `custom`, `custom_instructions` says what to write.
+/// The meeting's own date, read from a default title such as "Meeting 27 Nov 2026 14:34".
+/// The block only stores its title, so this is the one place where the start time survives.
+pub fn meeting_date_from_title(title: &str) -> Option<String> {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    for i in 0..words.len().saturating_sub(2) {
+        let day = words[i];
+        let month = words[i + 1].trim_end_matches('.');
+        let year = words[i + 2];
+        let ok_day = (1..=2).contains(&day.len()) && day.chars().all(|c| c.is_ascii_digit());
+        let ok_month = (3..=4).contains(&month.chars().count()) && month.chars().all(|c| c.is_alphabetic());
+        let ok_year = year.len() == 4 && year.chars().all(|c| c.is_ascii_digit());
+        if ok_day && ok_month && ok_year {
+            let time = words
+                .get(i + 3)
+                .filter(|t| t.len() == 5 && t.as_bytes()[2] == b':')
+                .map(|t| format!(" {t}"))
+                .unwrap_or_default();
+            return Some(format!("{day} {} {year}{time}", words[i + 1]));
+        }
+    }
+    None
+}
+
+/// What to put on the "Date:" line when the meeting date is not known: never today's date.
+pub const DATE_UNKNOWN: &str = "not recorded (do not guess a date and do not use today's date)";
+
 pub fn build_notes_prompt(
     template: &str,
     custom_instructions: &str,
@@ -174,6 +200,14 @@ mod tests {
         for t in NOTE_TEMPLATES {
             assert!(!build_notes_prompt(t, "", "T", "d", "x").user.is_empty());
         }
+    }
+
+    #[test]
+    fn meeting_date_comes_from_the_title() {
+        assert_eq!(meeting_date_from_title("Meeting 27 Nov 2026 14:34").as_deref(), Some("27 Nov 2026 14:34"));
+        assert_eq!(meeting_date_from_title("CroTech 5 Dec. 2026").as_deref(), Some("5 Dec. 2026"));
+        assert_eq!(meeting_date_from_title("Weekly STC"), None);
+        assert_eq!(meeting_date_from_title(""), None);
     }
 
     #[test]

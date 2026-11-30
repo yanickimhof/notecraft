@@ -649,7 +649,10 @@ impl NcApp {
                         .and_then(|b| b.iter().find(|x| x.id == block).map(|m| m.text.clone()))
                 })
                 .unwrap_or_default();
-            (t, now_label())
+            // The date of the meeting, not of the moment the notes are generated.
+            let d = notecraft_ai::meeting_date_from_title(&t)
+                .unwrap_or_else(|| notecraft_ai::DATE_UNKNOWN.to_string());
+            (t, d)
         };
         let effective = self.effective_template();
         let (tpl, custom) = if effective.starts_with("page:") {
