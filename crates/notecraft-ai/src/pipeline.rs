@@ -19,7 +19,9 @@ pub const PART_CHARS: usize = 7_000;
 /// How much of the previous part is repeated at the start of the next one.
 pub const PART_OVERLAP: usize = 600;
 /// More extracts than this are thinned out before writing (characters).
-pub const EXTRACT_BUDGET: usize = 36_000;
+pub const EXTRACT_BUDGET: usize = 16_000;
+/// At most this many open questions reach the notes.
+pub const MAX_QUESTIONS: usize = 10;
 
 /// Where the work stands, for the progress display.
 #[derive(Default)]
@@ -87,12 +89,13 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     // context sheet + one extraction per part + the final writing
     progress.set_total(parts.len() + 2);
 
+    let glossary = glossary_lines(req.structure);
     let context = clean_answer_text(&llm(&context_prompt(req, &cleaned, &speakers))?);
     progress.advance();
 
     let mut extracts = Vec::new();
     for (i, part) in parts.iter().enumerate() {
-        let raw = llm(&extract_prompt(&context, part, i + 1, parts.len()))?;
+        let raw = llm(&extract_prompt(&context, &glossary, part, i + 1, parts.len()))?;
         extracts.extend(parse_extracts(&raw, part));
         progress.advance();
     }
@@ -104,6 +107,27 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
     Ok(NotesOutput { markdown, flagged, parts: parts.len() })
+}
+
+/// Lines of the template that give preferred spellings (a glossary, known recognition errors): every step sees them.
+pub fn glossary_lines(structure: &str) -> String {
+    structure
+        .lines()
+        .map(|l| l.trim().trim_start_matches(['-', '*', ' ']).trim().to_string())
+        .filter(|l| {
+            let f = fold(l);
+            ["glossary", "glossaire", "vocabulary", "vocabulaire", "known recognition", "known errors", "erreurs connues"].iter().any(|k| f.starts_with(k))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn glossary_block(g: &str) -> String {
+    if g.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\nSpellings to prefer when a heard word is close (the transcript is automatic recognition):\n{}\n", g.trim())
+    }
 }
 
 fn clean_answer_text(s: &str) -> String {
@@ -318,7 +342,7 @@ fn context_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) -> Pro
     Prompt { max_tokens: Some(400), ..Prompt::new(system, user) }
 }
 
-fn extract_prompt(context: &str, part: &str, i: usize, n: usize) -> Prompt {
+fn extract_prompt(context: &str, glossary: &str, part: &str, i: usize, n: usize) -> Prompt {
     let system = format!(
         "You read one part of a meeting transcript and list what it contains. The transcript is automatic speech recognition, so words may be wrong. Output only lines in these forms, nothing else:\n\
 DECISION: what was decided | \"exact words from the part that show it\"\n\
@@ -327,13 +351,13 @@ FACT: subject | what was said, with every figure, name, date and reason\n\
 QUESTION: an open question or a point to validate | who should answer, or -\n\
 Rules: use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. If the part holds nothing of substance, write NONE. {LANG}"
     );
-    let user = format!("Briefing (may be incomplete):\n{context}\n\nPart {i} of {n}:\n<part>\n{part}\n</part>");
+    let user = format!("Briefing (may be incomplete):\n{context}\n{}\nPart {i} of {n}:\n<part>\n{part}\n</part>", glossary_block(glossary));
     Prompt { max_tokens: Some(1500), ..Prompt::new(system, user) }
 }
 
 fn write_prompt(req: &NotesRequest, context: &str, speakers: &[String], extracts: &[Extract]) -> Prompt {
     let system = format!(
-        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
+        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Keep it short enough to be read in two minutes: the summary has at most 6 topics of at most 4 bullets each, merge what belongs together and drop what is minor. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. They are the only source of the notes.\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language of the extracts.",
@@ -546,7 +570,8 @@ pub fn dedupe(items: Vec<Extract>) -> Vec<Extract> {
             *k == it.kind && {
                 let inter = s.intersection(&toks).count() as f32;
                 let union = (s.len() + toks.len()) as f32 - inter;
-                union > 0.0 && inter / union >= 0.7
+                let limit = if it.kind == Kind::Question { 0.5 } else { 0.7 };
+                union > 0.0 && inter / union >= limit
             }
         });
         if !dup {
@@ -559,6 +584,18 @@ pub fn dedupe(items: Vec<Extract>) -> Vec<Extract> {
 
 /// Keeps every decision, action and question, and thins the facts evenly when there are too many.
 pub fn thin(items: Vec<Extract>, budget: usize) -> Vec<Extract> {
+    let mut questions = 0;
+    let items: Vec<Extract> = items
+        .into_iter()
+        .filter(|e| {
+            if e.kind == Kind::Question {
+                questions += 1;
+                questions <= MAX_QUESTIONS
+            } else {
+                true
+            }
+        })
+        .collect();
     let size = |v: &[Extract]| v.iter().map(|e| e.text.chars().count() + 12).sum::<usize>();
     if size(&items) <= budget {
         return items;
@@ -877,6 +914,20 @@ mod tests {
         let notes = "# Plan\n27 Nov 2026 14:34\n\n**Demonstrations and Partnerships**\n- We ship Friday";
         let (out, n) = flag_unsupported(notes, "Alice : we ship Friday", "27 Nov 2026 14:34");
         assert_eq!(n, 0, "{out}");
+    }
+
+    #[test]
+    fn spellings_of_the_template_reach_every_step() {
+        let tpl = "- Glossary: prefer these spellings: Atlantis, Shield\n- Known recognition errors (heard → correct): Sayan → SCION\n- Write short notes";
+        let g = glossary_lines(tpl);
+        assert!(g.contains("Atlantis") && g.contains("SCION") && !g.contains("short notes"));
+        assert!(glossary_lines("## Summary").is_empty());
+    }
+
+    #[test]
+    fn only_the_first_questions_are_kept() {
+        let items: Vec<Extract> = (0..30).map(|i| Extract { kind: Kind::Question, text: format!("question {i}") }).collect();
+        assert_eq!(thin(items, 100_000).len(), MAX_QUESTIONS);
     }
 
     #[test]
