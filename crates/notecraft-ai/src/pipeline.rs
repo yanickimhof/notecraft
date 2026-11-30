@@ -339,7 +339,7 @@ fn context_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) -> Pro
         excerpt(cleaned, true, 3500),
         excerpt(cleaned, false, 3500)
     );
-    Prompt { max_tokens: Some(400), ..Prompt::new(system, user) }
+    Prompt { max_tokens: Some(400), temperature: Some(0.1), ..Prompt::new(system, user) }
 }
 
 fn extract_prompt(context: &str, glossary: &str, part: &str, i: usize, n: usize) -> Prompt {
@@ -349,15 +349,15 @@ DECISION: what was decided | \"exact words from the part that show it\"\n\
 ACTION: who | what must be done | due date, or - if not said | \"exact words from the part that show it\"\n\
 FACT: subject | what was said, with every figure, name, date and reason\n\
 QUESTION: an open question or a point to validate | who should answer, or -\n\
-Rules: use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. If the part holds nothing of substance, write NONE. {LANG}"
+Rules: use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. Meeting mechanics are neither decisions nor actions: sharing a screen, showing or going back a slide, asking a question, giving the floor, agreeing to continue. Only what concerns the subject of the meeting counts. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. If the part holds nothing of substance, write NONE. {LANG}"
     );
     let user = format!("Briefing (may be incomplete):\n{context}\n{}\nPart {i} of {n}:\n<part>\n{part}\n</part>", glossary_block(glossary));
-    Prompt { max_tokens: Some(1500), ..Prompt::new(system, user) }
+    Prompt { max_tokens: Some(1500), temperature: Some(0.1), ..Prompt::new(system, user) }
 }
 
 fn write_prompt(req: &NotesRequest, context: &str, speakers: &[String], extracts: &[Extract]) -> Prompt {
     let system = format!(
-        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Follow the template exactly: its headings, in its order, and add no section it does not have. Write actions as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Keep it short enough to be read in two minutes: the summary has at most 6 topics of at most 4 bullets each, merge what belongs together and drop what is minor. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
+        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Follow the template exactly: its headings, in its order, and add no section it does not have. Write actions as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only, not in the summary. Keep it short enough to be read in two minutes: the summary has at most 6 topics of at most 4 bullets each, merge what belongs together and drop what is minor. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. They are the only source of the notes.\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language of the extracts.",
@@ -507,7 +507,7 @@ pub fn fold(s: &str) -> String {
     out
 }
 
-/// Numbers in a text as plain digit strings: "37,000" and "37 000" both give "37000" (and "37", "000").
+/// Numbers in a text as plain digit strings: "41,500" and "41 500" both give "41500" (and "37", "000").
 fn numbers_in(s: &str) -> Vec<String> {
     let chars: Vec<char> = s.chars().collect();
     let mut runs: Vec<(usize, usize)> = Vec::new();
@@ -701,7 +701,7 @@ fn compact(s: &str) -> String {
     fold(s).chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-const NOTHING: &[&str] = &["none", "aucun", "aucune", "nothing", "noneexplicit", "nodecision", "notmentioned", "nonmentionne", "nomention", "nodate", "n/a", "na", "tbd"];
+const NOTHING: &[&str] = &["none", "aucun", "aucune", "nothing", "noexplicit", "nodecision", "noaction", "notmentioned", "nonmentionne", "nomention", "nodate", "nonespecified", "nonestated", "pasde", "na", "tbd"];
 
 /// Tidies the lists a small model writes its own way: sections that only say "none" go, checkboxes belong to
 /// actions only, and "owner | action | date" becomes "Action (owner, date)".
@@ -853,7 +853,7 @@ mod tests {
     fn transcript() -> String {
         let mut t = String::new();
         for i in 0..400 {
-            t.push_str(&format!("Alice : Point {i}: we discuss the budget of 37,000 for Bali and the plan for Lausanne.\n"));
+            t.push_str(&format!("Alice : Point {i}: we discuss the budget of 41,500 for Lyon and the plan for Geneva.\n"));
             t.push_str(&format!("Bob : Ok I will send the offer on 4 Dec, number {i}.\n"));
         }
         t
@@ -899,11 +899,11 @@ mod tests {
 
     #[test]
     fn extracts_are_parsed_and_checked() {
-        let part = "Alice : the budget is 37,000 for Bali and we go with Bali\nBob : I will send it";
-        let raw = "Sure!\n- DECISION: go with Bali | \"we go with Bali\"\nACTION: Bob | send the offer | 4 Dec | \"I will send it\"\nACTION: Carol | review | - | \"Carol will review it\"\nFACT: Bali | budget of 99,000\nFACT: Bali | budget of 37,000\nDECISION: invented | \"nobody ever said this\"\nDECISION: no quote at all\nrandom commentary\nNONE";
+        let part = "Alice : the budget is 41,500 for Lyon and we go with Lyon\nBob : I will send it";
+        let raw = "Sure!\n- DECISION: go with Lyon | \"we go with Lyon\"\nACTION: Bob | send the offer | 4 Dec | \"I will send it\"\nACTION: Carol | review | - | \"Carol will review it\"\nFACT: Lyon | budget of 99,000\nFACT: Lyon | budget of 41,500\nDECISION: invented | \"nobody ever said this\"\nDECISION: no quote at all\nrandom commentary\nNONE";
         let e = parse_extracts(raw, part);
         assert_eq!(e.len(), 7);
-        assert_eq!((e[0].kind.clone(), e[0].text.as_str()), (Kind::Decision, "go with Bali"));
+        assert_eq!((e[0].kind.clone(), e[0].text.as_str()), (Kind::Decision, "go with Lyon"));
         assert_eq!((e[1].kind.clone(), e[1].text.as_str()), (Kind::Action, "Bob | send the offer | 4 Dec"));
         assert_eq!(e[2].kind, Kind::Fact, "an action nobody can be quoted on is only a fact");
         assert!(e[3].text.ends_with("(?)"), "number not in the part is marked");
@@ -914,9 +914,9 @@ mod tests {
 
     #[test]
     fn numbers_are_compared_without_separators() {
-        assert!(numbers_in("37,000 and 37 000").contains(&"37000".to_string()));
-        let src = number_set("the sum is 37,000 euros");
-        assert!(!unsupported_numbers("a budget of 37 000", &src));
+        assert!(numbers_in("41,500 and 41 500").contains(&"41500".to_string()));
+        let src = number_set("the sum is 41,500 euros");
+        assert!(!unsupported_numbers("a budget of 41 500", &src));
         assert!(unsupported_numbers("a budget of 48 000", &src));
         // small numbers are often spoken as words
         assert!(!unsupported_numbers("2 engineers", &src));
@@ -924,13 +924,13 @@ mod tests {
 
     #[test]
     fn invented_names_and_figures_are_marked() {
-        let transcript = "Alice : we use the shared drive. The budget is 37,000.";
-        let notes = "# Notes\n- We use SharePoint for files\n- Budget of 37 000\n- Budget of 52 000\n- Alice sends the file";
+        let transcript = "Alice : we use the shared drive. The budget is 41,500.";
+        let notes = "# Notes\n- We use Dropbox for files\n- Budget of 41 500\n- Budget of 52 000\n- Alice sends the file";
         let (out, n) = flag_unsupported(notes, transcript, "");
         assert_eq!(n, 2, "{out}");
-        assert!(out.contains("SharePoint (?)") || out.contains("for files (?)"));
+        assert!(out.contains("Dropbox (?)") || out.contains("for files (?)"));
         assert!(out.contains("52 000 (?)") || out.contains("52 000\n") || out.contains("(?)"));
-        assert!(!out.contains("Budget of 37 000 (?)"));
+        assert!(!out.contains("Budget of 41 500 (?)"));
         assert!(!out.contains("Alice sends the file (?)"));
     }
 
@@ -960,8 +960,8 @@ mod tests {
 
     #[test]
     fn titles_and_the_meeting_date_are_not_flagged() {
-        let notes = "# Plan\n27 Nov 2026 14:34\n\n**Demonstrations and Partnerships**\n- We ship Friday";
-        let (out, n) = flag_unsupported(notes, "Alice : we ship Friday", "27 Nov 2026 14:34");
+        let notes = "# Plan\n12 Mar 2026 09:30\n\n**Demonstrations and Partnerships**\n- We ship Friday";
+        let (out, n) = flag_unsupported(notes, "Alice : we ship Friday", "12 Mar 2026 09:30");
         assert_eq!(n, 0, "{out}");
     }
 
@@ -984,6 +984,8 @@ mod tests {
         let notes = "## Decisions\n- [ ] None explicitly stated.\n\n## Actions\n- [ ] Bob | send the offer | 4 Dec\n- [ ] Speaker 6 | review it | -\n\n## Summary\n- [x] kept as a bullet\n\n## Next meeting\nNone mentioned.";
         let out = tidy_lists(notes);
         assert!(!out.contains("Decisions") && !out.contains("Next meeting"), "{out}");
+        let explicit = tidy_lists("## Decisions\n- No explicit decisions were made in the transcript.\n\n## Summary\n- kept");
+        assert!(!explicit.contains("Decisions") && explicit.contains("kept"), "{explicit}");
         assert!(out.contains("- [ ] send the offer (Bob, 4 Dec)"), "{out}");
         assert!(out.contains("- [ ] review it (TBD, TBD)"), "{out}");
         assert!(out.contains("- kept as a bullet") && !out.contains("[x]"), "{out}");
@@ -997,8 +999,8 @@ mod tests {
 
     #[test]
     fn duplicates_are_dropped_and_facts_thinned() {
-        let a = Extract { kind: Kind::Fact, text: "Bali | budget of 37,000 for the survey".into() };
-        let b = Extract { kind: Kind::Fact, text: "Bali | the budget of 37,000 for the survey".into() };
+        let a = Extract { kind: Kind::Fact, text: "Lyon | budget of 41,500 for the survey".into() };
+        let b = Extract { kind: Kind::Fact, text: "Lyon | the budget of 41,500 for the survey".into() };
         assert_eq!(dedupe(vec![a.clone(), b]).len(), 1);
         let many: Vec<Extract> = (0..100).map(|i| Extract { kind: Kind::Fact, text: format!("fact number {i} {}", "x".repeat(100)) }).collect();
         let mut with_decision = many.clone();
@@ -1016,15 +1018,15 @@ mod tests {
             if p.system.contains("prepare the reader") {
                 Ok("Purpose: plan\nMain subjects: budget".into())
             } else if p.system.contains("list what it contains") {
-                Ok("FACT: Bali | budget of 37,000\nACTION: Bob | send the offer | 4 Dec | \"I will send the offer on 4 Dec\"".into())
+                Ok("FACT: Lyon | budget of 41,500\nACTION: Bob | send the offer | 4 Dec | \"I will send the offer on 4 Dec\"".into())
             } else {
                 assert!(p.user.contains("<extracts>"));
                 assert!(p.user.contains("Bob | send the offer | 4 Dec"));
                 assert!(!p.user.contains("Point 17:"), "the final prompt carries extracts, not the transcript");
-                Ok("# Notes\n- Budget of 37 000 for Bali\n- Bob sends the offer".into())
+                Ok("# Notes\n- Budget of 41 500 for Lyon\n- Bob sends the offer".into())
             }
         };
-        let req = NotesRequest { structure: "## Summary", title: "Plan", date: "27 Nov 2026", transcript: &transcript(), page_notes: "" };
+        let req = NotesRequest { structure: "## Summary", title: "Plan", date: "12 Mar 2026", transcript: &transcript(), page_notes: "" };
         let progress = Progress::default();
         let out = write_notes(&llm, &req, &progress).unwrap();
         assert!(out.parts > 3);

@@ -569,7 +569,7 @@ pub fn ollama_body(model: &str, p: &Prompt) -> Value {
         "think": false,
         "keep_alive": "30m",
         // a model that loops would otherwise write until the timeout
-        "options": {"num_ctx": num_ctx, "temperature": 0.3, "num_predict": p.max_tokens.unwrap_or(4096)},
+        "options": {"num_ctx": num_ctx, "temperature": p.temperature.unwrap_or(0.3), "num_predict": p.max_tokens.unwrap_or(4096)},
         "messages": [
             {"role": "system", "content": p.system},
             {"role": "user", "content": p.user}

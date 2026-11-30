@@ -47,17 +47,19 @@ impl AiAction {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Prompt {
     pub system: String,
     pub user: String,
     /// Longest answer wanted, in tokens (local models: stops a model that loops). None: the default cap.
     pub max_tokens: Option<u32>,
+    /// Sampling temperature for local models (None: 0.3). Extraction wants it low.
+    pub temperature: Option<f32>,
 }
 
 impl Prompt {
     pub fn new(system: impl Into<String>, user: impl Into<String>) -> Self {
-        Prompt { system: system.into(), user: user.into(), max_tokens: None }
+        Prompt { system: system.into(), user: user.into(), max_tokens: None, temperature: None }
     }
 }
 
@@ -142,7 +144,7 @@ fn clip_transcript(s: &str) -> String {
 }
 
 /// Build the prompt that turns a meeting transcript into notes.
-/// The meeting's own date, read from a default title such as "Meeting 27 Nov 2026 14:34".
+/// The meeting's own date, read from a default title such as "Meeting 12 Mar 2026 09:30".
 /// The block only stores its title, so this is the one place where the start time survives.
 pub fn meeting_date_from_title(title: &str) -> Option<String> {
     let words: Vec<&str> = title.split_whitespace().collect();
@@ -217,9 +219,9 @@ mod tests {
 
     #[test]
     fn meeting_date_comes_from_the_title() {
-        assert_eq!(meeting_date_from_title("Meeting 27 Nov 2026 14:34").as_deref(), Some("27 Nov 2026 14:34"));
-        assert_eq!(meeting_date_from_title("CroTech 5 Dec. 2026").as_deref(), Some("5 Dec. 2026"));
-        assert_eq!(meeting_date_from_title("Weekly STC"), None);
+        assert_eq!(meeting_date_from_title("Meeting 12 Mar 2026 09:30").as_deref(), Some("12 Mar 2026 09:30"));
+        assert_eq!(meeting_date_from_title("Acme 5 Dec. 2026").as_deref(), Some("5 Dec. 2026"));
+        assert_eq!(meeting_date_from_title("Weekly sync"), None);
         assert_eq!(meeting_date_from_title(""), None);
     }
 
