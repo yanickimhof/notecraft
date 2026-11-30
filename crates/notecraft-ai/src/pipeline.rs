@@ -77,7 +77,7 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     if cleaned.chars().count() <= SINGLE_PASS_CHARS {
         progress.set_total(1);
         let md = crate::clean_answer(&llm(&single_pass_prompt(req, &cleaned, &speakers))?);
-        let md = drop_echoed_sections(&md, req.structure);
+        let md = clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes);
         progress.advance();
         let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
         return Ok(NotesOutput { markdown, flagged, parts: 1 });
@@ -100,7 +100,7 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     let extracts = thin(extracts, EXTRACT_BUDGET);
 
     let md = crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts))?);
-    let md = drop_echoed_sections(&md, req.structure);
+    let md = clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes);
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
     Ok(NotesOutput { markdown, flagged, parts: parts.len() })
@@ -336,7 +336,7 @@ fn write_prompt(req: &NotesRequest, context: &str, speakers: &[String], extracts
         "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
     );
     let user = format!(
-        "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. They are the only source of the notes.\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language of the extracts.",
+        "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. They are the only source of the notes.\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language of the extracts.",
         req.title,
         req.date,
         speakers_line(speakers),
@@ -397,7 +397,7 @@ pub fn parse_extracts(raw: &str, part: &str) -> Vec<Extract> {
         if matches!(kind, Kind::Decision | Kind::Action) {
             // a decision or an action needs words of the transcript that prove it, else it is only a fact
             let (body, quote) = split_quote(&text);
-            if !quote.as_deref().is_some_and(|q| quote_supported(q, &part_lines)) {
+            if !quote.as_deref().is_some_and(|q| quote_supported(q, &part_lines)) || body.contains('?') {
                 kind = Kind::Fact;
             }
             text = body;
@@ -610,6 +610,56 @@ fn render_extracts(items: &[Extract]) -> String {
 // ---------------------------------------------------------------------------------------------
 // Checking the notes against the transcript
 
+fn is_participants_line(l: &str) -> bool {
+    let t = fold(l.trim().trim_start_matches(['#', '*', '-', ' ']));
+    t.starts_with("participant") || t.starts_with("attendee") || t.starts_with("present") || t.starts_with("teilnehmer")
+}
+
+/// Keeps in the participants list only people who are speakers of the transcript or named on the page.
+/// A model that is given a list of terms to keep readily takes them for people.
+pub fn clean_participants(notes: &str, speakers: &[String], page_notes: &str) -> String {
+    let mut allowed = word_set(&speakers.join(" "));
+    allowed.extend(word_set(page_notes));
+    let known = |name: &str| {
+        let t = tokens(name);
+        !t.is_empty() && t.iter().all(|w| allowed.contains(&fold(w)))
+    };
+    let lines: Vec<&str> = notes.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if !is_participants_line(line) {
+            out.push(line.to_string());
+            i += 1;
+            continue;
+        }
+        // the line itself, then the bullets that follow it
+        let head = line.trim_end();
+        let (label, inline) = match head.split_once(':') {
+            Some((a, b)) => (format!("{a}:"), b.trim().trim_matches('*').trim().to_string()),
+            None => (head.to_string(), String::new()),
+        };
+        let mut names: Vec<String> = inline.split([',', ';']).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        let mut j = i + 1;
+        while j < lines.len() && lines[j].trim_start().starts_with("- ") {
+            names.push(lines[j].trim_start()[2..].trim().to_string());
+            j += 1;
+        }
+        let kept: Vec<String> = names.into_iter().filter(|n| known(n)).collect();
+        if !kept.is_empty() {
+            if inline.is_empty() && label.trim_start().starts_with('#') {
+                out.push(label.trim_end_matches(':').to_string());
+                out.extend(kept.iter().map(|n| format!("- {n}")));
+            } else {
+                out.push(format!("{} {}", label.trim_end(), kept.join(", ")));
+            }
+        }
+        i = j;
+    }
+    out.join("\n")
+}
+
 fn compact(s: &str) -> String {
     fold(s).chars().filter(|c| c.is_alphanumeric()).collect()
 }
@@ -802,6 +852,21 @@ mod tests {
         assert_eq!(drop_echoed_sections(notes, tpl), "## Summary\n- We ship Friday.");
         let real = "## Next meeting\n- Friday at 10";
         assert_eq!(drop_echoed_sections(real, tpl), real);
+    }
+
+    #[test]
+    fn participants_must_be_people_of_the_meeting() {
+        let speakers = vec!["Alice".to_string()];
+        let notes = "# T\n\n## Participants:\n- Alice\n- Excel\n- GPS\n\n## TL;DR\nx";
+        let out = clean_participants(notes, &speakers, "Attendees: Bob Martin");
+        assert!(out.contains("- Alice") && !out.contains("Excel") && !out.contains("GPS"), "{out}");
+        assert!(out.contains("## TL;DR"));
+        // nobody known: the line goes
+        let none = clean_participants("Participants: Gira, Chat\n\nText", &[], "");
+        assert_eq!(none.trim(), "Text");
+        // inline list
+        let inline = clean_participants("Participants: Alice, Bob Martin, Excel", &speakers, "Bob Martin was there");
+        assert_eq!(inline, "Participants: Alice, Bob Martin");
     }
 
     #[test]
