@@ -56,7 +56,7 @@ pub struct Prompt {
 /// Longest page text sent (characters); the rest is cut.
 pub const MAX_CHARS: usize = 60_000;
 
-const FORMAT: &str = "You are a writing assistant inside a personal notes app. Reply in Markdown using only paragraphs, # headings, - bullet lists, 1. numbered lists, - [ ] to-dos, > quotes and fenced code. Reply with the result only: no preamble, no closing remarks.";
+pub(crate) const FORMAT: &str = "You are a writing assistant inside a personal notes app. Reply in Markdown using only paragraphs, # headings, - bullet lists, 1. numbered lists, - [ ] to-dos, > quotes and fenced code. Reply with the result only: no preamble, no closing remarks.";
 
 fn clip(s: &str) -> String {
     if s.chars().count() <= MAX_CHARS {
@@ -134,7 +134,6 @@ fn clip_transcript(s: &str) -> String {
 }
 
 /// Build the prompt that turns a meeting transcript into notes.
-/// `template` is one of [`NOTE_TEMPLATES`]; for `custom`, `custom_instructions` says what to write.
 /// The meeting's own date, read from a default title such as "Meeting 27 Nov 2026 14:34".
 /// The block only stores its title, so this is the one place where the start time survives.
 pub fn meeting_date_from_title(title: &str) -> Option<String> {
@@ -161,6 +160,16 @@ pub fn meeting_date_from_title(title: &str) -> Option<String> {
 /// What to put on the "Date:" line when the meeting date is not known: never today's date.
 pub const DATE_UNKNOWN: &str = "not recorded (do not guess a date and do not use today's date)";
 
+/// What the notes must contain: the custom instructions, or the built-in template.
+pub fn notes_structure<'a>(template: &str, custom_instructions: &'a str) -> &'a str {
+    if template == "custom" && !custom_instructions.trim().is_empty() {
+        custom_instructions.trim()
+    } else {
+        note_structure(template)
+    }
+}
+
+/// `template` is one of [`NOTE_TEMPLATES`]; for `custom`, `custom_instructions` says what to write.
 pub fn build_notes_prompt(
     template: &str,
     custom_instructions: &str,
@@ -168,11 +177,7 @@ pub fn build_notes_prompt(
     date: &str,
     transcript: &str,
 ) -> Prompt {
-    let structure = if template == "custom" && !custom_instructions.trim().is_empty() {
-        custom_instructions.trim()
-    } else {
-        note_structure(template)
-    };
+    let structure = notes_structure(template, custom_instructions);
     let system = format!(
         "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions or tasks that were not said. If something is unclear, say it is unclear. Always write the notes in the language of the transcript."
     );

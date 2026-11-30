@@ -11,12 +11,13 @@
 //! Results are always returned as drafts; the app asks before applying them.
 
 pub mod keychain;
+pub mod pipeline;
 pub mod prompts;
 pub mod publish;
 pub mod update;
 pub mod webpage;
 
-pub use prompts::{build_notes_prompt, build_prompt, meeting_date_from_title, DATE_UNKNOWN, note_structure_text, AiAction, Prompt, MAX_CHARS, NOTE_TEMPLATES};
+pub use prompts::{build_notes_prompt, notes_structure, build_prompt, meeting_date_from_title, DATE_UNKNOWN, note_structure_text, AiAction, Prompt, MAX_CHARS, NOTE_TEMPLATES};
 
 use serde_json::{json, Value};
 use std::time::Duration;

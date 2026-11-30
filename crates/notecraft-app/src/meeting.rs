@@ -148,6 +148,8 @@ struct NotesJob {
     target: Target,
     block: u64,
     engine_label: String,
+    /// Which step a long meeting is at (reading part 3 of 9...).
+    progress: Arc<notecraft_ai::pipeline::Progress>,
     rx: Receiver<Result<String, AiError>>,
 }
 
@@ -312,7 +314,12 @@ impl NcApp {
                 .filter(|s| !s.finishing)
                 .map(|s| (s.block, s.recorder.as_ref().map_or(0.0, Recorder::level), s.started.elapsed(), s.ready)),
             finishing: m.session.as_ref().filter(|s| s.finishing).map(|s| s.block),
-            writing: m.notes.as_ref().map(|n| (n.block, n.engine_label.clone())),
+            writing: m.notes.as_ref().map(|n| {
+                (n.block, match n.progress.label() {
+                    Some(p) if n.progress.total.load(std::sync::atomic::Ordering::Relaxed) > 1 => format!("{} ({p})", n.engine_label),
+                    _ => n.engine_label.clone(),
+                })
+            }),
             download: m.download.as_ref().map(|d| {
                 let total = d.total.load(Ordering::Relaxed).max(1);
                 (d.label.clone(), d.done.load(Ordering::Relaxed) as f32 / total as f32)
@@ -668,7 +675,7 @@ impl NcApp {
         } else {
             (prefs.template.clone(), prefs.custom.clone())
         };
-        let prompt = notecraft_ai::build_notes_prompt(&tpl, &custom, &title, &date, &transcript);
+        let structure = notecraft_ai::notes_structure(&tpl, &custom).to_string();
         let mut engine = self.prefs.ai.engine();
         if let Engine::Ollama { model, .. } = &mut engine {
             if model.trim().is_empty() {
@@ -683,11 +690,24 @@ impl NcApp {
         }
         let engine_label = engine.label();
         let (tx, rx) = channel();
+        let progress = Arc::new(notecraft_ai::pipeline::Progress::default());
+        let shared = progress.clone();
         std::thread::spawn(move || {
+            // each call may take a few minutes on a small local model; a long meeting makes several calls
             let t = Timeouts { connect: Duration::from_secs(6), total: Duration::from_secs(300) };
-            let _ = tx.send(notecraft_ai::complete_with_retry(&engine, &prompt, t));
+            let result = if matches!(engine, Engine::Ollama { .. }) {
+                // a local model cannot read an hour in one go: read it part by part
+                let llm = |p: &notecraft_ai::Prompt| notecraft_ai::complete_with_retry(&engine, p, t);
+                let req = notecraft_ai::pipeline::NotesRequest { structure: &structure, title: &title, date: &date, transcript: &transcript };
+                notecraft_ai::pipeline::write_notes(&llm, &req, &shared).map(|o| o.markdown)
+            } else {
+                // cloud models take the whole transcript
+                let prompt = notecraft_ai::build_notes_prompt(&tpl, &custom, &title, &date, &transcript);
+                notecraft_ai::complete_with_retry(&engine, &prompt, t)
+            };
+            let _ = tx.send(result);
         });
-        self.meeting.notes = Some(NotesJob { target, block, engine_label, rx });
+        self.meeting.notes = Some(NotesJob { target, block, engine_label, progress, rx });
     }
 
     /// Put the notes after the meeting block, replacing the previous notes.
