@@ -2,6 +2,20 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com). Bug fixes are not itemised.
 
+## 0.7.0 (2026-12-01)
+
+### Added
+- Meeting notes for long recordings with the local model: the transcript is cleaned, cut into overlapping parts, the decisions, actions, figures and questions are extracted part by part, then the notes are written from those extracts. Progress is shown as a step counter. Cloud engines keep a single pass.
+- Checks against invented content: a decision or an action must rest on a quote from the transcript, unknown owners become "TBD", figures and names that are not in the source are marked with (?), and sections that only repeat the template are dropped.
+- Your Whisper vocabulary (Settings, Meetings) is also used as a glossary when the notes are written, so names and jargon keep their spelling.
+- The meeting date is read from the title ("27 Nov 2026", "30.11.2026", "2026-11-30"); when there is none, the model is told not to guess.
+- One microphone in a meeting room: a new option tells the voices apart (Speaker 1, Speaker 2...) instead of labelling everything "Me".
+- The page text above the meeting block (agenda, attendees) is given to the model as context.
+
+### Changed
+- The local model gets a lower temperature for extraction and a cap on the length of each answer, which stops repetition loops.
+- Empty sections ("none") are removed from the notes, and tasks outside the actions section become plain bullets.
+
 ## 0.6.0 (2026-11-27)
 
 ### Added

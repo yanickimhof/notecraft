@@ -147,6 +147,19 @@ fn clip_transcript(s: &str) -> String {
 /// The meeting's own date, read from a default title such as "Meeting 12 Mar 2026 09:30".
 /// The block only stores its title, so this is the one place where the start time survives.
 pub fn meeting_date_from_title(title: &str) -> Option<String> {
+    // 30.11.2026, 30/11/2026, 2026-11-30
+    for w in title.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';' | '|')) {
+        let w = w.trim_matches(['-', '_', ':', '–']);
+        let parts: Vec<&str> = w.split(['.', '/', '-']).collect();
+        let num = |p: &str, n: std::ops::RangeInclusive<usize>| n.contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit());
+        if parts.len() == 3 {
+            let day_first = num(parts[0], 1..=2) && num(parts[1], 1..=2) && num(parts[2], 4..=4);
+            let year_first = num(parts[0], 4..=4) && num(parts[1], 1..=2) && num(parts[2], 1..=2);
+            if day_first || year_first {
+                return Some(w.to_string());
+            }
+        }
+    }
     let words: Vec<&str> = title.split_whitespace().collect();
     for i in 0..words.len().saturating_sub(2) {
         let day = words[i];
@@ -222,6 +235,9 @@ mod tests {
         assert_eq!(meeting_date_from_title("Meeting 12 Mar 2026 09:30").as_deref(), Some("12 Mar 2026 09:30"));
         assert_eq!(meeting_date_from_title("Acme 5 Dec. 2026").as_deref(), Some("5 Dec. 2026"));
         assert_eq!(meeting_date_from_title("Weekly sync"), None);
+        assert_eq!(meeting_date_from_title("Sync démo - 30.11.2026 ").as_deref(), Some("30.11.2026"));
+        assert_eq!(meeting_date_from_title("Review 2026-11-30").as_deref(), Some("2026-11-30"));
+        assert_eq!(meeting_date_from_title("Room 12.5 notes"), None);
         assert_eq!(meeting_date_from_title(""), None);
     }
 

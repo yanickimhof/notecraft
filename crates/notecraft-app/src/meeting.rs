@@ -44,6 +44,8 @@ pub struct MeetingPrefs {
     pub seed_failed: bool,
     /// Speech engine: "auto" (Parakeet for English when it is downloaded), "whisper" or "parakeet".
     pub engine: String,
+    /// One microphone in a room: tell the voices apart ("Speaker 1", "Speaker 2"...) instead of one "Me".
+    pub room_voices: bool,
 }
 
 impl Default for MeetingPrefs {
@@ -58,6 +60,7 @@ impl Default for MeetingPrefs {
             auto_notes: true,
             vocabulary: String::new(),
             engine: "auto".into(),
+            room_voices: false,
             notes_seeded: false,
             seed_failed: false,
         }
@@ -581,7 +584,8 @@ impl NcApp {
             pending: Vec::new(),
             pending_sys: Vec::new(),
             split: source == notecraft_meeting::Source::Both,
-            remote_only: source == notecraft_meeting::Source::System,
+            remote_only: source == notecraft_meeting::Source::System
+                || (source == notecraft_meeting::Source::Microphone && self.prefs.meeting.room_voices),
             me: self.t("speaker_me").to_string(),
             others: self.t("speaker_others").to_string(),
             parts: Vec::new(),
@@ -686,6 +690,7 @@ impl NcApp {
             (prefs.template.clone(), prefs.custom.clone())
         };
         let structure = notecraft_ai::notes_structure(&tpl, &custom).to_string();
+        let vocabulary = prefs.vocabulary.clone();
         let mut engine = self.prefs.ai.engine();
         if let Engine::Ollama { model, .. } = &mut engine {
             if model.trim().is_empty() {
@@ -708,7 +713,7 @@ impl NcApp {
             let result = if matches!(engine, Engine::Ollama { .. }) {
                 // a local model cannot read an hour in one go: read it part by part
                 let llm = |p: &notecraft_ai::Prompt| notecraft_ai::complete_with_retry(&engine, p, t);
-                let req = notecraft_ai::pipeline::NotesRequest { structure: &structure, title: &title, date: &date, transcript: &transcript, page_notes: &page_notes };
+                let req = notecraft_ai::pipeline::NotesRequest { structure: &structure, title: &title, date: &date, transcript: &transcript, page_notes: &page_notes, vocabulary: &vocabulary };
                 notecraft_ai::pipeline::write_notes(&llm, &req, &shared).map(|o| o.markdown)
             } else {
                 // cloud models take the whole transcript

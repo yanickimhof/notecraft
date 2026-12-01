@@ -87,6 +87,12 @@ impl NcApp {
                 }
             }
         });
+        // one microphone for a whole room: tell the voices apart
+        if self.prefs.meeting.source == "mic" {
+            srow_tip(ui, &pal, tr(lang, "meeting_room_voices"), "", None, tr(lang, "meeting_room_voices_hint"), |ui| {
+                toggle(ui, &pal, &mut self.prefs.meeting.room_voices);
+            });
+        }
         // the microphone: a click steps to the next one
         srow(ui, &pal, tr(lang, "meeting_microphone"), "", None, |ui| {
             let (devices, default) = notecraft_meeting::input_devices();

@@ -426,6 +426,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("meeting_source_mic", "Microphone", "Microphone"),
     ("meeting_source_system", "System audio (video calls)", "Audio du système (appels vidéo)"),
     ("meeting_source_both", "Microphone and system audio", "Micro et audio du système"),
+    ("meeting_room_voices", "Tell the voices apart", "Distinguer les voix"),
+    ("meeting_room_voices_hint", "For one microphone in a meeting room: each voice becomes Speaker 1, Speaker 2... instead of everything being Me. It works best when people take turns.", "Pour un seul micro dans une salle de réunion : chaque voix devient Interlocuteur 1, Interlocuteur 2... au lieu de tout attribuer à Moi. Cela fonctionne mieux quand les gens parlent chacun leur tour."),
     ("meeting_source_hint", "System audio is everything this Mac plays, so the other people in a call. It needs macOS 14.6 or later, and macOS asks permission the first time. Use headphones with Microphone and system audio, otherwise the speakers are heard twice.", "L'audio du système, c'est tout ce que ce Mac joue, donc les autres participants d'un appel. Il demande macOS 14.6 ou plus récent, et macOS demande l'autorisation la première fois. Avec Micro et audio du système, portez un casque, sinon les haut-parleurs sont entendus deux fois."),
     ("meeting_mic_default", "System default", "Par défaut du système"),
     ("meeting_silent_device", "No sound from", "Aucun son de"),

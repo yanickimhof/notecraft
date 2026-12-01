@@ -54,6 +54,8 @@ pub struct NotesRequest<'a> {
     pub transcript: &'a str,
     /// What the page says above the meeting (agenda, attendees...). May be empty.
     pub page_notes: &'a str,
+    /// The user's own vocabulary (names, projects, jargon), as typed in the settings. May be empty.
+    pub vocabulary: &'a str,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,7 +91,7 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     // context sheet + one extraction per part + the final writing
     progress.set_total(parts.len() + 2);
 
-    let glossary = glossary_lines(req.structure);
+    let glossary = all_glossary(req);
     let context = clean_answer_text(&llm(&context_prompt(req, &cleaned, &speakers))?);
     progress.advance();
 
@@ -107,6 +109,20 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
     Ok(NotesOutput { markdown, flagged, parts: parts.len() })
+}
+
+/// The template's spellings and the user's vocabulary, as one block every step sees.
+fn all_glossary(req: &NotesRequest) -> String {
+    let mut g = glossary_lines(req.structure);
+    let v = req.vocabulary.trim();
+    if !v.is_empty() {
+        if !g.is_empty() {
+            g.push('\n');
+        }
+        g.push_str("Names and terms spelled this way: ");
+        g.push_str(&v.split(['\n', ',']).map(str::trim).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "));
+    }
+    g
 }
 
 /// Lines of the template that give preferred spellings (a glossary, known recognition errors): every step sees them.
@@ -136,7 +152,7 @@ fn clean_answer_text(s: &str) -> String {
 
 /// Text whose words are always allowed in the notes: the template (it may hold a glossary), the title, the date.
 fn allowed_text(req: &NotesRequest) -> String {
-    format!("{} {} {} {}", req.structure, req.title, req.date, req.page_notes)
+    format!("{} {} {} {} {}", req.structure, req.title, req.date, req.page_notes, req.vocabulary)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -295,11 +311,12 @@ fn single_pass_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) ->
         "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. If something is unclear, say it is unclear. Always write the notes in the language of the transcript."
     );
     let user = format!(
-        "Meeting: {}\nDate: {}\n{}{}\n<transcript>\n{}\n</transcript>\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language the transcript is spoken in.",
+        "Meeting: {}\nDate: {}\n{}{}{}\n<transcript>\n{}\n</transcript>\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language the transcript is spoken in.",
         req.title,
         req.date,
         speakers_line(speakers),
         page_notes_block(req),
+        glossary_block(&all_glossary(req)),
         cleaned,
         req.structure
     );
@@ -974,6 +991,14 @@ mod tests {
     }
 
     #[test]
+    fn the_users_vocabulary_reaches_every_step() {
+        let req = NotesRequest { structure: "## Summary", title: "T", date: "d", transcript: "x", page_notes: "", vocabulary: "Atlantis,\nSCION" };
+        assert_eq!(all_glossary(&req), "Names and terms spelled this way: Atlantis, SCION");
+        let p = single_pass_prompt(&req, "Alice : hello", &[]);
+        assert!(p.user.contains("Atlantis, SCION"));
+    }
+
+    #[test]
     fn only_the_first_questions_are_kept() {
         let items: Vec<Extract> = (0..30).map(|i| Extract { kind: Kind::Question, text: format!("question {i}") }).collect();
         assert_eq!(thin(items, 100_000).len(), MAX_QUESTIONS);
@@ -1026,7 +1051,7 @@ mod tests {
                 Ok("# Notes\n- Budget of 41 500 for Lyon\n- Bob sends the offer".into())
             }
         };
-        let req = NotesRequest { structure: "## Summary", title: "Plan", date: "12 Mar 2026", transcript: &transcript(), page_notes: "" };
+        let req = NotesRequest { structure: "## Summary", title: "Plan", date: "12 Mar 2026", transcript: &transcript(), page_notes: "", vocabulary: "" };
         let progress = Progress::default();
         let out = write_notes(&llm, &req, &progress).unwrap();
         assert!(out.parts > 3);
@@ -1042,7 +1067,7 @@ mod tests {
             *calls.borrow_mut() += 1;
             Ok("- We ship Friday".into())
         };
-        let req = NotesRequest { structure: "## Summary", title: "T", date: "d", transcript: "Alice : we ship Friday.", page_notes: "" };
+        let req = NotesRequest { structure: "## Summary", title: "T", date: "d", transcript: "Alice : we ship Friday.", page_notes: "", vocabulary: "" };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert_eq!((out.parts, *calls.borrow()), (1, 1));
     }
