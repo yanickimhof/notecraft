@@ -149,6 +149,8 @@ struct Session {
     sys_loudest: f32,
     /// The user was told that the system audio is silent.
     sys_warned: bool,
+    /// The Mac plays nothing, so the voices of the room are told apart on the microphone.
+    room_mode: bool,
     device: String,
 }
 
@@ -300,6 +302,15 @@ pub fn rename_speaker(blocks: &mut [Block], j: usize, old: &str, new: &str) -> u
         }
     }
     n
+}
+
+/// Loudness above which the system audio counts as playing something.
+const SYSTEM_SOUND: f32 = 0.002;
+
+/// Whether a recording of both sources should treat the microphone as a room: after half a minute the
+/// microphone has heard people and the Mac has played nothing.
+fn room_fallback(elapsed_secs: u64, mic_loudest: f32, sys_loudest: f32) -> bool {
+    elapsed_secs >= 30 && mic_loudest > 0.02 && sys_loudest < SYSTEM_SOUND
 }
 
 /// "22 Nov 2026 23:40", local time.
@@ -607,6 +618,7 @@ impl NcApp {
             mic_loudest: 0.0,
             sys_loudest: 0.0,
             sys_warned: false,
+            room_mode: false,
             device,
         });
     }
@@ -627,7 +639,9 @@ impl NcApp {
         }
         if !s.pending.is_empty() {
             let rest = std::mem::take(&mut s.pending);
-            if s.split {
+            if s.split && s.room_mode {
+                s.transcriber.push_remote(rest, &s.others);
+            } else if s.split {
                 s.transcriber.push_labeled(rest, &s.me);
             } else if s.remote_only {
                 s.transcriber.push_remote(rest, &s.others);
@@ -841,15 +855,22 @@ impl NcApp {
                     s.sys_loudest = s.sys_loudest.max(r.system_level());
                 }
             }
-            // The microphone hears people but the Mac plays nothing: the call is heard through the room
-            // (Teams muted, another output), so the other voices are only in the microphone.
-            if s.split && !s.sys_warned && !s.finishing && s.started.elapsed() > Duration::from_secs(45) && s.mic_loudest > 0.02 && s.sys_loudest < 0.002 {
-                s.sys_warned = true;
-                silent_system = true;
+            // The microphone hears people but the Mac plays nothing: the call is heard through the room, so
+            // the voices are told apart on the microphone. If the Mac starts playing, the sources are kept apart again.
+            if s.split && !s.finishing {
+                if !s.room_mode && !s.sys_warned && room_fallback(s.started.elapsed().as_secs(), s.mic_loudest, s.sys_loudest) {
+                    s.room_mode = true;
+                    s.sys_warned = true;
+                    silent_system = true;
+                } else if s.room_mode && s.sys_loudest >= SYSTEM_SOUND {
+                    s.room_mode = false;
+                }
             }
             if !s.finishing {
                 for chunk in due_chunks(&mut s.pending) {
-                    if s.split {
+                    if s.split && s.room_mode {
+                        s.transcriber.push_remote(chunk, &s.others);
+                    } else if s.split {
                         s.transcriber.push_labeled(chunk, &s.me);
                     } else if s.remote_only {
                         s.transcriber.push_remote(chunk, &s.others);
@@ -1016,6 +1037,14 @@ mod tests {
         let mut blocks = transcript(&["Speaker 1 : a", "Speaker 2 : b", "Speaker 3 : c"]);
         assert_eq!(rename_speaker(&mut blocks, 1, "Speaker 3", "Speaker 1"), 1);
         assert_eq!(speakers(&blocks, 1), vec!["Speaker 1", "Speaker 2"]);
+    }
+
+    #[test]
+    fn a_silent_mac_with_a_heard_room_switches_to_voices_on_the_microphone() {
+        assert!(room_fallback(30, 0.05, 0.0));
+        assert!(!room_fallback(10, 0.05, 0.0), "too early");
+        assert!(!room_fallback(60, 0.005, 0.0), "nobody speaks");
+        assert!(!room_fallback(60, 0.05, 0.05), "the Mac plays the call");
     }
 
     #[test]

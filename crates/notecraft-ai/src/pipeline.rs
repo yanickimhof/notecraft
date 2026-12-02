@@ -22,6 +22,8 @@ pub const PART_OVERLAP: usize = 600;
 pub const EXTRACT_BUDGET: usize = 16_000;
 /// At most this many open questions reach the notes.
 pub const MAX_QUESTIONS: usize = 10;
+/// A part longer than this that yields nothing is asked about again.
+const EMPTY_PART_CHARS: usize = 2_000;
 
 /// Where the work stands, for the progress display.
 #[derive(Default)]
@@ -97,18 +99,35 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
 
     let mut extracts = Vec::new();
     for (i, part) in parts.iter().enumerate() {
-        let raw = llm(&extract_prompt(&context, &glossary, part, i + 1, parts.len()))?;
-        extracts.extend(parse_extracts(&raw, part));
+        let raw = llm(&extract_prompt(&context, &glossary, part, i + 1, parts.len(), false))?;
+        let mut found = parse_extracts(&raw, part);
+        // a long part cannot hold nothing: ask again, more firmly
+        if found.is_empty() && part.chars().count() > EMPTY_PART_CHARS {
+            let raw = llm(&extract_prompt(&context, &glossary, part, i + 1, parts.len(), true))?;
+            found = parse_extracts(&raw, part);
+        }
+        if debug_notes() {
+            eprintln!("--- part {} answer ---\n{raw}\n--- kept {} of it ---\n{}", i + 1, found.len(), render_extracts(&found));
+        }
+        extracts.extend(found);
         progress.advance();
     }
     let extracts = dedupe(extracts);
     let extracts = thin(extracts, EXTRACT_BUDGET);
+    if debug_notes() {
+        eprintln!("--- briefing ---\n{context}\n--- extracts for the writing ---\n{}", render_extracts(&extracts));
+    }
 
     let md = crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts))?);
     let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
     Ok(NotesOutput { markdown, flagged, parts: parts.len() })
+}
+
+/// Set NOTECRAFT_DEBUG_NOTES to print what the model answered at each step (to stderr).
+fn debug_notes() -> bool {
+    std::env::var_os("NOTECRAFT_DEBUG_NOTES").is_some()
 }
 
 /// The template's spellings and the user's vocabulary, as one block every step sees.
@@ -381,16 +400,19 @@ fn context_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) -> Pro
     Prompt { max_tokens: Some(400), temperature: Some(0.1), ..Prompt::new(system, user) }
 }
 
-fn extract_prompt(context: &str, glossary: &str, part: &str, i: usize, n: usize) -> Prompt {
+fn extract_prompt(context: &str, glossary: &str, part: &str, i: usize, n: usize, forced: bool) -> Prompt {
     let system = format!(
         "You read one part of a meeting transcript and list what it contains. The transcript is automatic speech recognition, so words may be wrong. Output only lines in these forms, nothing else:\n\
 DECISION: what was decided | \"exact words from the part that show it\"\n\
 ACTION: who | what must be done | due date, or - if not said | \"exact words from the part that show it\"\n\
 FACT: subject | what was said, with every figure, name, date and reason\n\
 QUESTION: an open question or a point to validate | who should answer, or -\n\
-Rules: each line of the part may start with its time in brackets; ignore the time in your answer. Use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. Meeting mechanics are neither decisions nor actions: sharing a screen, showing or going back a slide, asking a question, giving the floor, agreeing to continue. Only what concerns the subject of the meeting counts. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. If the part holds nothing of substance, write NONE. {LANG}"
+Rules: each line of the part may start with its time in brackets; ignore the time in your answer. Use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. Meeting mechanics and small talk are neither decisions nor actions: sharing a screen, showing or going back a slide, asking a question, giving the floor, agreeing to continue, getting coffee, greetings, who joins or leaves, when the meeting itself starts or ends. Never name a person who is not named in the part: if the speaker is not named, write the subject, not a name. Only what concerns the subject of the meeting counts. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. Write NONE only when the part is nothing but greetings, small talk or trouble with the call itself. {LANG}"
     );
-    let user = format!("Briefing (may be incomplete):\n{context}\n{}\nPart {i} of {n}:\n<part>\n{part}\n</part>", glossary_block(glossary));
+    let mut user = format!("Briefing (may be incomplete):\n{context}\n{}\nPart {i} of {n}:\n<part>\n{part}\n</part>", glossary_block(glossary));
+    if forced {
+        user.push_str("\n\nThis part is not empty: people explain, decide and ask things about the subject of the meeting. List at least 8 FACT lines with what was said (figures, names, tools, reasons), then any DECISION, ACTION or QUESTION. Do not write NONE.");
+    }
     Prompt { max_tokens: Some(1500), temperature: Some(0.1), ..Prompt::new(system, user) }
 }
 
@@ -1074,6 +1096,33 @@ FACT: report | the report ships on Friday";
         let old = clean_segments("Alice : hello there
 Alice : second part");
         assert_eq!(old, vec!["Alice : hello there second part"]);
+    }
+
+    #[test]
+    fn a_long_part_that_comes_back_empty_is_asked_about_again() {
+        use std::cell::Cell;
+        let line = "Alice : the new pipeline keeps every raw file and the cleaned version is rebuilt from the latest raw one each week";
+        let transcript = std::iter::repeat(line).take(200).collect::<Vec<_>>().join("\n");
+        let asked_again = Cell::new(0);
+        let llm = |p: &Prompt| -> Result<String, AiError> {
+            if p.system.contains("list what it contains") {
+                if p.user.contains("This part is not empty") {
+                    asked_again.set(asked_again.get() + 1);
+                    Ok("FACT: pipeline | every raw file is kept and the cleaned version is rebuilt each week".into())
+                } else {
+                    Ok("NONE".into())
+                }
+            } else if p.system.contains("You write meeting notes") {
+                assert!(p.user.contains("every raw file is kept"), "the facts reach the writing step");
+                Ok("## Summary\n- raw files are kept".into())
+            } else {
+                Ok("Purpose: a pipeline".into())
+            }
+        };
+        let req = NotesRequest { structure: "## Summary", title: "T", date: "d", transcript: &transcript, page_notes: "", vocabulary: "" };
+        let out = write_notes(&llm, &req, &Progress::default()).unwrap();
+        assert!(asked_again.get() >= 2, "every empty part was asked again");
+        assert!(out.markdown.contains("raw files are kept"));
     }
 
     #[test]

@@ -10,6 +10,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com). Bug fixes are no
 - Your Whisper vocabulary (Settings, Meetings) is also used as a glossary when the notes are written, so names and jargon keep their spelling.
 - The meeting date is read from the title ("27 Nov 2026", "30.11.2026", "2026-11-30"); when there is none, the model is told not to guess.
 - One microphone in a meeting room: a new option tells the voices apart (Speaker 1, Speaker 2...) instead of labelling everything "Me".
+- Every line of a transcript starts with the time it was said, for example [12:31]. Renaming speakers keeps the times, and decisions, actions and open points in the notes carry the time they come from.
+- A notice when the microphone hears people but the Mac plays no sound (a call heard through the room, Teams muted): it suggests the microphone with "Tell the voices apart".
+- A part of a long meeting that the model judges empty is asked about again more firmly, so that no stretch of the discussion is lost from the notes.
 - The page text above the meeting block (agenda, attendees) is given to the model as context.
 
 ### Changed
