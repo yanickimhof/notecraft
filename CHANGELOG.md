@@ -2,6 +2,14 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com). Bug fixes are not itemised.
 
+## 0.7.0 (2026-12-02)
+
+### Added
+- Meeting notes for long recordings with the local model: the whole discussion is covered, with a progress counter. The notes keep to what was said: decisions and actions rest on the transcript, unknown owners stay "TBD" and doubtful figures or names are marked (?).
+- Time of every line in the transcript, and on the decisions, actions and open points of the notes.
+- Meetings in a room: when the Mac plays no sound, the voices heard by the microphone are told apart automatically (Speaker 1, 2...). A setting does the same with the microphone alone.
+- Your meeting vocabulary also guides the notes, and the date of the meeting is read from its title.
+
 ## 0.6.0 (2026-11-27)
 
 ### Added

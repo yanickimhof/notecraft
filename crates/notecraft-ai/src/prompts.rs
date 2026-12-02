@@ -47,16 +47,26 @@ impl AiAction {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Prompt {
     pub system: String,
     pub user: String,
+    /// Longest answer wanted, in tokens (local models: stops a model that loops). None: the default cap.
+    pub max_tokens: Option<u32>,
+    /// Sampling temperature for local models (None: 0.3). Extraction wants it low.
+    pub temperature: Option<f32>,
+}
+
+impl Prompt {
+    pub fn new(system: impl Into<String>, user: impl Into<String>) -> Self {
+        Prompt { system: system.into(), user: user.into(), max_tokens: None, temperature: None }
+    }
 }
 
 /// Longest page text sent (characters); the rest is cut.
 pub const MAX_CHARS: usize = 60_000;
 
-const FORMAT: &str = "You are a writing assistant inside a personal notes app. Reply in Markdown using only paragraphs, # headings, - bullet lists, 1. numbered lists, - [ ] to-dos, > quotes and fenced code. Reply with the result only: no preamble, no closing remarks.";
+pub(crate) const FORMAT: &str = "You are a writing assistant inside a personal notes app. Reply in Markdown using only paragraphs, # headings, - bullet lists, 1. numbered lists, - [ ] to-dos, > quotes and fenced code. Reply with the result only: no preamble, no closing remarks.";
 
 fn clip(s: &str) -> String {
     if s.chars().count() <= MAX_CHARS {
@@ -97,7 +107,7 @@ pub fn build_prompt(action: &AiAction, title: &str, page_markdown: &str, selecti
     } else {
         FORMAT.to_string()
     };
-    Prompt { system, user: format!("{subject}\n\nTask: {task}") }
+    Prompt::new(system, format!("{subject}\n\nTask: {task}"))
 }
 
 /// The built-in note templates, in the order they are offered. `custom` uses the person's own instructions.
@@ -134,6 +144,54 @@ fn clip_transcript(s: &str) -> String {
 }
 
 /// Build the prompt that turns a meeting transcript into notes.
+/// The meeting's own date, read from a default title such as "Meeting 12 Mar 2026 09:30".
+/// The block only stores its title, so this is the one place where the start time survives.
+pub fn meeting_date_from_title(title: &str) -> Option<String> {
+    // 30.11.2026, 30/11/2026, 2026-11-30
+    for w in title.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';' | '|')) {
+        let w = w.trim_matches(['-', '_', ':', '–']);
+        let parts: Vec<&str> = w.split(['.', '/', '-']).collect();
+        let num = |p: &str, n: std::ops::RangeInclusive<usize>| n.contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit());
+        if parts.len() == 3 {
+            let day_first = num(parts[0], 1..=2) && num(parts[1], 1..=2) && num(parts[2], 4..=4);
+            let year_first = num(parts[0], 4..=4) && num(parts[1], 1..=2) && num(parts[2], 1..=2);
+            if day_first || year_first {
+                return Some(w.to_string());
+            }
+        }
+    }
+    let words: Vec<&str> = title.split_whitespace().collect();
+    for i in 0..words.len().saturating_sub(2) {
+        let day = words[i];
+        let month = words[i + 1].trim_end_matches('.');
+        let year = words[i + 2];
+        let ok_day = (1..=2).contains(&day.len()) && day.chars().all(|c| c.is_ascii_digit());
+        let ok_month = (3..=4).contains(&month.chars().count()) && month.chars().all(|c| c.is_alphabetic());
+        let ok_year = year.len() == 4 && year.chars().all(|c| c.is_ascii_digit());
+        if ok_day && ok_month && ok_year {
+            let time = words
+                .get(i + 3)
+                .filter(|t| t.len() == 5 && t.as_bytes()[2] == b':')
+                .map(|t| format!(" {t}"))
+                .unwrap_or_default();
+            return Some(format!("{day} {} {year}{time}", words[i + 1]));
+        }
+    }
+    None
+}
+
+/// What to put on the "Date:" line when the meeting date is not known: never today's date.
+pub const DATE_UNKNOWN: &str = "not recorded (do not guess a date and do not use today's date)";
+
+/// What the notes must contain: the custom instructions, or the built-in template.
+pub fn notes_structure<'a>(template: &str, custom_instructions: &'a str) -> &'a str {
+    if template == "custom" && !custom_instructions.trim().is_empty() {
+        custom_instructions.trim()
+    } else {
+        note_structure(template)
+    }
+}
+
 /// `template` is one of [`NOTE_TEMPLATES`]; for `custom`, `custom_instructions` says what to write.
 pub fn build_notes_prompt(
     template: &str,
@@ -142,11 +200,7 @@ pub fn build_notes_prompt(
     date: &str,
     transcript: &str,
 ) -> Prompt {
-    let structure = if template == "custom" && !custom_instructions.trim().is_empty() {
-        custom_instructions.trim()
-    } else {
-        note_structure(template)
-    };
+    let structure = notes_structure(template, custom_instructions);
     let system = format!(
         "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions or tasks that were not said. If something is unclear, say it is unclear. Always write the notes in the language of the transcript."
     );
@@ -154,7 +208,7 @@ pub fn build_notes_prompt(
         "Meeting: {title}\nDate: {date}\n\n<transcript>\n{}\n</transcript>\n\nTask: {structure}\n\nLanguage: write every word of the notes, headings included, in the language the transcript is spoken in (a French transcript gives French notes with French headings). Never answer in English unless the transcript is in English.",
         clip_transcript(transcript)
     );
-    Prompt { system, user }
+    Prompt::new(system, user)
 }
 
 #[cfg(test)]
@@ -174,6 +228,17 @@ mod tests {
         for t in NOTE_TEMPLATES {
             assert!(!build_notes_prompt(t, "", "T", "d", "x").user.is_empty());
         }
+    }
+
+    #[test]
+    fn meeting_date_comes_from_the_title() {
+        assert_eq!(meeting_date_from_title("Meeting 12 Mar 2026 09:30").as_deref(), Some("12 Mar 2026 09:30"));
+        assert_eq!(meeting_date_from_title("Acme 5 Dec. 2026").as_deref(), Some("5 Dec. 2026"));
+        assert_eq!(meeting_date_from_title("Weekly sync"), None);
+        assert_eq!(meeting_date_from_title("Sync démo - 30.11.2026 ").as_deref(), Some("30.11.2026"));
+        assert_eq!(meeting_date_from_title("Review 2026-11-30").as_deref(), Some("2026-11-30"));
+        assert_eq!(meeting_date_from_title("Room 12.5 notes"), None);
+        assert_eq!(meeting_date_from_title(""), None);
     }
 
     #[test]

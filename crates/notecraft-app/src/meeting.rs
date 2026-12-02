@@ -44,6 +44,8 @@ pub struct MeetingPrefs {
     pub seed_failed: bool,
     /// Speech engine: "auto" (Parakeet for English when it is downloaded), "whisper" or "parakeet".
     pub engine: String,
+    /// One microphone in a room: tell the voices apart ("Speaker 1", "Speaker 2"...) instead of one "Me".
+    pub room_voices: bool,
 }
 
 impl Default for MeetingPrefs {
@@ -58,6 +60,7 @@ impl Default for MeetingPrefs {
             auto_notes: true,
             vocabulary: String::new(),
             engine: "auto".into(),
+            room_voices: false,
             notes_seeded: false,
             seed_failed: false,
         }
@@ -141,6 +144,13 @@ struct Session {
     finishing: bool,
     started: Instant,
     loudest: f32,
+    /// Loudest the microphone and the system audio have been (both sources recorded).
+    mic_loudest: f32,
+    sys_loudest: f32,
+    /// The user was told that the system audio is silent.
+    sys_warned: bool,
+    /// The Mac plays nothing, so the voices of the room are told apart on the microphone.
+    room_mode: bool,
     device: String,
 }
 
@@ -148,6 +158,8 @@ struct NotesJob {
     target: Target,
     block: u64,
     engine_label: String,
+    /// Which step a long meeting is at (reading part 3 of 9...).
+    progress: Arc<notecraft_ai::pipeline::Progress>,
     rx: Receiver<Result<String, AiError>>,
 }
 
@@ -230,6 +242,8 @@ fn valid_speaker(name: &str) -> bool {
 
 /// The name in front of a transcript paragraph: "Speaker 2 : hello" gives "Speaker 2".
 fn speaker_of(text: &str) -> Option<&str> {
+    // a line may start with the time it was said: "[12:31] Speaker 2 : hello"
+    let (_, text) = notecraft_meeting::split_time(text);
     let (label, rest) = text.split_once(" : ")?;
     let label = label.trim();
     (valid_speaker(label) && !rest.trim().is_empty()).then_some(label)
@@ -278,12 +292,25 @@ pub fn rename_speaker(blocks: &mut [Block], j: usize, old: &str, new: &str) -> u
     let mut n = 0;
     for b in &mut blocks[j + 1..end] {
         if speaker_of(&b.text) == Some(old) {
-            let rest = b.text.split_once(" : ").map(|(_, r)| r.to_string()).unwrap_or_default();
-            b.text = format!("{new} : {rest}");
+            let (time, body) = notecraft_meeting::split_time(&b.text);
+            let rest = body.split_once(" : ").map(|(_, r)| r.to_string()).unwrap_or_default();
+            b.text = match time {
+                Some(t) => format!("{t} {new} : {rest}"),
+                None => format!("{new} : {rest}"),
+            };
             n += 1;
         }
     }
     n
+}
+
+/// Loudness above which the system audio counts as playing something.
+const SYSTEM_SOUND: f32 = 0.002;
+
+/// Whether a recording of both sources should treat the microphone as a room: after half a minute the
+/// microphone has heard people and the Mac has played nothing.
+fn room_fallback(elapsed_secs: u64, mic_loudest: f32, sys_loudest: f32) -> bool {
+    elapsed_secs >= 30 && mic_loudest > 0.02 && sys_loudest < SYSTEM_SOUND
 }
 
 /// "22 Nov 2026 23:40", local time.
@@ -312,7 +339,12 @@ impl NcApp {
                 .filter(|s| !s.finishing)
                 .map(|s| (s.block, s.recorder.as_ref().map_or(0.0, Recorder::level), s.started.elapsed(), s.ready)),
             finishing: m.session.as_ref().filter(|s| s.finishing).map(|s| s.block),
-            writing: m.notes.as_ref().map(|n| (n.block, n.engine_label.clone())),
+            writing: m.notes.as_ref().map(|n| {
+                (n.block, match n.progress.label() {
+                    Some(p) if n.progress.total.load(std::sync::atomic::Ordering::Relaxed) > 1 => format!("{} ({p})", n.engine_label),
+                    _ => n.engine_label.clone(),
+                })
+            }),
             download: m.download.as_ref().map(|d| {
                 let total = d.total.load(Ordering::Relaxed).max(1);
                 (d.label.clone(), d.done.load(Ordering::Relaxed) as f32 / total as f32)
@@ -574,7 +606,8 @@ impl NcApp {
             pending: Vec::new(),
             pending_sys: Vec::new(),
             split: source == notecraft_meeting::Source::Both,
-            remote_only: source == notecraft_meeting::Source::System,
+            remote_only: source == notecraft_meeting::Source::System
+                || (source == notecraft_meeting::Source::Microphone && self.prefs.meeting.room_voices),
             me: self.t("speaker_me").to_string(),
             others: self.t("speaker_others").to_string(),
             parts: Vec::new(),
@@ -582,6 +615,10 @@ impl NcApp {
             finishing: false,
             started: Instant::now(),
             loudest: 0.0,
+            mic_loudest: 0.0,
+            sys_loudest: 0.0,
+            sys_warned: false,
+            room_mode: false,
             device,
         });
     }
@@ -602,7 +639,9 @@ impl NcApp {
         }
         if !s.pending.is_empty() {
             let rest = std::mem::take(&mut s.pending);
-            if s.split {
+            if s.split && s.room_mode {
+                s.transcriber.push_remote(rest, &s.others);
+            } else if s.split {
                 s.transcriber.push_labeled(rest, &s.me);
             } else if s.remote_only {
                 s.transcriber.push_remote(rest, &s.others);
@@ -640,6 +679,16 @@ impl NcApp {
 
     fn start_notes(&mut self, target: Target, block: u64, transcript: String) {
         let prefs = self.prefs.meeting.clone();
+        let page_notes = self
+            .ws
+            .as_mut()
+            .and_then(|ws| {
+                NcApp::blocks_mut(ws, &target).map(|b| {
+                    // what is written above the meeting: agenda, attendees
+                    b.iter().take_while(|x| x.id != block).map(|x| x.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+                })
+            })
+            .unwrap_or_default();
         let (title, date) = {
             let t = self
                 .ws
@@ -649,7 +698,10 @@ impl NcApp {
                         .and_then(|b| b.iter().find(|x| x.id == block).map(|m| m.text.clone()))
                 })
                 .unwrap_or_default();
-            (t, now_label())
+            // The date of the meeting, not of the moment the notes are generated.
+            let d = notecraft_ai::meeting_date_from_title(&t)
+                .unwrap_or_else(|| notecraft_ai::DATE_UNKNOWN.to_string());
+            (t, d)
         };
         let effective = self.effective_template();
         let (tpl, custom) = if effective.starts_with("page:") {
@@ -665,7 +717,8 @@ impl NcApp {
         } else {
             (prefs.template.clone(), prefs.custom.clone())
         };
-        let prompt = notecraft_ai::build_notes_prompt(&tpl, &custom, &title, &date, &transcript);
+        let structure = notecraft_ai::notes_structure(&tpl, &custom).to_string();
+        let vocabulary = prefs.vocabulary.clone();
         let mut engine = self.prefs.ai.engine();
         if let Engine::Ollama { model, .. } = &mut engine {
             if model.trim().is_empty() {
@@ -680,11 +733,24 @@ impl NcApp {
         }
         let engine_label = engine.label();
         let (tx, rx) = channel();
+        let progress = Arc::new(notecraft_ai::pipeline::Progress::default());
+        let shared = progress.clone();
         std::thread::spawn(move || {
+            // each call may take a few minutes on a small local model; a long meeting makes several calls
             let t = Timeouts { connect: Duration::from_secs(6), total: Duration::from_secs(300) };
-            let _ = tx.send(notecraft_ai::complete_with_retry(&engine, &prompt, t));
+            let result = if matches!(engine, Engine::Ollama { .. }) {
+                // a local model cannot read an hour in one go: read it part by part
+                let llm = |p: &notecraft_ai::Prompt| notecraft_ai::complete_with_retry(&engine, p, t);
+                let req = notecraft_ai::pipeline::NotesRequest { structure: &structure, title: &title, date: &date, transcript: &transcript, page_notes: &page_notes, vocabulary: &vocabulary };
+                notecraft_ai::pipeline::write_notes(&llm, &req, &shared).map(|o| o.markdown)
+            } else {
+                // cloud models take the whole transcript
+                let prompt = notecraft_ai::build_notes_prompt(&tpl, &custom, &title, &date, &transcript);
+                notecraft_ai::complete_with_retry(&engine, &prompt, t)
+            };
+            let _ = tx.send(result);
         });
-        self.meeting.notes = Some(NotesJob { target, block, engine_label, rx });
+        self.meeting.notes = Some(NotesJob { target, block, engine_label, progress, rx });
     }
 
     /// Put the notes after the meeting block, replacing the previous notes.
@@ -770,6 +836,7 @@ impl NcApp {
         let mut texts: Vec<String> = Vec::new();
         let mut done = false;
         let mut failed: Option<String> = None;
+        let mut silent_system = false;
         let mut device = String::new();
         let (target, block) = {
             let Some(s) = self.meeting.session.as_mut() else { return };
@@ -783,10 +850,27 @@ impl NcApp {
                     s.pending.extend(r.take());
                 }
                 s.loudest = s.loudest.max(r.level());
+                if s.split {
+                    s.mic_loudest = s.mic_loudest.max(r.mic_level());
+                    s.sys_loudest = s.sys_loudest.max(r.system_level());
+                }
+            }
+            // The microphone hears people but the Mac plays nothing: the call is heard through the room, so
+            // the voices are told apart on the microphone. If the Mac starts playing, the sources are kept apart again.
+            if s.split && !s.finishing {
+                if !s.room_mode && !s.sys_warned && room_fallback(s.started.elapsed().as_secs(), s.mic_loudest, s.sys_loudest) {
+                    s.room_mode = true;
+                    s.sys_warned = true;
+                    silent_system = true;
+                } else if s.room_mode && s.sys_loudest >= SYSTEM_SOUND {
+                    s.room_mode = false;
+                }
             }
             if !s.finishing {
                 for chunk in due_chunks(&mut s.pending) {
-                    if s.split {
+                    if s.split && s.room_mode {
+                        s.transcriber.push_remote(chunk, &s.others);
+                    } else if s.split {
                         s.transcriber.push_labeled(chunk, &s.me);
                     } else if s.remote_only {
                         s.transcriber.push_remote(chunk, &s.others);
@@ -831,6 +915,9 @@ impl NcApp {
         };
         for t in texts {
             self.append_transcript(&target, block, &t);
+        }
+        if silent_system {
+            self.toast = Some((self.t("meeting_system_quiet").to_string(), Instant::now()));
         }
         if let Some(e) = failed {
             let dead_system = e == "silent_system";
@@ -950,6 +1037,23 @@ mod tests {
         let mut blocks = transcript(&["Speaker 1 : a", "Speaker 2 : b", "Speaker 3 : c"]);
         assert_eq!(rename_speaker(&mut blocks, 1, "Speaker 3", "Speaker 1"), 1);
         assert_eq!(speakers(&blocks, 1), vec!["Speaker 1", "Speaker 2"]);
+    }
+
+    #[test]
+    fn a_silent_mac_with_a_heard_room_switches_to_voices_on_the_microphone() {
+        assert!(room_fallback(30, 0.05, 0.0));
+        assert!(!room_fallback(10, 0.05, 0.0), "too early");
+        assert!(!room_fallback(60, 0.005, 0.0), "nobody speaks");
+        assert!(!room_fallback(60, 0.05, 0.05), "the Mac plays the call");
+    }
+
+    #[test]
+    fn a_time_in_front_of_a_line_does_not_hide_the_speaker() {
+        let mut blocks = transcript(&["[00:05] Speaker 1 : a", "[00:09] Speaker 2 : b", "[01:02] Speaker 1 : c"]);
+        assert_eq!(speakers(&blocks, 1), vec!["Speaker 1", "Speaker 2"]);
+        assert_eq!(rename_speaker(&mut blocks, 1, "Speaker 1", "Anna"), 2);
+        let texts: Vec<&str> = blocks[2..].iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(texts, vec!["[00:05] Anna : a", "[00:09] Speaker 2 : b", "[01:02] Anna : c"]);
     }
 
     #[test]

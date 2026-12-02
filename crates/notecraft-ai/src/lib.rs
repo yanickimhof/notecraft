@@ -11,12 +11,13 @@
 //! Results are always returned as drafts; the app asks before applying them.
 
 pub mod keychain;
+pub mod pipeline;
 pub mod prompts;
 pub mod publish;
 pub mod update;
 pub mod webpage;
 
-pub use prompts::{build_notes_prompt, build_prompt, note_structure_text, AiAction, Prompt, MAX_CHARS, NOTE_TEMPLATES};
+pub use prompts::{build_notes_prompt, notes_structure, build_prompt, meeting_date_from_title, DATE_UNKNOWN, note_structure_text, AiAction, Prompt, MAX_CHARS, NOTE_TEMPLATES};
 
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -567,7 +568,8 @@ pub fn ollama_body(model: &str, p: &Prompt) -> Value {
         // reasoning models (qwen3, deepseek-r1...) otherwise spend minutes "thinking" before answering
         "think": false,
         "keep_alive": "30m",
-        "options": {"num_ctx": num_ctx, "temperature": 0.3},
+        // a model that loops would otherwise write until the timeout
+        "options": {"num_ctx": num_ctx, "temperature": p.temperature.unwrap_or(0.3), "num_predict": p.max_tokens.unwrap_or(4096)},
         "messages": [
             {"role": "system", "content": p.system},
             {"role": "user", "content": p.user}
