@@ -162,8 +162,25 @@ const FILLERS: &[&str] = &[
     "mm", "mmm", "mhm", "hmm", "hum", "euh", "heu", "uh", "um", "ah", "oh", "ok", "okay", "ouais", "yeah", "yep", "bon", "hein",
 ];
 
-/// "Name : text" into (Some(name), text).
+/// "[12:31] Name : text" into (Some("[12:31]"), "Name : text"). A line without a time comes back whole.
+pub fn split_time(line: &str) -> (Option<&str>, &str) {
+    let t = line.trim_start();
+    if t.starts_with('[') {
+        if let Some(end) = t.find(']') {
+            let inner = &t[1..end];
+            let parts: Vec<&str> = inner.split(':').collect();
+            let digits = |p: &&str| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit());
+            if (parts.len() == 2 || parts.len() == 3) && parts.iter().all(digits) {
+                return (Some(&t[..=end]), t[end + 1..].trim_start());
+            }
+        }
+    }
+    (None, line)
+}
+
+/// "Name : text" into (Some(name), text). A time in front of the line is ignored.
 pub fn split_speaker(line: &str) -> (Option<&str>, &str) {
+    let line = split_time(line).1;
     if let Some((a, b)) = line.split_once(" : ") {
         let a = a.trim();
         if !a.is_empty() && a.chars().count() <= 40 && !a.contains(['.', '?', '!', '<', '>']) {
@@ -208,26 +225,31 @@ fn split_long(text: &str, max: usize) -> Vec<String> {
 /// The transcript as one entry per turn: noise removed, short consecutive lines of one speaker joined,
 /// long ones cut. When every line has the same label (a single microphone) the turns stay small anyway.
 pub fn clean_segments(transcript: &str) -> Vec<String> {
-    let mut out: Vec<(Option<String>, String)> = Vec::new();
+    let mut out: Vec<(Option<String>, Option<String>, String)> = Vec::new();
     for line in transcript.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let (time, _) = split_time(line);
         let (who, text) = split_speaker(line);
         if is_filler(text) {
             continue;
         }
         match out.last_mut() {
-            Some((prev, body)) if prev.as_deref() == who && who.is_some() && body.chars().count() + text.chars().count() < TURN_CHARS => {
+            Some((prev, _, body)) if prev.as_deref() == who && who.is_some() && body.chars().count() + text.chars().count() < TURN_CHARS => {
                 body.push(' ');
                 body.push_str(text);
             }
-            _ => out.push((who.map(str::to_string), text.to_string())),
+            _ => out.push((who.map(str::to_string), time.map(str::to_string), text.to_string())),
         }
     }
     let mut res = Vec::new();
-    for (who, text) in out {
+    for (who, time, text) in out {
         for piece in split_long(&text, TURN_CHARS) {
-            res.push(match &who {
+            let line = match &who {
                 Some(w) => format!("{w} : {piece}"),
                 None => piece,
+            };
+            res.push(match &time {
+                Some(t) => format!("{t} {line}"),
+                None => line,
             });
         }
     }
@@ -308,7 +330,7 @@ fn page_notes_block(req: &NotesRequest) -> String {
 
 fn single_pass_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) -> Prompt {
     let system = format!(
-        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. If something is unclear, say it is unclear. Always write the notes in the language of the transcript."
+        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. If something is unclear, say it is unclear. When the lines of the transcript start with a time in brackets, write at the end of each decision, action and open question the time of the line it comes from, for example [12:31], and put no time anywhere else. Always write the notes in the language of the transcript."
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}{}\n<transcript>\n{}\n</transcript>\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language the transcript is spoken in.",
@@ -366,7 +388,7 @@ DECISION: what was decided | \"exact words from the part that show it\"\n\
 ACTION: who | what must be done | due date, or - if not said | \"exact words from the part that show it\"\n\
 FACT: subject | what was said, with every figure, name, date and reason\n\
 QUESTION: an open question or a point to validate | who should answer, or -\n\
-Rules: use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. Meeting mechanics are neither decisions nor actions: sharing a screen, showing or going back a slide, asking a question, giving the floor, agreeing to continue. Only what concerns the subject of the meeting counts. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. If the part holds nothing of substance, write NONE. {LANG}"
+Rules: each line of the part may start with its time in brackets; ignore the time in your answer. Use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. Meeting mechanics are neither decisions nor actions: sharing a screen, showing or going back a slide, asking a question, giving the floor, agreeing to continue. Only what concerns the subject of the meeting counts. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. If the part holds nothing of substance, write NONE. {LANG}"
     );
     let user = format!("Briefing (may be incomplete):\n{context}\n{}\nPart {i} of {n}:\n<part>\n{part}\n</part>", glossary_block(glossary));
     Prompt { max_tokens: Some(1500), temperature: Some(0.1), ..Prompt::new(system, user) }
@@ -374,7 +396,7 @@ Rules: use only this part. A decision is only what was explicitly agreed, and an
 
 fn write_prompt(req: &NotesRequest, context: &str, speakers: &[String], extracts: &[Extract]) -> Prompt {
     let system = format!(
-        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Follow the template exactly: its headings, in its order, and add no section it does not have. Write actions as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only, not in the summary. Keep it short enough to be read in two minutes: the summary has at most 6 topics of at most 4 bullets each, merge what belongs together and drop what is minor. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
+        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Follow the template exactly: its headings, in its order, and add no section it does not have. Write actions as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only, not in the summary. A decision, action or open question that starts with a time in brackets keeps it: write the time in brackets at the end of its bullet, for example ... [12:31]; never invent a time and never put a time on anything else. Keep it short enough to be read in two minutes: the summary has at most 6 topics of at most 4 bullets each, merge what belongs together and drop what is minor. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. They are the only source of the notes.\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language of the extracts.",
@@ -404,6 +426,8 @@ pub enum Kind {
 pub struct Extract {
     pub kind: Kind,
     pub text: String,
+    /// When in the meeting it was said, "[12:31]", when the transcript has times.
+    pub time: Option<String>,
 }
 
 fn strip_bullet(l: &str) -> &str {
@@ -416,6 +440,7 @@ pub fn parse_extracts(raw: &str, part: &str) -> Vec<Extract> {
     let part_numbers = number_set(part);
     let part_words = word_set(part);
     let part_lines: Vec<HashSet<String>> = part.lines().map(word_set).collect();
+    let part_times: Vec<Option<&str>> = part.lines().map(|l| split_time(l).0).collect();
     let mut out = Vec::new();
     for line in crate::clean_answer(raw).lines() {
         let l = strip_bullet(line);
@@ -435,12 +460,15 @@ pub fn parse_extracts(raw: &str, part: &str) -> Vec<Extract> {
         if text.is_empty() || text.eq_ignore_ascii_case("none") {
             continue;
         }
+        let mut time: Option<String> = None;
         if matches!(kind, Kind::Decision | Kind::Action) {
             // a decision or an action needs words of the transcript that prove it, else it is only a fact
             let (body, quote) = split_quote(&text);
-            if !quote.as_deref().is_some_and(|q| quote_supported(q, &part_lines)) || body.contains('?') {
+            let line = quote.as_deref().and_then(|q| quote_line(q, &part_lines));
+            if line.is_none() || body.contains('?') {
                 kind = Kind::Fact;
             }
+            time = line.and_then(|i| part_times.get(i).copied().flatten()).map(str::to_string);
             text = body;
         }
         if kind == Kind::Action {
@@ -449,9 +477,19 @@ pub fn parse_extracts(raw: &str, part: &str) -> Vec<Extract> {
         if unsupported_numbers(&text, &part_numbers) {
             text.push_str(" (?)");
         }
-        out.push(Extract { kind, text });
+        if time.is_none() {
+            time = best_line(&text, &part_lines).and_then(|i| part_times.get(i).copied().flatten()).map(str::to_string);
+        }
+        out.push(Extract { kind, text, time });
     }
     out
+}
+
+/// The line of the part that holds the words of an item the best, when at least two of its longer words are there.
+fn best_line(text: &str, part_lines: &[HashSet<String>]) -> Option<usize> {
+    let words: HashSet<String> = tokens(text).iter().map(|t| fold(t)).filter(|t| t.chars().count() >= 4).collect();
+    let (i, n) = part_lines.iter().enumerate().map(|(i, l)| (i, words.iter().filter(|w| l.contains(*w)).count())).max_by_key(|(_, n)| *n)?;
+    (n >= 2).then_some(i)
 }
 
 /// "what | when | \"quote\"" into ("what | when", Some("quote")).
@@ -466,13 +504,18 @@ fn split_quote(text: &str) -> (String, Option<String>) {
     (text.trim().to_string(), None)
 }
 
-/// Whether nearly all the words of the quote are in one turn of the part.
-fn quote_supported(quote: &str, part_lines: &[HashSet<String>]) -> bool {
+/// The turn of the part that holds nearly all the words of the quote, if there is one.
+fn quote_line(quote: &str, part_lines: &[HashSet<String>]) -> Option<usize> {
     let words: HashSet<String> = tokens(quote).iter().map(|t| fold(t)).filter(|t| t.chars().count() >= 2).collect();
     if words.len() < 3 {
-        return false;
+        return None;
     }
-    part_lines.iter().any(|l| words.iter().filter(|w| l.contains(*w)).count() * 100 >= words.len() * 85)
+    part_lines.iter().position(|l| words.iter().filter(|w| l.contains(*w)).count() * 100 >= words.len() * 85)
+}
+
+#[cfg(test)]
+fn quote_supported(quote: &str, part_lines: &[HashSet<String>]) -> bool {
+    quote_line(quote, part_lines).is_some()
 }
 
 /// "who | what | when": the owner must be somebody named in the part, else TBD.
@@ -653,6 +696,10 @@ fn render_extracts(items: &[Extract]) -> String {
         s.push_str(":\n");
         for e in list {
             s.push_str("- ");
+            if let (Some(t), true) = (&e.time, kind != Kind::Fact) {
+                s.push_str(t);
+                s.push(' ');
+            }
             s.push_str(&e.text);
             s.push('\n');
         }
@@ -999,8 +1046,39 @@ mod tests {
     }
 
     #[test]
+    fn times_follow_a_turn_from_the_transcript_to_the_notes() {
+        let t = "[00:05] Alice : we ship the report on Friday
+[00:09] Alice : agreed
+[12:31] Bob : I will send the budget to Carol tomorrow
+[12:40] Bob : thanks";
+        assert_eq!(split_time("[12:31] Bob : hi"), (Some("[12:31]"), "Bob : hi"));
+        assert_eq!(split_time("[note] Bob : hi").0, None);
+        assert_eq!(split_speaker("[12:31] Bob : hi"), (Some("Bob"), "hi"));
+        let segs = clean_segments(t);
+        assert_eq!(segs[0], "[00:05] Alice : we ship the report on Friday agreed");
+        assert!(segs[1].starts_with("[12:31] Bob : I will send"));
+        assert_eq!(speaker_names(&segs), vec!["Alice", "Bob"]);
+        let part = segs.join("
+");
+        let raw = "ACTION: Bob | send the budget to Carol | tomorrow | \"I will send the budget to Carol tomorrow\"
+FACT: report | the report ships on Friday";
+        let items = parse_extracts(raw, &part);
+        assert_eq!(items[0].kind, Kind::Action);
+        assert_eq!(items[0].time.as_deref(), Some("[12:31]"));
+        assert_eq!(items[1].time.as_deref(), Some("[00:05]"));
+        let shown = render_extracts(&items);
+        assert!(shown.contains("- [12:31] Bob | send the budget"), "{shown}");
+        // a fact keeps no time in the extracts
+        assert!(shown.contains("- report | the report ships on Friday"), "{shown}");
+        // an old transcript without times still works
+        let old = clean_segments("Alice : hello there
+Alice : second part");
+        assert_eq!(old, vec!["Alice : hello there second part"]);
+    }
+
+    #[test]
     fn only_the_first_questions_are_kept() {
-        let items: Vec<Extract> = (0..30).map(|i| Extract { kind: Kind::Question, text: format!("question {i}") }).collect();
+        let items: Vec<Extract> = (0..30).map(|i| Extract { kind: Kind::Question, text: format!("question {i}"), time: None }).collect();
         assert_eq!(thin(items, 100_000).len(), MAX_QUESTIONS);
     }
 
@@ -1024,12 +1102,12 @@ mod tests {
 
     #[test]
     fn duplicates_are_dropped_and_facts_thinned() {
-        let a = Extract { kind: Kind::Fact, text: "Lyon | budget of 41,500 for the survey".into() };
-        let b = Extract { kind: Kind::Fact, text: "Lyon | the budget of 41,500 for the survey".into() };
+        let a = Extract { kind: Kind::Fact, text: "Lyon | budget of 41,500 for the survey".into(), time: None };
+        let b = Extract { kind: Kind::Fact, text: "Lyon | the budget of 41,500 for the survey".into(), time: None };
         assert_eq!(dedupe(vec![a.clone(), b]).len(), 1);
-        let many: Vec<Extract> = (0..100).map(|i| Extract { kind: Kind::Fact, text: format!("fact number {i} {}", "x".repeat(100)) }).collect();
+        let many: Vec<Extract> = (0..100).map(|i| Extract { kind: Kind::Fact, text: format!("fact number {i} {}", "x".repeat(100)), time: None }).collect();
         let mut with_decision = many.clone();
-        with_decision.push(Extract { kind: Kind::Decision, text: "keep me".into() });
+        with_decision.push(Extract { kind: Kind::Decision, text: "keep me".into(), time: None });
         let thinned = thin(with_decision, 4000);
         assert!(thinned.iter().any(|e| e.text == "keep me"));
         assert!(thinned.len() < 60);

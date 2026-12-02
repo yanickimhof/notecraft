@@ -418,6 +418,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("meeting_allow_mic", "Allow the microphone in the macOS window: recording starts by itself.", "Autorisez le micro dans la fenêtre macOS : l'enregistrement démarre tout seul."),
     ("meeting_download_start", "Download and start", "Télécharger et démarrer"),
     ("meeting_try_mic", "Try another microphone:", "Essayer un autre micro :"),
+    ("meeting_system_quiet", "The Mac plays no sound, so only the microphone is recorded. If the call is heard through the room, choose Microphone and Tell the voices apart in Settings.", "Le Mac ne joue aucun son : seul le micro est enregistré. Si l'appel passe par le son de la salle, choisissez Micro et Distinguer les voix dans les réglages."),
     ("meeting_silent_system", "No audio from the system. macOS may be waiting for your permission to record system audio, or this Mac needs macOS 14.6 or later.", "Aucun son du système. macOS attend peut-être votre autorisation d'enregistrer l'audio du système, ou ce Mac demande macOS 14.6 ou plus récent."),
     ("meeting_open_audio_settings", "Open system audio settings", "Ouvrir les réglages de l'audio système"),
     ("meeting_open_mic_settings", "Open microphone settings", "Ouvrir les réglages du micro"),

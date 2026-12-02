@@ -1,7 +1,9 @@
 //! Whisper running on this Mac, fed one chunk of speech at a time from a background thread.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Mutex;
 
 /// What the worker reports back.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,13 +29,16 @@ enum Speaker {
 }
 
 enum Job {
-    Chunk(Vec<f32>, Speaker),
+    /// Samples, who they belong to, and where they start in the recording (seconds).
+    Chunk(Vec<f32>, Speaker, f32),
     Finish,
 }
 
 /// Handle to the worker thread. Drop it to stop the worker.
 pub struct Transcriber {
     tx: Sender<Job>,
+    /// Samples pushed so far for each source, to know where in the recording a chunk starts.
+    clock: Mutex<HashMap<String, usize>>,
     pub events: Receiver<Event>,
 }
 
@@ -59,28 +64,67 @@ impl Transcriber {
         let vocabulary = vocabulary.to_string();
         let engine = engine.to_string();
         std::thread::spawn(move || worker(&model, &language, &vocabulary, &engine, &rx, &etx));
-        Transcriber { tx, events }
+        Transcriber { tx, clock: Mutex::new(HashMap::new()), events }
+    }
+
+    /// Where a chunk of `len` samples from the source `key` starts in the recording, in seconds.
+    fn stamp(&self, key: &str, len: usize) -> f32 {
+        let mut clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+        let n = clock.entry(key.to_string()).or_insert(0);
+        let start = *n as f32 / crate::SAMPLE_RATE as f32;
+        *n += len;
+        start
     }
 
     pub fn push(&self, samples: Vec<f32>) {
-        let _ = self.tx.send(Job::Chunk(samples, Speaker::Unknown));
+        let at = self.stamp("", samples.len());
+        let _ = self.tx.send(Job::Chunk(samples, Speaker::Unknown, at));
     }
 
     /// Like `push`, but the text comes back as "label : text" (who is speaking, when the sources are kept apart).
     pub fn push_labeled(&self, samples: Vec<f32>, label: &str) {
-        let _ = self.tx.send(Job::Chunk(samples, Speaker::Named(label.to_string())));
+        let at = self.stamp(&format!("n:{label}"), samples.len());
+        let _ = self.tx.send(Job::Chunk(samples, Speaker::Named(label.to_string()), at));
     }
 
     /// Like `push` for audio of other people: each stretch of speech is given a number by its voice and
     /// comes back as "prefix 2 : text". The numbers are kept for the whole meeting.
     pub fn push_remote(&self, samples: Vec<f32>, prefix: &str) {
-        let _ = self.tx.send(Job::Chunk(samples, Speaker::Remote(prefix.to_string())));
+        let at = self.stamp(&format!("r:{prefix}"), samples.len());
+        let _ = self.tx.send(Job::Chunk(samples, Speaker::Remote(prefix.to_string()), at));
     }
 
     /// Asks for `Event::Done` once the queue is empty.
     pub fn finish(&self) {
         let _ = self.tx.send(Job::Finish);
     }
+}
+
+/// "[12:31]" ("[1:12:31]" after the first hour): when in the recording a line starts.
+pub fn time_tag(secs: f32) -> String {
+    let t = secs.max(0.0) as u64;
+    let (h, m, s) = (t / 3600, t / 60 % 60, t % 60);
+    if h > 0 {
+        format!("[{h}:{m:02}:{s:02}]")
+    } else {
+        format!("[{m:02}:{s:02}]")
+    }
+}
+
+/// A transcript line into (its time tag, the rest): "[12:31] Me : hi" gives (Some("[12:31]"), "Me : hi").
+/// A line without a tag (an older transcript) comes back whole.
+pub fn split_time(line: &str) -> (Option<&str>, &str) {
+    let t = line.trim_start();
+    if let Some(end) = t.find(']') {
+        let tag = &t[..=end];
+        let inner = &tag[1..tag.len() - 1];
+        let parts: Vec<&str> = inner.split(':').collect();
+        let digits = |p: &&str| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit());
+        if t.starts_with('[') && (parts.len() == 2 || parts.len() == 3) && parts.iter().all(digits) {
+            return (Some(tag), t[end + 1..].trim_start());
+        }
+    }
+    (None, line)
 }
 
 /// "Me : text" when the speaker is known, the text alone otherwise.
@@ -93,25 +137,36 @@ pub fn labeled(label: Option<&str>, text: String) -> String {
 
 /// Gives each stretch of speech a speaker by its voice and joins neighbours of the same speaker:
 /// "Speaker 1 : ...", "Speaker 2 : ...". `segments` are (text, first sample, end sample).
+#[cfg(test)]
 fn remote_runs(
     segments: &[(String, usize, usize)],
     samples: &[f32],
     diarizer: &mut crate::diarize::Diarizer,
     prefix: &str,
 ) -> Vec<String> {
-    let mut runs: Vec<(usize, String)> = Vec::new();
+    remote_runs_timed(segments, samples, diarizer, prefix).into_iter().map(|(_, t)| t).collect()
+}
+
+/// Like `remote_runs`, with the first sample of each run.
+fn remote_runs_timed(
+    segments: &[(String, usize, usize)],
+    samples: &[f32],
+    diarizer: &mut crate::diarize::Diarizer,
+    prefix: &str,
+) -> Vec<(usize, String)> {
+    let mut runs: Vec<(usize, usize, String)> = Vec::new();
     for (text, from, to) in segments {
         let print = crate::diarize::voice_print(&samples[(*from).min(*to)..*to]);
         let id = diarizer.assign(print);
         match runs.last_mut() {
-            Some((last, t)) if *last == id => {
+            Some((last, _, t)) if *last == id => {
                 t.push(' ');
                 t.push_str(text);
             }
-            _ => runs.push((id, text.clone())),
+            _ => runs.push((id, *from, text.clone())),
         }
     }
-    runs.into_iter().map(|(id, t)| format!("{prefix} {} : {t}", id + 1)).collect()
+    runs.into_iter().map(|(id, from, t)| (from, format!("{prefix} {} : {t}", id + 1))).collect()
 }
 
 /// Which program turns speech into text.
@@ -294,7 +349,7 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
             Job::Finish => {
                 let _ = etx.send(Event::Done);
             }
-            Job::Chunk(mut samples, who) => {
+            Job::Chunk(mut samples, who, start) => {
                 // Whisper wants at least one second of audio.
                 if samples.len() < crate::SAMPLE_RATE * 11 / 10 {
                     samples.resize(crate::SAMPLE_RATE * 11 / 10, 0.0);
@@ -376,16 +431,21 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                 if text.is_empty() {
                     continue;
                 }
+                // when the first words of the chunk are said, in the recording
+                let sr = crate::SAMPLE_RATE as f32;
+                let tag = |first: usize| time_tag(start + first as f32 / sr);
                 match &who {
                     Speaker::Unknown => {
-                        let _ = etx.send(Event::Text(text));
+                        let first = segments.first().map_or(0, |s| s.1);
+                        let _ = etx.send(Event::Text(format!("{} {text}", tag(first))));
                     }
                     Speaker::Named(l) => {
-                        let _ = etx.send(Event::Text(labeled(Some(l), text)));
+                        let first = segments.first().map_or(0, |s| s.1);
+                        let _ = etx.send(Event::Text(format!("{} {}", tag(first), labeled(Some(l), text))));
                     }
                     Speaker::Remote(prefix) => {
-                        for run in remote_runs(&segments, &samples, &mut diarizer, prefix) {
-                            let _ = etx.send(Event::Text(run));
+                        for (first, run) in remote_runs_timed(&segments, &samples, &mut diarizer, prefix) {
+                            let _ = etx.send(Event::Text(format!("{} {run}", tag(first))));
                         }
                     }
                 }
@@ -402,6 +462,18 @@ fn worker(_model: &Path, _language: &str, _vocabulary: &str, _engine: &str, _rx:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_tag_is_written_and_read_back() {
+        assert_eq!(time_tag(0.0), "[00:00]");
+        assert_eq!(time_tag(751.4), "[12:31]");
+        assert_eq!(time_tag(4351.0), "[1:12:31]");
+        assert_eq!(split_time("[12:31] Me : hi"), (Some("[12:31]"), "Me : hi"));
+        assert_eq!(split_time("[1:12:31] hi"), (Some("[1:12:31]"), "hi"));
+        assert_eq!(split_time("Me : hi"), (None, "Me : hi"));
+        assert_eq!(split_time("[note] Me : hi"), (None, "[note] Me : hi"));
+        assert_eq!(split_time("[12] x"), (None, "[12] x"));
+    }
 
     #[test]
     fn each_voice_gets_its_own_number_and_neighbours_of_one_voice_are_joined() {
@@ -482,7 +554,8 @@ mod tests {
                 Err(_) => panic!("no answer after {:?}", start.elapsed()),
             }
         }
-        let who: Vec<&str> = texts.iter().map(|x| x.split(" : ").next().unwrap()).collect();
+        let who: Vec<&str> = texts.iter().map(|x| split_time(x).1.split(" : ").next().unwrap()).collect();
+        assert!(texts.iter().all(|x| split_time(x).0.is_some()), "every line has its time: {texts:?}");
         assert_eq!(who, vec!["Speaker 1", "Speaker 2", "Speaker 1"], "{texts:?}");
         assert!(texts[0].to_lowercase().contains("budget") && texts[1].to_lowercase().contains("projet"), "{texts:?}");
     }
@@ -669,7 +742,8 @@ mod tests {
                 Err(_) => panic!("no answer"),
             }
         }
-        let who: Vec<&str> = texts.iter().map(|x| x.split(" : ").next().unwrap()).collect();
+        let who: Vec<&str> = texts.iter().map(|x| split_time(x).1.split(" : ").next().unwrap()).collect();
+        assert!(texts.iter().all(|x| split_time(x).0.is_some()), "every line has its time: {texts:?}");
         assert_eq!(who, vec!["Speaker 1", "Speaker 2", "Speaker 1"], "{texts:?}");
         assert!(texts[0].to_lowercase().contains("budget") && texts[1].to_lowercase().contains("project"), "{texts:?}");
     }

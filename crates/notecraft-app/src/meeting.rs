@@ -144,6 +144,11 @@ struct Session {
     finishing: bool,
     started: Instant,
     loudest: f32,
+    /// Loudest the microphone and the system audio have been (both sources recorded).
+    mic_loudest: f32,
+    sys_loudest: f32,
+    /// The user was told that the system audio is silent.
+    sys_warned: bool,
     device: String,
 }
 
@@ -235,6 +240,8 @@ fn valid_speaker(name: &str) -> bool {
 
 /// The name in front of a transcript paragraph: "Speaker 2 : hello" gives "Speaker 2".
 fn speaker_of(text: &str) -> Option<&str> {
+    // a line may start with the time it was said: "[12:31] Speaker 2 : hello"
+    let (_, text) = notecraft_meeting::split_time(text);
     let (label, rest) = text.split_once(" : ")?;
     let label = label.trim();
     (valid_speaker(label) && !rest.trim().is_empty()).then_some(label)
@@ -283,8 +290,12 @@ pub fn rename_speaker(blocks: &mut [Block], j: usize, old: &str, new: &str) -> u
     let mut n = 0;
     for b in &mut blocks[j + 1..end] {
         if speaker_of(&b.text) == Some(old) {
-            let rest = b.text.split_once(" : ").map(|(_, r)| r.to_string()).unwrap_or_default();
-            b.text = format!("{new} : {rest}");
+            let (time, body) = notecraft_meeting::split_time(&b.text);
+            let rest = body.split_once(" : ").map(|(_, r)| r.to_string()).unwrap_or_default();
+            b.text = match time {
+                Some(t) => format!("{t} {new} : {rest}"),
+                None => format!("{new} : {rest}"),
+            };
             n += 1;
         }
     }
@@ -593,6 +604,9 @@ impl NcApp {
             finishing: false,
             started: Instant::now(),
             loudest: 0.0,
+            mic_loudest: 0.0,
+            sys_loudest: 0.0,
+            sys_warned: false,
             device,
         });
     }
@@ -808,6 +822,7 @@ impl NcApp {
         let mut texts: Vec<String> = Vec::new();
         let mut done = false;
         let mut failed: Option<String> = None;
+        let mut silent_system = false;
         let mut device = String::new();
         let (target, block) = {
             let Some(s) = self.meeting.session.as_mut() else { return };
@@ -821,6 +836,16 @@ impl NcApp {
                     s.pending.extend(r.take());
                 }
                 s.loudest = s.loudest.max(r.level());
+                if s.split {
+                    s.mic_loudest = s.mic_loudest.max(r.mic_level());
+                    s.sys_loudest = s.sys_loudest.max(r.system_level());
+                }
+            }
+            // The microphone hears people but the Mac plays nothing: the call is heard through the room
+            // (Teams muted, another output), so the other voices are only in the microphone.
+            if s.split && !s.sys_warned && !s.finishing && s.started.elapsed() > Duration::from_secs(45) && s.mic_loudest > 0.02 && s.sys_loudest < 0.002 {
+                s.sys_warned = true;
+                silent_system = true;
             }
             if !s.finishing {
                 for chunk in due_chunks(&mut s.pending) {
@@ -869,6 +894,9 @@ impl NcApp {
         };
         for t in texts {
             self.append_transcript(&target, block, &t);
+        }
+        if silent_system {
+            self.toast = Some((self.t("meeting_system_quiet").to_string(), Instant::now()));
         }
         if let Some(e) = failed {
             let dead_system = e == "silent_system";
@@ -988,6 +1016,15 @@ mod tests {
         let mut blocks = transcript(&["Speaker 1 : a", "Speaker 2 : b", "Speaker 3 : c"]);
         assert_eq!(rename_speaker(&mut blocks, 1, "Speaker 3", "Speaker 1"), 1);
         assert_eq!(speakers(&blocks, 1), vec!["Speaker 1", "Speaker 2"]);
+    }
+
+    #[test]
+    fn a_time_in_front_of_a_line_does_not_hide_the_speaker() {
+        let mut blocks = transcript(&["[00:05] Speaker 1 : a", "[00:09] Speaker 2 : b", "[01:02] Speaker 1 : c"]);
+        assert_eq!(speakers(&blocks, 1), vec!["Speaker 1", "Speaker 2"]);
+        assert_eq!(rename_speaker(&mut blocks, 1, "Speaker 1", "Anna"), 2);
+        let texts: Vec<&str> = blocks[2..].iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(texts, vec!["[00:05] Anna : a", "[00:09] Speaker 2 : b", "[01:02] Anna : c"]);
     }
 
     #[test]

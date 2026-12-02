@@ -261,6 +261,15 @@ impl Recorder {
         }
     }
 
+    /// Current loudness of the microphone alone, and of the system audio alone.
+    pub fn mic_level(&self) -> f32 {
+        self.mic.level()
+    }
+
+    pub fn system_level(&self) -> f32 {
+        self.system.level()
+    }
+
     /// (audio callbacks so far, largest raw sample seen) of the microphone, or of the system audio when
     /// that is all that is recorded: both 0 means the device delivers nothing at all.
     pub fn stats(&self) -> (u64, f32) {
