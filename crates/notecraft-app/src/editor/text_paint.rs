@@ -4,11 +4,11 @@ use super::*;
 
 /// Base look of a block's text.
 #[derive(Clone, Copy)]
-pub(super) struct Base {
-    pub(super) size: f32,
-    pub(super) weight: f32,
-    pub(super) color: Color32,
-    pub(super) strike: bool,
+pub(crate) struct Base {
+    pub(crate) size: f32,
+    pub(crate) weight: f32,
+    pub(crate) color: Color32,
+    pub(crate) strike: bool,
 }
 
 pub(super) fn base_for(kind: &BlockKind, color: &str, pal: &Palette) -> Base {
@@ -49,7 +49,7 @@ pub(super) fn format_for(base: &Base, pal: &Palette) -> TextFormat {
 
 /// Lay out rich text with inline styles; markers are dimmed when editing and
 /// hidden otherwise.
-pub(super) fn inline_job(text: &str, base: &Base, pal: &Palette, wrap: f32) -> LayoutJob {
+pub(crate) fn inline_job(text: &str, base: &Base, pal: &Palette, wrap: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap;
     job.first_row_min_height = base.size * 1.5;
@@ -105,7 +105,7 @@ pub(super) fn inline_job(text: &str, base: &Base, pal: &Palette, wrap: f32) -> L
 /// Draw underlines (underline style, links, mentions) just below the
 /// baseline. egui's own underline sits at the bottom of the (taller) line
 /// box, where the text field clips it, so it never showed.
-pub(super) fn paint_underlines(
+pub(crate) fn paint_underlines(
     painter: &egui::Painter,
     o: &egui::text_edit::TextEditOutput,
     text: &str,

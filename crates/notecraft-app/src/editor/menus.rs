@@ -679,44 +679,13 @@ impl EditorState {
             return;
         };
         let Some((_, rect)) = rects.iter().find(|(j, _)| *j == i) else { return };
-        let mut apply = false;
-        let mut unlink = false;
-        let mut cancel = ctx.input_mut(|inp| inp.consume_key(Modifiers::NONE, Key::Escape));
-        egui::Area::new(Id::unique("nc-link-popup"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(rect.min.x + 46.0, rect.max.y + 4.0))
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut url)
-                                .id(Id::unique("nc-link-url"))
-                                .desired_width(300.0)
-                                .hint_text(tr(env.lang, "link_hint")),
-                        );
-                        if !r.has_focus() && !r.lost_focus() {
-                            r.request_focus();
-                            // an existing address arrives selected: typing or pasting replaces it
-                            let n = url.chars().count();
-                            set_cursor(ui.ctx(), r.id, Caret::Select(0, n), n);
-                        }
-                        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                            apply = true;
-                        }
-                        let ok = ui.button(tr(env.lang, "done"));
-                        crate::widgets::a11y(&ok, tr(env.lang, "done"));
-                        if ok.clicked() {
-                            apply = true;
-                        }
-                        if self.link_replace.is_some() && ui.button(tr(env.lang, "remove_link")).clicked() {
-                            unlink = true;
-                        }
-                        if ui.button("×").on_hover_text(tr(env.lang, "cancel")).clicked() {
-                            cancel = true;
-                        }
-                    });
-                });
-            });
+        let pos = egui::pos2(rect.min.x + 46.0, rect.max.y + 4.0);
+        let (_, outcome) = crate::rich::link_field(ctx, pos, &mut url, self.link_replace.is_some(), env.lang);
+        let (apply, unlink, cancel) = (
+            outcome == crate::rich::LinkOutcome::Apply,
+            outcome == crate::rich::LinkOutcome::Unlink,
+            outcome == crate::rich::LinkOutcome::Cancel,
+        );
         if let (Some((label, d0, d1)), true) = (self.link_replace, apply || unlink) {
             // existing link: change the address, or drop the link and keep its label
             let before = blocks.to_vec();

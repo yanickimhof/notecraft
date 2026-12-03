@@ -1012,7 +1012,7 @@ fn the_colour_menu_stays_open_when_the_page_has_two_tables() {
     for _ in 0..4 {
         h.run();
     }
-    assert_eq!(h.state().0.table_menu, 1);
+    assert_eq!(h.state().0.table_menu, BarMenu::Text);
 }
 
 #[test]
@@ -1301,4 +1301,59 @@ fn the_link_field_opens_empty_and_adds_the_scheme() {
         h.run();
     }
     assert_eq!(h.state().1[0].text, "see [docs](https://example.com)");
+}
+
+/// Type an address in the link field that just opened, and confirm with Enter.
+fn type_link(h: &mut egui_kittest::Harness<'static, (EditorState, Vec<Block>)>, url: &str) {
+    for _ in 0..3 {
+        h.step();
+    }
+    h.event(egui::Event::Text(url.into()));
+    h.step();
+    h.key_press(egui::Key::Enter);
+    for _ in 0..4 {
+        h.step();
+    }
+}
+
+#[test]
+fn a_table_cell_gets_a_link_from_the_bar_and_it_can_be_removed() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut h, _) = table_harness("| a | b |\n| --- | --- |\n| docs | <!--bg:blue-->d |");
+    for _ in 0..4 {
+        h.run();
+    }
+    let r = cell_rect(&h, 2);
+    click_at(&mut h, egui::pos2(r.min.x + 10.0, r.center().y));
+    h.get_by_label("Link").click();
+    type_link(&mut h, "example.com");
+    assert_eq!(h.state().1[0].text, "| a | b |\n| --- | --- |\n| [docs](https://example.com) | <!--bg:blue-->d |");
+
+    // back in the cell: the bar offers to open the link, and the field to remove it
+    let r = cell_rect(&h, 2);
+    click_at(&mut h, egui::pos2(r.min.x + 10.0, r.center().y));
+    assert!(h.query_by_label("Open").is_some(), "no way to open the link");
+    h.get_by_label("Link").click();
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label("Remove link").click();
+    for _ in 0..4 {
+        h.step();
+    }
+    assert_eq!(h.state().1[0].text, "| a | b |\n| --- | --- |\n| docs | <!--bg:blue-->d |");
+}
+
+#[test]
+fn a_cell_with_a_fill_keeps_it_when_linked() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut h, _) = table_harness("| a | b |\n| --- | --- |\n| c | <!--bg:blue-->docs |");
+    for _ in 0..4 {
+        h.run();
+    }
+    let r = cell_rect(&h, 3);
+    click_at(&mut h, egui::pos2(r.min.x + 10.0, r.center().y));
+    h.get_by_label("Link").click();
+    type_link(&mut h, "example.com");
+    assert_eq!(h.state().1[0].text, "| a | b |\n| --- | --- |\n| c | <!--bg:blue-->[docs](https://example.com) |");
 }

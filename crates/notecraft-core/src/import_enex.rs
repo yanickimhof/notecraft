@@ -155,7 +155,7 @@ fn import_note(ws: &mut Workspace, parent: &str, d: NoteData, report: &mut Impor
         blocks.insert(0, blocks::Block::new(blocks::BlockKind::Paragraph, &line));
     }
     let id = ws.create_page(Some(parent), &title)?;
-    let page = ws.pages.get_mut(&id).unwrap();
+    let page = ws.page_mut(&id)?;
     page.blocks = blocks;
     if let Some(c) = d.created {
         page.meta.created = c;

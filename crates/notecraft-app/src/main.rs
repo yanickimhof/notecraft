@@ -29,6 +29,7 @@ mod present;
 mod publish;
 mod quick_note;
 mod remind;
+mod rich;
 mod settings;
 mod sidebar;
 mod svg_export;

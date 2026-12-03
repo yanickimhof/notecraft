@@ -587,6 +587,16 @@ impl Workspace {
         self.write_page(id, false)
     }
 
+    /// The page with this id, to change it; `NotFound` rather than a panic when it is gone.
+    pub fn page_mut(&mut self, id: &str) -> Result<&mut Page> {
+        self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))
+    }
+
+    /// The database with this id, to change it; `NotFound` rather than a panic when it is gone.
+    pub fn db_mut(&mut self, id: &str) -> Result<&mut Database> {
+        self.dbs.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))
+    }
+
     pub(crate) fn write_page(&mut self, id: &str, force: bool) -> Result<()> {
         let (target, current, text) = {
             let p = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?;

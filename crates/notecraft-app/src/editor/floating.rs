@@ -149,12 +149,7 @@ impl EditorState {
             });
         self.card_rect = Some(area.response.rect);
         if open {
-            let url = normalize_url(&card.url);
-            if url.contains("://") || url.starts_with("mailto:") {
-                out.actions.push(Action::OpenUrl(url));
-            } else {
-                out.actions.push(Action::OpenFile(url));
-            }
+            out.actions.push(open_link(&card.url));
         } else if edit {
             if let Some(b) = blocks.iter().find(|b| b.id == card.bid) {
                 let text = b.text.clone();

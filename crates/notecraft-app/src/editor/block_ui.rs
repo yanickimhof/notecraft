@@ -324,12 +324,7 @@ impl EditorState {
         if resp.clicked() && ctx.input(|i| i.modifiers.command) {
             if let Some(r) = o.cursor_range {
                 if let Some((_, d0, d1)) = link_target_at(&blocks[i].text, r.primary.index.0) {
-                    let url = normalize_url(&blocks[i].text[d0..d1].replace("%20", " "));
-                    if url.contains("://") || url.starts_with("mailto:") {
-                        out.actions.push(Action::OpenUrl(url));
-                    } else {
-                        out.actions.push(Action::OpenFile(url));
-                    }
+                    out.actions.push(open_link(&blocks[i].text[d0..d1]));
                 }
             }
         }
@@ -360,12 +355,7 @@ impl EditorState {
                             None => out.actions.push(Action::CreateMentioned(m)),
                         }
                     } else if let (Some(url), true) = (style.link, ui.input(|i| i.modifiers.command)) {
-                        let url = normalize_url(&url);
-                        if url.contains("://") || url.starts_with("mailto:") {
-                            out.actions.push(Action::OpenUrl(url));
-                        } else {
-                            out.actions.push(Action::OpenFile(url));
-                        }
+                        out.actions.push(open_link(&url));
                     }
                 }
             }

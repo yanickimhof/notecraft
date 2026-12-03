@@ -105,6 +105,7 @@ pub(super) fn show_value_readonly(ui: &mut Ui, ws: &Workspace, db: &str, rid: &s
                 ui.label(RichText::new(format!("☑ {}", p.name)).size(12.5).color(pal.text_secondary));
             }
         }
+        v if !v.is_empty() && p.kind == PropKind::Text => text_cell::label(ui, &v.display(), pal),
         v if !v.is_empty() => {
             let text = ws.display_value(db, row, p);
             let text = if p.kind.is_computed() { short_date(&text) } else { text };
@@ -166,34 +167,23 @@ pub fn cell_editor(
             };
             ui.add(egui::Label::new(RichText::new(shown).color(col)).truncate());
         }
-        PropKind::Text | PropKind::Url | PropKind::Email | PropKind::Phone | PropKind::Number => {
+        PropKind::Text => {
+            if let Some(text) = text_cell::edit(ui, id, &value.display(), w, pal, lang) {
+                set_row_value(ws, db, rid, p, PropValue::Text(text), actions);
+            }
+        }
+        PropKind::Url | PropKind::Email | PropKind::Phone | PropKind::Number => {
             let mut text = value.display();
             let link = matches!(p.kind, PropKind::Url | PropKind::Email) && !value.is_empty();
             let width = if link { w - 26.0 } else { w };
-            let hint = RichText::new(tr(lang, "empty")).color(pal.text_faint);
-            let r = if p.kind == PropKind::Text {
-                // long text wraps onto several lines instead of being cut; Shift+Enter adds a line break
-                let o = egui::TextEdit::multiline(&mut text)
-                    .id(id)
-                    .frame(egui::Frame::NONE)
-                    .desired_width(width)
-                    .desired_rows(1)
-                    .return_key(Some(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter)))
-                    .hint_text(hint)
-                    .show(ui);
-                note_caret_edges(ui, id, &o);
-                o.response
-            } else {
-                let o = egui::TextEdit::singleline(&mut text)
-                    .id(id)
-                    .frame(egui::Frame::NONE)
-                    .desired_width(width)
-                    .hint_text(hint)
-                    .show(ui);
-                note_caret_edges(ui, id, &o);
-                o.response
-            };
-            if r.changed() {
+            let o = egui::TextEdit::singleline(&mut text)
+                .id(id)
+                .frame(egui::Frame::NONE)
+                .desired_width(width)
+                .hint_text(RichText::new(tr(lang, "empty")).color(pal.text_faint))
+                .show(ui);
+            note_caret_edges(ui, id, &o);
+            if o.response.changed() {
                 let v = if p.kind == PropKind::Number {
                     match text.trim().replace(',', ".").parse::<f64>() {
                         Ok(n) => PropValue::Number(n),

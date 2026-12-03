@@ -771,10 +771,17 @@ pub struct Group {
     pub rows: Vec<String>,
 }
 
+/// What filters and sorts compare: the words a person sees, so formatting never hides a match.
+fn visible_text(prop: &Property, v: &PropValue) -> String {
+    let text = v.display();
+    let text = if prop.kind == PropKind::Text { crate::inline::strip(&text) } else { text };
+    text.to_lowercase()
+}
+
 fn matches_filter(row: &Row, prop: &Property, f: &Filter) -> bool {
     let v = row.value(prop);
     let needle = f.value.trim().to_lowercase();
-    let text = v.display().to_lowercase();
+    let text = visible_text(prop, &v);
     let num = |s: &str| s.trim().parse::<f64>().ok();
     let cmp = || -> Option<Ordering> {
         match &v {
@@ -843,7 +850,7 @@ fn compare_values(prop: &Property, a: &PropValue, b: &PropValue) -> Ordering {
             let pos = |n: &str| prop.options.iter().position(|o| o.name == n).unwrap_or(usize::MAX);
             pos(x).cmp(&pos(y))
         }
-        _ => a.display().to_lowercase().cmp(&b.display().to_lowercase()),
+        _ => visible_text(prop, a).cmp(&visible_text(prop, b)),
     }
 }
 

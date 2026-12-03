@@ -803,7 +803,12 @@ impl NcApp {
                         _ => None,
                     };
                     if let Some(id) = self.new_database(parent, kind) {
-                        let title = self.ws.as_ref().map(|w| w.dbs[&id].schema.title.clone()).unwrap_or_default();
+                        let title = self
+                            .ws
+                            .as_ref()
+                            .and_then(|w| w.dbs.get(&id))
+                            .map(|d| d.schema.title.clone())
+                            .unwrap_or_default();
                         // the database is shown in the page itself (and stays editable there)
                         self.insert_blocks(
                             index,

@@ -19,6 +19,7 @@ mod ui_tests;
 mod views;
 pub use cells::*;
 mod chart;
+mod text_cell;
 use chart::*;
 
 #[derive(Default)]
@@ -271,8 +272,14 @@ impl DbUi {
     /// The body of a database page (below its title).
     pub fn show(&mut self, ui: &mut Ui, ws: &mut Workspace, db: &str, pal: &Palette, lang: Lang) -> Vec<DbAction> {
         let mut actions = Vec::new();
+        // the database may have gone since the page was drawn (removed on disk or by an assistant)
+        if !ws.dbs.contains_key(db) {
+            return actions;
+        }
         if ws.dbs[db].schema.views.is_empty() {
-            ws.dbs.get_mut(db).unwrap().schema.views.push(View::new(tr(lang, "view_table"), ViewKind::Table));
+            if let Some(d) = ws.dbs.get_mut(db) {
+                d.schema.views.push(View::new(tr(lang, "view_table"), ViewKind::Table));
+            }
             save_schema(ws, db, &mut actions);
         }
         let view_id = self.active_view(ws, db);
@@ -360,7 +367,9 @@ impl DbUi {
                     if ui.button(format!("{}  {}", view_glyph(k), tr(lang, label))).clicked() {
                         let v = View::new(tr(lang, label), k);
                         let id = v.id.clone();
-                        ws.dbs.get_mut(db).unwrap().schema.views.push(v);
+                        if let Some(d) = ws.dbs.get_mut(db) {
+                            d.schema.views.push(v);
+                        }
                         save_schema(ws, db, actions);
                         self.active.insert(db.to_string(), id);
                         ui.close();

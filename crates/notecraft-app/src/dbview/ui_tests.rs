@@ -212,3 +212,48 @@ fn a_menu_stays_open_while_a_dropdown_inside_it_is_used() {
         assert!(h.query_by_label("pick").is_some(), "the menu is still open after choosing");
     }
 }
+
+fn text_value(ws: &Workspace) -> String {
+    let d = ws.dbs.values().next().unwrap();
+    let p = d.schema.properties.iter().find(|p| p.name == "Field").unwrap();
+    d.rows.values().next().unwrap().value(p).display()
+}
+
+#[test]
+fn a_text_cell_of_a_database_has_the_format_bar_and_takes_a_link() {
+    let v = notecraft_core::database::PropValue::Text("docs".into());
+    let (mut h, _d) = cell_harness(PropKind::Text, Some(v));
+    crate::theme::install_fonts(&h.ctx);
+    h.run();
+    let field = h.get_by_role(egui::accesskit::Role::MultilineTextInput).rect();
+    let pos = egui::pos2(field.min.x + 8.0, field.center().y);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let settle = |h: &mut Harness<'static, (Workspace, Vec<DbAction>, String)>| {
+        for _ in 0..5 {
+            h.step();
+        }
+    };
+    h.event(egui::Event::PointerMoved(pos));
+    h.step();
+    h.event(button(true));
+    h.step();
+    h.event(button(false));
+    settle(&mut h);
+    h.get_by_label("B").click();
+    settle(&mut h);
+    assert_eq!(text_value(&h.state().0), "**docs**");
+    h.get_by_label("Link").click();
+    settle(&mut h);
+    h.event(egui::Event::Text("example.com".into()));
+    h.step();
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    let linked = text_value(&h.state().0);
+    assert!(linked.contains("](https://example.com)") && linked.contains("docs"), "{linked}");
+    assert!(h.state().1.is_empty(), "no error");
+}

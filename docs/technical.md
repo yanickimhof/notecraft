@@ -18,7 +18,7 @@ scripts/screenshots.sh                           # regenerate docs/screenshots (
 
 App options: `--workspace <folder>`, `--dark`, `--open <title>`, `--view table|board|list|gallery|calendar`, `--panel ai|settings|tabs|remind|demo:<page>|present:<slide>`, `--screenshot <file.png>` (saves the window as PNG), `--export-icns <file>`.
 
-Checks run by CI (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the bundle script, `cargo audit` and `cargo deny`.
+Checks run by CI (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the bundle script, `cargo audit` and `cargo deny`. `scripts/check.sh` runs the same format, lint and test checks locally; `git config core.hooksPath .githooks` runs it before every push.
 
 ## Releases
 

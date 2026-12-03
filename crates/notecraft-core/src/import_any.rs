@@ -383,7 +383,7 @@ pub fn import_html_file(ws: &mut Workspace, file: &Path, parent: Option<&str>) -
     take_title(&mut blocks, &mut title, false);
     localize_assets(ws, &mut blocks, Path::new("/"), &mut report)?;
     let id = ws.create_page(parent, &title)?;
-    ws.pages.get_mut(&id).unwrap().blocks = blocks;
+    ws.page_mut(&id)?.blocks = blocks;
     ws.save_page(&id)?;
     report.pages = 1;
     report.root_page = Some(id);
@@ -599,7 +599,7 @@ pub fn import_jex(ws: &mut Workspace, file: &Path, parent: Option<&str>, name: &
         let mut bl = blocks::from_markdown(&md);
         take_title(&mut bl, &mut title, false);
         let id = ws.create_page(Some(&par), &title)?;
-        let page = ws.pages.get_mut(&id).unwrap();
+        let page = ws.page_mut(&id)?;
         page.blocks = bl;
         if note.created.len() >= 19 && note.created.contains('T') {
             page.meta.created = note.created.clone();
@@ -803,7 +803,7 @@ fn write_report_page(ws: &mut Workspace, source: Source, r: &mut ImportReport) -
     };
     section("Not imported", &r.skipped);
     section("Imported with a caveat", &r.notes);
-    ws.pages.get_mut(&id).unwrap().blocks = blocks::from_markdown(&md);
+    ws.page_mut(&id)?.blocks = blocks::from_markdown(&md);
     ws.save_page(&id)?;
     Ok(())
 }

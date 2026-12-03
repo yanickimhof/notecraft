@@ -176,7 +176,7 @@ fn seed(ws: &mut Workspace, fr: bool, first: bool, with_group: bool) -> notecraf
             let (title, intro) = root_texts(fr);
             let root = ws.create_page(None, title)?;
             {
-                let p = ws.pages.get_mut(&root).unwrap();
+                let p = ws.page_mut(&root)?;
                 p.meta.icon = "📋".into();
                 p.blocks = vec![Block::paragraph(intro)];
             }
@@ -185,7 +185,7 @@ fn seed(ws: &mut Workspace, fr: bool, first: bool, with_group: bool) -> notecraf
                 let (name, md) = minutes(fr);
                 let sub = ws.create_page(Some(&root), name)?;
                 {
-                    let p = ws.pages.get_mut(&sub).unwrap();
+                    let p = ws.page_mut(&sub)?;
                     p.meta.icon = "📝".into();
                     p.blocks = blocks::from_markdown(md);
                 }
@@ -199,7 +199,7 @@ fn seed(ws: &mut Workspace, fr: bool, first: bool, with_group: bool) -> notecraf
         let (gtitle, gintro) = group_texts(fr);
         let g = ws.create_page(Some(&root), gtitle)?;
         {
-            let p = ws.pages.get_mut(&g).unwrap();
+            let p = ws.page_mut(&g)?;
             p.meta.icon = "🎙".into();
             p.blocks = vec![Block::paragraph(gintro)];
         }
@@ -207,7 +207,7 @@ fn seed(ws: &mut Workspace, fr: bool, first: bool, with_group: bool) -> notecraf
         if first {
             let (name, text) = transcription_example(fr);
             let sub = ws.create_page(Some(&g), name)?;
-            ws.pages.get_mut(&sub).unwrap().blocks = vec![Block::paragraph(text)];
+            ws.page_mut(&sub)?.blocks = vec![Block::paragraph(text)];
             ws.save_page(&sub)?;
             example = Some(sub);
         }

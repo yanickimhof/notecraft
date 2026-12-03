@@ -159,15 +159,14 @@ pub(crate) fn items_with(blocks: &[Block], tables: bool) -> Vec<Item> {
         if b.kind == BlockKind::Table {
             // Exports show a table as one line per row, cells separated by a bar.
             for row in crate::blocks::table_cells(&b.text) {
-                out.push(Item {
-                    kind: Kind::Para,
-                    marker: Marker::None,
-                    depth: b.depth,
-                    runs: plain(
-                        &row.iter().map(|c| crate::inline::split_fill(c).1).collect::<Vec<_>>().join("   |   "),
-                    ),
-                    color: String::new(),
-                });
+                let mut runs = Vec::new();
+                for (i, cell) in row.iter().enumerate() {
+                    if i > 0 {
+                        runs.extend(plain("   |   "));
+                    }
+                    runs.extend(runs_of(crate::inline::split_fill(cell).1));
+                }
+                out.push(Item { kind: Kind::Para, marker: Marker::None, depth: b.depth, runs, color: String::new() });
             }
             continue;
         }
@@ -510,7 +509,6 @@ fn zip_stored(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
         central.extend_from_slice(&size.to_le_bytes());
         central.extend_from_slice(&nlen.to_le_bytes());
         central.extend_from_slice(&[0; 12]);
-        central.extend_from_slice(&0u32.to_le_bytes());
         central.extend_from_slice(&offset.to_le_bytes());
         central.extend_from_slice(name.as_bytes());
     }
@@ -784,6 +782,15 @@ mod tests {
     }
 
     #[test]
+    fn a_formatted_cell_is_exported_without_its_markers() {
+        let blocks = vec![Block::new(BlockKind::Table, "| **Bold** | [docs](https://example.com) |\n|---|---|")];
+        let rows = items(&blocks);
+        let text: String = rows[0].runs.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(text, "Bold   |   docs");
+        assert!(rows[0].runs.iter().any(|r| r.style.link.as_deref() == Some("https://example.com")));
+    }
+
+    #[test]
     fn crc_matches_known_value() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     }
@@ -791,11 +798,18 @@ mod tests {
     #[test]
     fn docx_is_a_zip_with_the_document() {
         let bytes = to_docx("T", &sample(), &|_| None);
-        assert_eq!(&bytes[..4], b"PK\x03\x04");
-        let text = String::from_utf8_lossy(&bytes);
-        assert!(text.contains("word/document.xml"));
-        assert!(text.contains("https://example.com"));
-        assert!(text.contains("<w:b/>"));
+        // read it with a real zip reader, entry by entry: a wrong central directory is a file Word refuses
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a readable archive");
+        let mut document = String::new();
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).expect("a readable entry");
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut data).expect("its content matches its checksum");
+            if entry.name().is_ok_and(|n| n == "word/document.xml") {
+                document = String::from_utf8(data).unwrap();
+            }
+        }
+        assert!(document.contains("<w:b/>") && document.contains("bold"));
     }
 
     const PIXEL_PNG: &str =

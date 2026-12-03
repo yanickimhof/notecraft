@@ -403,7 +403,7 @@ pub fn import_docx(ws: &mut Workspace, file: &Path, parent: Option<&str>) -> Res
     take_title(&mut blocks, &mut title, from_file_name);
     localize_assets(ws, &mut blocks, file.parent().unwrap_or(Path::new(".")), &mut report)?;
     let id = ws.create_page(parent, &title)?;
-    ws.pages.get_mut(&id).unwrap().blocks = blocks;
+    ws.page_mut(&id)?.blocks = blocks;
     ws.save_page(&id)?;
     report.pages = 1;
     report.root_page = Some(id);

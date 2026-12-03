@@ -15,6 +15,7 @@ impl EditorState {
             || self.selected.is_some()
             || self.sel_anchor.is_some()
             || self.link_edit.is_some()
+            || self.table_link.is_some()
             || self.focused_block == Some(blocks[i].id)
             || self.table_focus.is_some()
             || self.block_menu.is_some()

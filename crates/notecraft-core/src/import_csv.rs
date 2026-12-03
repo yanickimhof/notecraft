@@ -499,7 +499,7 @@ pub fn link_relations(ws: &mut Workspace, dbs: &[String]) -> usize {
                 continue;
             }
             let map = &titles[&target];
-            let d = ws.dbs.get_mut(db).unwrap();
+            let Ok(d) = ws.db_mut(db) else { continue };
             if let Some(p) = d.schema.properties.iter_mut().find(|p| p.name == name) {
                 p.kind = PropKind::Relation;
                 p.relation_db = Some(target.clone());

@@ -151,3 +151,23 @@ fn timeline_orders_rows_and_fixes_bad_ends() {
     assert_eq!(items[0].end, items[0].start);
     assert_eq!(items[1].end.to_string(), "2026-03-20");
 }
+
+#[test]
+fn filters_and_sorts_read_the_words_of_a_formatted_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = crate::Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    let pid = ws.add_property(&db, "Note", PropKind::Text).unwrap();
+    let a = ws.add_row(&db, None, "a").unwrap();
+    let b = ws.add_row(&db, None, "b").unwrap();
+    let prop = ws.dbs[&db].schema.properties.iter().find(|p| p.id == pid).unwrap().clone();
+    let d = ws.db_mut(&db).unwrap();
+    d.rows.get_mut(&a).unwrap().set_value(&prop, PropValue::Text("**zulu** report".into()));
+    d.rows.get_mut(&b).unwrap().set_value(&prop, PropValue::Text("[alpha](https://example.com) report".into()));
+    let mut view = View::new("v", ViewKind::Table);
+    view.filter.rules.push(Filter { prop: pid.clone(), op: FilterOp::Contains, value: "zulu report".into() });
+    assert_eq!(sorted_rows(&ws.dbs[&db], &view), vec![a.clone()]);
+    view.filter.rules.clear();
+    view.sorts.push(Sort { prop: pid, descending: false });
+    assert_eq!(sorted_rows(&ws.dbs[&db], &view), vec![b, a]);
+}

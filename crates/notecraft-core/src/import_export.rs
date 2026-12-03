@@ -92,7 +92,7 @@ pub fn import_markdown_folder_with(
     // second pass: links to imported files become mentions
     for (id, file) in &created {
         let dir = file.parent().unwrap_or(src).to_path_buf();
-        let page = ws.pages.get_mut(id).unwrap();
+        let page = ws.page_mut(id)?;
         let mut changed = false;
         for b in page.blocks.iter_mut() {
             if b.kind.has_rich_text() {
@@ -445,7 +445,7 @@ pub(crate) fn import_text(
     take_title(&mut blocks, &mut title, yaml.is_none());
     localize_assets(ws, &mut blocks, dir, report)?;
     let id = ws.create_page(Some(parent), &title)?;
-    let page = ws.pages.get_mut(&id).unwrap();
+    let page = ws.page_mut(&id)?;
     page.meta.icon = icon;
     page.blocks = blocks;
     ws.save_page(&id)?;

@@ -64,6 +64,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("fmt_strike", "Strikethrough (⇧⌘S)", "Barré (⇧⌘S)"),
     ("fmt_code", "Inline code (⌘E)", "Code en ligne (⌘E)"),
     ("fmt_link", "Link (⌘K)", "Lien (⌘K)"),
+    ("link_button", "Link", "Lien"),
     ("menu_search", "Search actions…", "Rechercher des actions…"),
     ("color_text_title", "Text colour", "Couleur du texte"),
     ("color_bg_title", "Background colour", "Couleur d'arrière-plan"),

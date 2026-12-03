@@ -4,6 +4,7 @@
 //! (creating pages, picking files, navigating) is returned as an [`Action`].
 
 use crate::i18n::{tr, Lang};
+use crate::rich::{link_target_at, normalize_url, BarMenu, LinkEdit};
 use crate::theme::{self, Palette};
 use crate::widgets;
 use eframe::egui::{
@@ -21,7 +22,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
-use text_paint::{base_for, inline_job, paint_underlines, placeholder, Base};
+use text_paint::{base_for, placeholder};
+pub(crate) use text_paint::{inline_job, paint_underlines, Base};
 use text_util::*;
 
 /// Frames to wait before a delayed focus request is applied.
@@ -50,6 +52,17 @@ pub struct Slash {
     pub query: String,
     pub selected: usize,
     pub mode: SlashMode,
+}
+
+/// Opening a link written in a text: web and mail addresses go to the system, anything else is a file of the
+/// workspace.
+fn open_link(address: &str) -> Action {
+    let url = normalize_url(&address.replace("%20", " "));
+    if url.contains("://") || url.starts_with("mailto:") {
+        Action::OpenUrl(url)
+    } else {
+        Action::OpenFile(url)
+    }
 }
 
 /// Something the app must do with the workspace.
@@ -182,32 +195,6 @@ struct LinkCard {
     caret: usize,
 }
 
-/// Byte offsets (label start, address start, address end) of the `[label](address)` link under a caret.
-fn link_target_at(text: &str, char_pos: usize) -> Option<(usize, usize, usize)> {
-    let at = inline::char_offset_to_byte(text, char_pos);
-    let seg = inline::parse(text)
-        .into_iter()
-        .find(|s| !s.marker && s.style.link.is_some() && (s.range.contains(&at) || s.range.end == at))?;
-    let rest = text.get(seg.range.end..)?.strip_prefix("](")?;
-    let close = rest.find(')')?;
-    Some((seg.range.start, seg.range.end + 2, seg.range.end + 2 + close))
-}
-
-/// Make a typed address usable: `example.com` gets `https://`, `me@example.com` gets `mailto:`.
-fn normalize_url(s: &str) -> String {
-    let s = s.trim();
-    let has_scheme = s.contains("://") || s.starts_with("mailto:") || s.starts_with("tel:");
-    if s.is_empty() || has_scheme || s.starts_with(['/', '.', '#']) || s.contains(' ') {
-        s.to_string()
-    } else if s.contains('@') && !s.contains('/') {
-        format!("mailto:{s}")
-    } else if s.split('/').next().is_some_and(|host| host.contains('.')) {
-        format!("https://{s}")
-    } else {
-        s.to_string()
-    }
-}
-
 pub struct EditorState {
     /// The `date_*` slash key last used, for Cmd+Shift+D.
     pub date_key: &'static str,
@@ -290,11 +277,13 @@ pub struct EditorState {
     /// Selection to put back in the cell that takes the focus next.
     table_range_set: Option<(usize, usize)>,
     /// Open palette of the table bar: 1 = text colour, 2 = cell fill.
-    table_menu: u8,
+    table_menu: BarMenu,
     /// Cell just clicked (and not typed in yet): the format bar shows for it without a selection.
     table_caret: Option<(u64, usize, usize)>,
     /// The table whose format bar is showing (the bar and its menu are shared by all tables of a page).
     table_bar_owner: Option<u64>,
+    /// The link being added to or changed in a table cell: (block, row, column, link).
+    table_link: Option<(u64, usize, usize, LinkEdit)>,
     table_bar_rect: Option<Rect>,
     pending_shortcut: Option<(u64, BlockKind, usize)>,
     start: Instant,
@@ -351,9 +340,10 @@ impl Default for EditorState {
             table_last: None,
             table_range: None,
             table_range_set: None,
-            table_menu: 0,
+            table_menu: BarMenu::Closed,
             table_caret: None,
             table_bar_owner: None,
+            table_link: None,
             table_bar_rect: None,
             pending_shortcut: None,
             start: Instant::now(),
