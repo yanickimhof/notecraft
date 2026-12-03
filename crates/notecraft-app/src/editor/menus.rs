@@ -696,6 +696,9 @@ impl EditorState {
                         );
                         if !r.has_focus() && !r.lost_focus() {
                             r.request_focus();
+                            // an existing address arrives selected: typing or pasting replaces it
+                            let n = url.chars().count();
+                            set_cursor(ui.ctx(), r.id, Caret::Select(0, n), n);
                         }
                         if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             apply = true;

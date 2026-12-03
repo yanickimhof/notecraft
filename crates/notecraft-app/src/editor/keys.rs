@@ -149,7 +149,7 @@ impl EditorState {
             }
             // Cmd+K with a selection asks for a link address
             if caret.0 != caret.1 && consume(cmd, Key::K) {
-                self.link_edit = Some((bid, caret.0, caret.1, "https://".into()));
+                self.link_edit = Some((bid, caret.0, caret.1, String::new()));
                 self.link_replace = None;
                 return;
             }

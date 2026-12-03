@@ -1208,3 +1208,97 @@ fn a_caret_request_on_an_image_never_spins_the_repaint_loop() {
     }
     assert!(h.state().0.focus.is_none());
 }
+
+fn click_at(h: &mut egui_kittest::Harness<'static, (EditorState, Vec<Block>)>, pos: egui::Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    h.event(egui::Event::PointerMoved(pos));
+    h.step();
+    h.event(button(true));
+    h.step();
+    h.event(button(false));
+    for _ in 0..4 {
+        h.step();
+    }
+}
+
+/// Where the text of the n-th cell is on screen (cells counted row by row).
+fn cell_rect(h: &egui_kittest::Harness<'static, (EditorState, Vec<Block>)>, n: usize) -> egui::Rect {
+    use egui_kittest::kittest::Queryable as _;
+    h.get_all_by_role(egui::accesskit::Role::MultilineTextInput).nth(n).expect("cell").rect()
+}
+
+#[test]
+fn a_click_in_a_cell_shows_the_bar_which_formats_the_cell() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut h, _) = table_harness("| a | b |\n| --- | --- |\n| hello | d |");
+    for _ in 0..4 {
+        h.run();
+    }
+    let r = cell_rect(&h, 2);
+    click_at(&mut h, egui::pos2(r.min.x + 10.0, r.center().y));
+    assert!(h.query_by_label("B").is_some(), "no bar after a click");
+    h.get_by_label("B").click();
+    for _ in 0..4 {
+        h.run();
+    }
+    let md = h.state().1[0].text.clone();
+    assert!(md.contains("**hello**"), "{md}");
+}
+
+#[test]
+fn typing_in_a_clicked_cell_puts_the_bar_away() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut h, _) = table_harness("| a | b |\n| --- | --- |\n| hello | d |");
+    for _ in 0..4 {
+        h.run();
+    }
+    let r = cell_rect(&h, 2);
+    click_at(&mut h, egui::pos2(r.min.x + 10.0, r.center().y));
+    h.event(egui::Event::Text("x".into()));
+    for _ in 0..4 {
+        h.run();
+    }
+    assert!(h.query_by_label("B").is_none());
+}
+
+#[test]
+fn the_cross_above_a_column_deletes_it() {
+    let (mut h, _) = table_harness("| a | b | c |\n| --- | --- | --- |\n| d | e | f |");
+    for _ in 0..4 {
+        h.run();
+    }
+    let second = cell_rect(&h, 1);
+    // the cross sits in the strip above the column, at its right edge (cell text + 8 of margin)
+    click_at(&mut h, egui::pos2(second.max.x + 9.0 - 11.0, second.min.y - 6.0 - 9.0));
+    let md = h.state().1[0].text.clone();
+    assert_eq!(md, "| a | c |\n| --- | --- |\n| d | f |");
+}
+
+#[test]
+fn the_link_field_opens_empty_and_adds_the_scheme() {
+    let a = Block::new(BlockKind::Paragraph, "see docs");
+    let aid = a.id;
+    let mut h = editor_harness(vec![a]);
+    h.state_mut().0.focus = Some((aid, Caret::Select(4, 8)));
+    for _ in 0..3 {
+        h.run();
+    }
+    h.event(key_event(Key::K, egui::Modifiers::COMMAND));
+    for _ in 0..4 {
+        h.run();
+    }
+    h.event(egui::Event::Paste("example.com".into()));
+    for _ in 0..3 {
+        h.run();
+    }
+    h.event(key_event(Key::Enter, egui::Modifiers::NONE));
+    for _ in 0..4 {
+        h.run();
+    }
+    assert_eq!(h.state().1[0].text, "see [docs](https://example.com)");
+}

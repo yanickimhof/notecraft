@@ -291,6 +291,8 @@ pub struct EditorState {
     table_range_set: Option<(usize, usize)>,
     /// Open palette of the table bar: 1 = text colour, 2 = cell fill.
     table_menu: u8,
+    /// Cell just clicked (and not typed in yet): the format bar shows for it without a selection.
+    table_caret: Option<(u64, usize, usize)>,
     /// The table whose format bar is showing (the bar and its menu are shared by all tables of a page).
     table_bar_owner: Option<u64>,
     table_bar_rect: Option<Rect>,
@@ -350,6 +352,7 @@ impl Default for EditorState {
             table_range: None,
             table_range_set: None,
             table_menu: 0,
+            table_caret: None,
             table_bar_owner: None,
             table_bar_rect: None,
             pending_shortcut: None,

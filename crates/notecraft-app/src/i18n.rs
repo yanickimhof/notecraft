@@ -664,7 +664,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("a11y_expand", "Expand", "Déplier"),
     ("a11y_more", "More actions", "Plus d'actions"),
     ("a11y_ai", "AI assistant", "Assistant IA"),
-    ("link_hint", "Paste or type a link…", "Collez ou tapez un lien…"),
+    ("link_hint", "https://… paste or type a link", "https://… collez ou tapez un lien"),
     ("remove_from", "Remove", "Retirer"),
     // sync and conflicts
     ("sync", "Sync", "Synchronisation"),

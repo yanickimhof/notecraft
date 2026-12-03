@@ -103,7 +103,7 @@ impl EditorState {
             self.record(env.key, &before, None);
             ctx.request_repaint();
         } else if link {
-            self.link_edit = Some((bid, a, b, "https://".into()));
+            self.link_edit = Some((bid, a, b, String::new()));
             self.link_replace = None;
             self.fmt_bar = None;
         } else if turn {

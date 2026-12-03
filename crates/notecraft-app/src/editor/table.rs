@@ -3,6 +3,8 @@
 use super::*;
 
 const GRIP_W: f32 = 14.0;
+/// Height of the strip above the columns (select a column, delete it).
+const STRIP_H: f32 = 18.0;
 
 /// What the table bar applies to the selected text or cells.
 #[derive(Clone, Copy)]
@@ -291,14 +293,27 @@ impl EditorState {
                 self.table_sel = None;
             }
         }
-        // the text selected inside the focused cell (the format bar acts on it)
+        // typing puts the bar away until the next click or selection
+        let typed = tctx.input(|i| {
+            i.events.iter().any(|e| match e {
+                egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Cut => true,
+                egui::Event::Key { pressed: true, modifiers, .. } => !modifiers.command,
+                _ => false,
+            })
+        });
+        if typed && self.table_caret.is_some_and(|c| c.0 == bid) {
+            self.table_caret = None;
+        }
+        // the text selected inside the focused cell (the format bar acts on it); a clicked cell with
+        // nothing selected is kept as an empty range, which formats the whole cell
         if let Some((r, c)) = focused_cell {
             self.table_last = Some((bid, r, c));
             let cid = Id::unique(("table-cell", bid, r, c));
             let rg = egui::text_edit::TextEditState::load(&tctx, cid)
                 .and_then(|s| s.cursor.char_range())
                 .map(|g| (g.primary.index.0.min(g.secondary.index.0), g.primary.index.0.max(g.secondary.index.0)));
-            self.table_range = rg.filter(|g| g.0 != g.1).map(|g| (bid, r, c, g.0, g.1));
+            let clicked = self.table_caret == Some((bid, r, c));
+            self.table_range = rg.filter(|g| g.0 != g.1 || clicked).map(|g| (bid, r, c, g.0, g.1));
             if !selected_now && self.table_sel.is_some_and(|s| s.0 == bid) {
                 self.table_sel = None;
             }
@@ -320,9 +335,8 @@ impl EditorState {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.add_space(GRIP_W);
                         for (c, &cw) in col_ws.iter().enumerate() {
-                            let (r, resp) = ui.allocate_exact_size(Vec2::new(cw, 16.0), Sense::click());
-                            let hot = ui.rect_contains_pointer(r.expand2(Vec2::new(0.0, 4.0)));
-                            if hot {
+                            let (r, resp) = ui.allocate_exact_size(Vec2::new(cw, STRIP_H), Sense::click());
+                            if ui.rect_contains_pointer(r.expand2(Vec2::new(0.0, 4.0))) {
                                 ui.painter().text(
                                     r.center(),
                                     Align2::CENTER_CENTER,
@@ -330,26 +344,24 @@ impl EditorState {
                                     FontId::proportional(10.0),
                                     pal.text_faint,
                                 );
-                                if cols > 1 {
-                                    let x = Rect::from_center_size(
-                                        egui::pos2(r.max.x - 10.0, r.center().y),
-                                        Vec2::splat(14.0),
-                                    );
-                                    ui.painter().text(
-                                        x.center(),
-                                        Align2::CENTER_CENTER,
-                                        "×",
-                                        FontId::proportional(10.0),
-                                        pal.text_faint,
-                                    );
-                                    if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| x.contains(p)) {
-                                        drop_col = Some(c);
-                                        continue;
-                                    }
-                                }
+                            }
+                            let cross =
+                                Rect::from_center_size(egui::pos2(r.max.x - 11.0, r.center().y), Vec2::splat(16.0));
+                            if cols > 1 {
+                                ui.painter().text(
+                                    cross.center(),
+                                    Align2::CENTER_CENTER,
+                                    "×",
+                                    FontId::proportional(15.0),
+                                    pal.text_faint,
+                                );
                             }
                             if resp.clicked() {
-                                strip_clicked = Some(c);
+                                if cols > 1 && resp.interact_pointer_pos().is_some_and(|p| cross.contains(p)) {
+                                    drop_col = Some(c);
+                                } else {
+                                    strip_clicked = Some(c);
+                                }
                             }
                         }
                     });
@@ -519,6 +531,7 @@ impl EditorState {
         let on_bar = self.table_bar_rect.zip(pos).is_some_and(|(r, p)| r.contains(p));
         if pressed && !on_bar {
             if let Some(at) = pos.and_then(hit) {
+                self.table_caret = (!shift).then_some((bid, at.0, at.1));
                 match self.table_last.filter(|l| l.0 == bid) {
                     Some((_, lr, lc)) if shift => self.select_cells(&tctx, bid, (lr, lc), at),
                     _ => {
@@ -559,10 +572,17 @@ impl EditorState {
             let area = cell_rects[r0][c0].union(cell_rects[r1][c1]);
             ui.painter().rect_filled(area, 0.0, pal.accent.gamma_multiply(0.16));
             ui.painter().rect_stroke(area, 0.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
-            bar_at = Some(area);
-        } else if let Some((tb, r, c, _, _)) = self.table_range {
+            // above the column strip when the first row is part of the selection
+            bar_at = Some(if r0 == 0 { area.translate(Vec2::new(0.0, -STRIP_H)) } else { area });
+        } else if let Some((tb, r, c, a, b)) = self.table_range {
             if tb == bid && r < rows && c < cols {
-                bar_at = Some(cell_rects[r][c]);
+                // a plain click: the bar sits above the whole table, so it never hides a neighbouring cell
+                let at = if a == b || r == 0 {
+                    cell_rects[0][c].translate(Vec2::new(0.0, -STRIP_H))
+                } else {
+                    cell_rects[r][c]
+                };
+                bar_at = Some(at);
             }
         }
         let mut applied: Option<CellFormat> = None;
