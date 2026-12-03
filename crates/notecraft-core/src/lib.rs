@@ -24,6 +24,7 @@ pub mod backup;
 pub mod blocks;
 pub mod conflict;
 pub mod database;
+mod docx_parts;
 pub mod formula;
 pub mod frontmatter;
 pub mod fsutil;

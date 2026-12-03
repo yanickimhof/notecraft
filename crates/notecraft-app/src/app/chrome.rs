@@ -287,7 +287,7 @@ impl NcApp {
                         if ui.button(self.t("export_markdown")).clicked() {
                             export = true;
                         }
-                        if matches!(doc, DocId::Page(_)) {
+                        if matches!(doc, DocId::Page(_) | DocId::Database(_)) {
                             for (key, f) in [
                                 ("export_html", notecraft_core::render::Format::Html),
                                 ("export_pdf", notecraft_core::render::Format::Pdf),

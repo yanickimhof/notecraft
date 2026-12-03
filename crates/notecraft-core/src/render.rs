@@ -640,7 +640,7 @@ fn docx_table(rows: &[Vec<Cell>], indent: u32, links: &mut Vec<String>) -> Strin
         .map(|side| format!("<w:{side} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"DDDDDD\"/>"))
         .collect();
     let mut o = format!(
-        "<w:tbl><w:tblPr><w:tblW w:w=\"{width}\" w:type=\"dxa\"/><w:tblInd w:w=\"{indent}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr><w:tblGrid>"
+        "<w:tbl><w:tblPr><w:tblW w:w=\"{width}\" w:type=\"dxa\"/><w:tblInd w:w=\"{indent}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders><w:tblCellMar><w:left w:w=\"100\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr><w:tblGrid>"
     );
     for w in &widths {
         o.push_str(&format!("<w:gridCol w:w=\"{w}\"/>"));
@@ -661,7 +661,7 @@ fn docx_table(rows: &[Vec<Cell>], indent: u32, links: &mut Vec<String>) -> Strin
             let shade = fill.map(|f| format!("<w:shd w:val=\"clear\" w:fill=\"{f}\"/>")).unwrap_or_default();
             let runs = cell.map(|c| docx_runs(&c.runs, links, None, ri == 0)).unwrap_or_default();
             o.push_str(&format!(
-                "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{shade}</w:tcPr><w:p><w:pPr><w:spacing w:before=\"40\" w:after=\"40\"/></w:pPr>{runs}</w:p></w:tc>"
+                "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{shade}</w:tcPr><w:p><w:pPr><w:pStyle w:val=\"TableText\"/></w:pPr>{runs}</w:p></w:tc>"
             ));
         }
         o.push_str("</w:tr>");
@@ -671,38 +671,45 @@ fn docx_table(rows: &[Vec<Cell>], indent: u32, links: &mut Vec<String>) -> Strin
     o
 }
 
-/// A Word document (opens in Word, Pages, LibreOffice).
+/// A Word document (opens in Word, Pages, LibreOffice), with real heading styles and lists.
 pub fn to_docx(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<u8> {
     let mut links: Vec<String> = Vec::new();
     let mut media: Vec<(String, Vec<u8>)> = Vec::new();
     let mut body = String::new();
+    // one numbering instance per numbered list, so that each starts again at 1
+    let mut numbered_lists: Vec<u8> = Vec::new();
+    let mut open_lists: Vec<usize> = Vec::new();
     let para = |ppr: &str, runs: &str| format!("<w:p><w:pPr>{ppr}</w:pPr>{runs}</w:p>");
-    body.push_str(&para("<w:spacing w:after=\"240\"/>", &docx_run(title, &Style::default(), None, Some(26), true)));
+    let styled = |style: &str| format!("<w:pStyle w:val=\"{style}\"/>");
+    body.push_str(&para(&styled("Title"), &docx_run(title, &Style::default(), None, None, false)));
     for it in items(blocks) {
         if let Kind::Table(rows) = &it.kind {
             body.push_str(&docx_table(rows, u32::from(it.depth) * 360, &mut links));
             continue;
         }
         let indent = u32::from(it.depth) * 360;
-        let ind = |extra: u32| format!("<w:ind w:left=\"{}\"/>", indent + extra);
         let mut runs = String::new();
         let mut caption_after: Option<String> = None;
-        let (size, bold) = match &it.kind {
-            Kind::Heading(1) => (Some(20), true),
-            Kind::Heading(2) => (Some(16), true),
-            Kind::Heading(_) => (Some(13), true),
-            Kind::Code(_) => (Some(10), false),
-            _ => (None, false),
+        let level = it.depth.min(8);
+        let list = match &it.marker {
+            Marker::Bullet => Some(1),
+            Marker::Num(n) => {
+                let depth = usize::from(level);
+                if *n == 1 || open_lists.get(depth).is_none_or(|id| *id == 0) {
+                    numbered_lists.push(level);
+                    open_lists.resize(depth + 1, 0);
+                    open_lists[depth] = numbered_lists.len() + 1;
+                }
+                open_lists.get(depth).copied()
+            }
+            _ => None,
         };
-        let marker = match &it.marker {
-            Marker::None => String::new(),
-            Marker::Bullet => "•  ".into(),
-            Marker::Num(n) => format!("{n}.  "),
-            Marker::Todo(c) => format!("{}  ", if *c { "☑" } else { "☐" }),
-            Marker::Toggle => "▸  ".into(),
-        };
-        if !marker.is_empty() {
-            runs.push_str(&docx_run(&marker, &Style::default(), None, size, false));
+        match &it.marker {
+            Marker::Todo(c) => {
+                runs.push_str(&docx_run(if *c { "☑  " } else { "☐  " }, &Style::default(), None, None, false))
+            }
+            Marker::Toggle => runs.push_str(&docx_run("▸  ", &Style::default(), None, None, false)),
+            _ => {}
         }
         match &it.kind {
             Kind::Divider => {
@@ -758,24 +765,30 @@ pub fn to_docx(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Optio
             _ => {}
         }
         if !matches!(it.kind, Kind::Image(_)) {
-            runs.push_str(&docx_runs(&it.runs, &mut links, size, bold));
+            runs.push_str(&docx_runs(&it.runs, &mut links, None, false));
         }
-        let ppr = match &it.kind {
-            Kind::Quote => format!(
-                "{}<w:pBdr><w:left w:val=\"single\" w:sz=\"18\" w:space=\"8\" w:color=\"37352F\"/></w:pBdr>",
-                ind(240)
-            ),
-            Kind::Callout(_) => format!("{}<w:shd w:val=\"clear\" w:fill=\"F1F1EF\"/>", ind(0)),
-            Kind::Code(_) => format!("{}<w:shd w:val=\"clear\" w:fill=\"F7F6F3\"/>", ind(0)),
-            _ => ind(0),
+        let style = match &it.kind {
+            Kind::Heading(1) => Some("Heading1"),
+            Kind::Heading(2) => Some("Heading2"),
+            Kind::Heading(_) => Some("Heading3"),
+            Kind::Quote => Some("Quote"),
+            Kind::Callout(_) => Some("Callout"),
+            Kind::Code(_) => Some("Code"),
+            _ if list.is_some() => Some("ListParagraph"),
+            _ => None,
         };
-        body.push_str(&para(&format!("{ppr}<w:spacing w:after=\"100\"/>"), &runs));
+        let mut ppr = style.map(styled).unwrap_or_default();
+        if let Some(id) = list {
+            ppr.push_str(&format!("<w:numPr><w:ilvl w:val=\"{level}\"/><w:numId w:val=\"{id}\"/></w:numPr>"));
+        } else if indent > 0 {
+            ppr.push_str(&format!("<w:ind w:left=\"{indent}\"/>"));
+        }
+        if matches!(it.kind, Kind::Image(_)) {
+            ppr.push_str("<w:jc w:val=\"center\"/>");
+        }
+        body.push_str(&para(&ppr, &runs));
         if let Some(cap) = caption_after {
-            let st = Style { italic: true, ..Style::default() };
-            body.push_str(&para(
-                "<w:jc w:val=\"center\"/><w:spacing w:after=\"160\"/>",
-                &docx_run(&cap, &st, None, Some(9), false),
-            ));
+            body.push_str(&para(&styled("Caption"), &docx_run(&cap, &Style::default(), None, None, false)));
         }
     }
     let mut rels = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
@@ -790,17 +803,29 @@ pub fn to_docx(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Optio
             "<Relationship Id=\"rIdI{k}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/{name}\"/>"
         ));
     }
+    for (id, kind, target) in [
+        ("rIdStyles", "styles", "styles.xml"),
+        ("rIdNum", "numbering", "numbering.xml"),
+        ("rIdFoot", "footer", "footer1.xml"),
+    ] {
+        rels.push_str(&format!(
+            "<Relationship Id=\"{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}\" Target=\"{target}\"/>"
+        ));
+    }
     rels.push_str("</Relationships>");
     let document = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><w:body>{body}<w:sectPr><w:footerReference w:type=\"default\" r:id=\"rIdFoot\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
     );
-    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/><Default Extension=\"gif\" ContentType=\"image/gif\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>";
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/><Default Extension=\"gif\" ContentType=\"image/gif\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/><Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/><Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/></Types>";
     let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
     let mut files: Vec<(String, Vec<u8>)> = vec![
         ("[Content_Types].xml".into(), content_types.as_bytes().to_vec()),
         ("_rels/.rels".into(), root_rels.as_bytes().to_vec()),
         ("word/document.xml".into(), document.into_bytes()),
         ("word/_rels/document.xml.rels".into(), rels.into_bytes()),
+        ("word/styles.xml".into(), crate::docx_parts::styles().into_bytes()),
+        ("word/numbering.xml".into(), crate::docx_parts::numbering(&numbered_lists).into_bytes()),
+        ("word/footer1.xml".into(), crate::docx_parts::footer().into_bytes()),
     ];
     for (name, bytes) in media {
         files.push((format!("word/media/{name}"), bytes));
@@ -910,6 +935,31 @@ mod tests {
 
         let long = format!("| h |\n|---|\n{}", "| row |\n".repeat(120));
         assert!(crate::pdf::to_pdf("T", &[Block::new(BlockKind::Table, &long)], &|_| None).starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn word_uses_real_styles_and_lists_that_restart() {
+        let blocks = from_markdown("## Part\n\n- a\n\n1. one\n2. two\n\ntext\n\n1. again\n");
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(to_docx("T", &blocks, &|_| None))).unwrap();
+        let mut read = |name: &str| {
+            for i in 0..zip.len() {
+                let mut entry = zip.by_index(i).unwrap();
+                if entry.name().is_ok_and(|n| n == name) {
+                    let mut out = String::new();
+                    std::io::Read::read_to_string(&mut entry, &mut out).unwrap();
+                    return out;
+                }
+            }
+            panic!("no {name}");
+        };
+        let doc = read("word/document.xml");
+        assert!(doc.contains("w:val=\"Title\"") && doc.contains("w:val=\"Heading2\""));
+        for id in 1..=3 {
+            assert!(doc.contains(&format!("<w:numId w:val=\"{id}\"/>")), "list {id}");
+        }
+        assert!(!doc.contains("<w:numId w:val=\"4\"/>"));
+        assert!(read("word/styles.xml").contains("Calibri"));
+        assert_eq!(read("word/numbering.xml").matches("<w:startOverride").count(), 2);
     }
 
     #[test]

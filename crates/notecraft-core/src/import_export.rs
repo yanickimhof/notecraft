@@ -2,7 +2,7 @@
 //! workspace to plain Markdown (no front matter, readable anywhere).
 
 use crate::blocks::{self, Block, BlockKind};
-use crate::database::PropKind;
+use crate::database::{Database, PropKind, View, ViewKind};
 use crate::frontmatter;
 use crate::fsutil::{atomic_write, safe_file_name};
 use crate::workspace::{DocId, Workspace};
@@ -797,12 +797,61 @@ pub fn export_doc(ws: &Workspace, doc: &DocId, dest: &Path, recursive: bool) -> 
     Ok(dest.join(&plan.paths[doc]))
 }
 
+/// A database as a table of its first view: same rows, order and columns.
+fn database_table(ws: &Workspace, d: &Database) -> Block {
+    let view = d.schema.views.first().cloned().unwrap_or_else(|| View::new("all", ViewKind::Table));
+    let columns: Vec<_> = d
+        .schema
+        .properties
+        .iter()
+        .filter(|p| p.kind == PropKind::Title || view.visible.is_empty() || view.visible.contains(&p.id))
+        .collect();
+    let mut cells = vec![columns.iter().map(|p| p.name.clone()).collect::<Vec<_>>()];
+    for id in crate::database::sorted_rows(d, &view) {
+        if let Some(row) = d.rows.get(&id) {
+            cells.push(columns.iter().map(|p| ws.display_value(&d.schema.id, row, p)).collect());
+        }
+    }
+    Block::new(BlockKind::Table, crate::blocks::cells_to_text(&cells))
+}
+
+/// The page's blocks with every database shown inside it turned into a titled table (its first view:
+/// same rows, order and columns), so that an export holds what the page shows. A database exported on
+/// its own is that table.
+fn export_blocks(ws: &Workspace, doc: &DocId) -> Result<Vec<Block>> {
+    if let DocId::Database(id) = doc {
+        let d = ws.dbs.get(id).ok_or_else(|| crate::Error::NotFound("database".into()))?;
+        return Ok(vec![database_table(ws, d)]);
+    }
+    let blocks = ws.blocks(doc).ok_or_else(|| crate::Error::NotFound("page".into()))?;
+    let mut out = Vec::with_capacity(blocks.len());
+    for b in blocks {
+        if b.kind != BlockKind::Database {
+            out.push(b.clone());
+            continue;
+        }
+        let named = |d: &&Database| {
+            d.schema.title.eq_ignore_ascii_case(b.text.trim()) && ws.is_live(&DocId::Database(d.schema.id.clone()))
+        };
+        let found = ws
+            .dbs
+            .values()
+            .filter(named)
+            .find(|d| d.schema.parent.as_deref() == Some(doc.id()))
+            .or_else(|| ws.dbs.values().find(named));
+        out.push(Block::new(BlockKind::Heading(3), b.text.clone()).with_depth(b.depth));
+        let Some(d) = found else { continue };
+        out.push(database_table(ws, d).with_depth(b.depth));
+    }
+    Ok(out)
+}
+
 /// Export one page as HTML, Word or PDF into `dest` (a folder). Returns the file written.
 pub fn export_page_as(ws: &Workspace, doc: &DocId, dest: &Path, format: crate::render::Format) -> Result<PathBuf> {
-    let blocks = ws.blocks(doc).ok_or_else(|| crate::Error::NotFound("page".into()))?;
+    let blocks = export_blocks(ws, doc)?;
     let title = ws.title(doc);
     let read = |rel: &str| std::fs::read(ws.asset_path(rel)).ok();
-    let bytes = crate::render::render(format, &title, blocks, &read);
+    let bytes = crate::render::render(format, &title, &blocks, &read);
     let name: String = title.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '-' } else { c }).collect();
     let name = if name.trim().is_empty() { "Untitled".to_string() } else { name.trim().to_string() };
     std::fs::create_dir_all(dest)?;
@@ -827,10 +876,10 @@ pub fn email_draft(ws: &Workspace, doc: &DocId, dest: &Path) -> Result<PathBuf> 
 
 /// What an email needs from a page: its subject, the formatted HTML body and the plain-text version.
 pub fn email_parts(ws: &Workspace, doc: &DocId) -> Result<(String, String, String)> {
-    let blocks = ws.blocks(doc).ok_or_else(|| crate::Error::NotFound("page".into()))?;
+    let blocks = export_blocks(ws, doc)?;
     let read = |rel: &str| std::fs::read(ws.asset_path(rel)).ok();
     let subject: String = ws.title(doc).chars().filter(|c| !c.is_control()).collect();
-    Ok((subject, crate::render::email_html(blocks, &read), crate::render::plain_text(blocks)))
+    Ok((subject, crate::render::email_html(&blocks, &read), crate::render::plain_text(&blocks)))
 }
 
 /// Export every live top-level page and database into `dest`.
@@ -843,6 +892,22 @@ pub fn export_workspace(ws: &Workspace, dest: &Path) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_database_shown_in_a_page_is_exported_as_a_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+        let page = ws.create_page(None, "Home").unwrap();
+        let db = ws.create_database(Some(&page), "Crew").unwrap();
+        ws.add_row(&db, None, "Ernest").unwrap();
+        ws.page_mut(&page).unwrap().blocks = vec![Block::new(BlockKind::Database, "Crew")];
+        let blocks = export_blocks(&ws, &DocId::Page(page)).unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[1].kind, BlockKind::Table);
+        assert!(blocks[1].text.contains("Ernest"), "{}", blocks[1].text);
+        let alone = export_blocks(&ws, &DocId::Database(db)).unwrap();
+        assert!(alone.len() == 1 && alone[0].text.contains("Ernest"));
+    }
 
     #[test]
     fn titles_lose_export_ids() {
