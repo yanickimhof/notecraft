@@ -29,11 +29,22 @@ fn main() {
     let t0 = Instant::now();
     let llm = |p: &Prompt| {
         let t = Instant::now();
-        let r = complete_with_retry(&engine, p, Timeouts { connect: Duration::from_secs(6), total: Duration::from_secs(300) });
+        let r = complete_with_retry(
+            &engine,
+            p,
+            Timeouts { connect: Duration::from_secs(6), total: Duration::from_secs(300) },
+        );
         eprintln!("  call: {} chars in, {}s", p.system.len() + p.user.len(), t.elapsed().as_secs());
         r
     };
-    let req = NotesRequest { structure: &structure, title: &a[2], date: &a[3], transcript: &transcript, page_notes: "", vocabulary: "" };
+    let req = NotesRequest {
+        structure: &structure,
+        title: &a[2],
+        date: &a[3],
+        transcript: &transcript,
+        page_notes: "",
+        vocabulary: "",
+    };
     let progress = Progress::default();
     match write_notes(&llm, &req, &progress) {
         Ok(out) => {

@@ -340,10 +340,15 @@ impl NcApp {
                 .map(|s| (s.block, s.recorder.as_ref().map_or(0.0, Recorder::level), s.started.elapsed(), s.ready)),
             finishing: m.session.as_ref().filter(|s| s.finishing).map(|s| s.block),
             writing: m.notes.as_ref().map(|n| {
-                (n.block, match n.progress.label() {
-                    Some(p) if n.progress.total.load(std::sync::atomic::Ordering::Relaxed) > 1 => format!("{} ({p})", n.engine_label),
-                    _ => n.engine_label.clone(),
-                })
+                (
+                    n.block,
+                    match n.progress.label() {
+                        Some(p) if n.progress.total.load(std::sync::atomic::Ordering::Relaxed) > 1 => {
+                            format!("{} ({p})", n.engine_label)
+                        }
+                        _ => n.engine_label.clone(),
+                    },
+                )
             }),
             download: m.download.as_ref().map(|d| {
                 let total = d.total.load(Ordering::Relaxed).max(1);
@@ -685,7 +690,12 @@ impl NcApp {
             .and_then(|ws| {
                 NcApp::blocks_mut(ws, &target).map(|b| {
                     // what is written above the meeting: agenda, attendees
-                    b.iter().take_while(|x| x.id != block).map(|x| x.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+                    b.iter()
+                        .take_while(|x| x.id != block)
+                        .map(|x| x.text.trim())
+                        .filter(|t| !t.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 })
             })
             .unwrap_or_default();
@@ -699,8 +709,7 @@ impl NcApp {
                 })
                 .unwrap_or_default();
             // The date of the meeting, not of the moment the notes are generated.
-            let d = notecraft_ai::meeting_date_from_title(&t)
-                .unwrap_or_else(|| notecraft_ai::DATE_UNKNOWN.to_string());
+            let d = notecraft_ai::meeting_date_from_title(&t).unwrap_or_else(|| notecraft_ai::DATE_UNKNOWN.to_string());
             (t, d)
         };
         let effective = self.effective_template();
@@ -741,7 +750,14 @@ impl NcApp {
             let result = if matches!(engine, Engine::Ollama { .. }) {
                 // a local model cannot read an hour in one go: read it part by part
                 let llm = |p: &notecraft_ai::Prompt| notecraft_ai::complete_with_retry(&engine, p, t);
-                let req = notecraft_ai::pipeline::NotesRequest { structure: &structure, title: &title, date: &date, transcript: &transcript, page_notes: &page_notes, vocabulary: &vocabulary };
+                let req = notecraft_ai::pipeline::NotesRequest {
+                    structure: &structure,
+                    title: &title,
+                    date: &date,
+                    transcript: &transcript,
+                    page_notes: &page_notes,
+                    vocabulary: &vocabulary,
+                };
                 notecraft_ai::pipeline::write_notes(&llm, &req, &shared).map(|o| o.markdown)
             } else {
                 // cloud models take the whole transcript
@@ -858,7 +874,10 @@ impl NcApp {
             // The microphone hears people but the Mac plays nothing: the call is heard through the room, so
             // the voices are told apart on the microphone. If the Mac starts playing, the sources are kept apart again.
             if s.split && !s.finishing {
-                if !s.room_mode && !s.sys_warned && room_fallback(s.started.elapsed().as_secs(), s.mic_loudest, s.sys_loudest) {
+                if !s.room_mode
+                    && !s.sys_warned
+                    && room_fallback(s.started.elapsed().as_secs(), s.mic_loudest, s.sys_loudest)
+                {
                     s.room_mode = true;
                     s.sys_warned = true;
                     silent_system = true;

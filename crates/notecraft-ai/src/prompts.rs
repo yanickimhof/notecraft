@@ -151,7 +151,8 @@ pub fn meeting_date_from_title(title: &str) -> Option<String> {
     for w in title.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';' | '|')) {
         let w = w.trim_matches(['-', '_', ':', '–']);
         let parts: Vec<&str> = w.split(['.', '/', '-']).collect();
-        let num = |p: &str, n: std::ops::RangeInclusive<usize>| n.contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit());
+        let num =
+            |p: &str, n: std::ops::RangeInclusive<usize>| n.contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit());
         if parts.len() == 3 {
             let day_first = num(parts[0], 1..=2) && num(parts[1], 1..=2) && num(parts[2], 4..=4);
             let year_first = num(parts[0], 4..=4) && num(parts[1], 1..=2) && num(parts[2], 1..=2);

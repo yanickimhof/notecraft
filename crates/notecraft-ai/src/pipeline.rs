@@ -107,7 +107,12 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
             found = parse_extracts(&raw, part);
         }
         if debug_notes() {
-            eprintln!("--- part {} answer ---\n{raw}\n--- kept {} of it ---\n{}", i + 1, found.len(), render_extracts(&found));
+            eprintln!(
+                "--- part {} answer ---\n{raw}\n--- kept {} of it ---\n{}",
+                i + 1,
+                found.len(),
+                render_extracts(&found)
+            );
         }
         extracts.extend(found);
         progress.advance();
@@ -151,7 +156,17 @@ pub fn glossary_lines(structure: &str) -> String {
         .map(|l| l.trim().trim_start_matches(['-', '*', ' ']).trim().to_string())
         .filter(|l| {
             let f = fold(l);
-            ["glossary", "glossaire", "vocabulary", "vocabulaire", "known recognition", "known errors", "erreurs connues"].iter().any(|k| f.starts_with(k))
+            [
+                "glossary",
+                "glossaire",
+                "vocabulary",
+                "vocabulaire",
+                "known recognition",
+                "known errors",
+                "erreurs connues",
+            ]
+            .iter()
+            .any(|k| f.starts_with(k))
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -161,7 +176,10 @@ fn glossary_block(g: &str) -> String {
     if g.trim().is_empty() {
         String::new()
     } else {
-        format!("\nSpellings to prefer when a heard word is close (the transcript is automatic recognition):\n{}\n", g.trim())
+        format!(
+            "\nSpellings to prefer when a heard word is close (the transcript is automatic recognition):\n{}\n",
+            g.trim()
+        )
     }
 }
 
@@ -178,7 +196,8 @@ fn allowed_text(req: &NotesRequest) -> String {
 // Reading the transcript
 
 const FILLERS: &[&str] = &[
-    "mm", "mmm", "mhm", "hmm", "hum", "euh", "heu", "uh", "um", "ah", "oh", "ok", "okay", "ouais", "yeah", "yep", "bon", "hein",
+    "mm", "mmm", "mhm", "hmm", "hum", "euh", "heu", "uh", "um", "ah", "oh", "ok", "okay", "ouais", "yeah", "yep",
+    "bon", "hein",
 ];
 
 /// "[12:31] Name : text" into (Some("[12:31]"), "Name : text"). A line without a time comes back whole.
@@ -227,7 +246,10 @@ fn split_long(text: &str, max: usize) -> Vec<String> {
     let mut cur = String::new();
     for word in text.split_whitespace() {
         let sentence_end = cur.ends_with(['.', '?', '!']);
-        if !cur.is_empty() && (cur.chars().count() + word.chars().count() + 1 > max || (sentence_end && cur.chars().count() > max * 2 / 3)) {
+        if !cur.is_empty()
+            && (cur.chars().count() + word.chars().count() + 1 > max
+                || (sentence_end && cur.chars().count() > max * 2 / 3))
+        {
             out.push(std::mem::take(&mut cur));
         }
         if !cur.is_empty() {
@@ -252,7 +274,11 @@ pub fn clean_segments(transcript: &str) -> Vec<String> {
             continue;
         }
         match out.last_mut() {
-            Some((prev, _, body)) if prev.as_deref() == who && who.is_some() && body.chars().count() + text.chars().count() < TURN_CHARS => {
+            Some((prev, _, body))
+                if prev.as_deref() == who
+                    && who.is_some()
+                    && body.chars().count() + text.chars().count() < TURN_CHARS =>
+            {
                 body.push(' ');
                 body.push_str(text);
             }
@@ -289,7 +315,7 @@ pub fn speaker_names(segments: &[String]) -> Vec<String> {
             }
         }
     }
-    counts.sort_by(|a, b| b.1.cmp(&a.1));
+    counts.sort_by_key(|a| std::cmp::Reverse(a.1));
     counts.into_iter().map(|(n, _)| n).collect()
 }
 
@@ -297,7 +323,9 @@ fn is_generic_speaker(name: &str) -> bool {
     let l = name.to_lowercase();
     let l = l.trim();
     matches!(l, "me" | "moi" | "others" | "autres" | "unknown" | "inconnu")
-        || l.strip_prefix("speaker").or_else(|| l.strip_prefix("intervenant")).is_some_and(|r| r.trim().chars().all(|c| c.is_ascii_digit()))
+        || l.strip_prefix("speaker")
+            .or_else(|| l.strip_prefix("intervenant"))
+            .is_some_and(|r| r.trim().chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Cuts the turns into parts of about `target` characters, each starting with the end of the previous one.
@@ -409,7 +437,10 @@ FACT: subject | what was said, with every figure, name, date and reason\n\
 QUESTION: an open question or a point to validate | who should answer, or -\n\
 Rules: each line of the part may start with its time in brackets; ignore the time in your answer. Use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. Meeting mechanics and small talk are neither decisions nor actions: sharing a screen, showing or going back a slide, asking a question, giving the floor, agreeing to continue, getting coffee, greetings, who joins or leaves, when the meeting itself starts or ends. Never name a person who is not named in the part: if the speaker is not named, write the subject, not a name. Only what concerns the subject of the meeting counts. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. Write NONE only when the part is nothing but greetings, small talk or trouble with the call itself. {LANG}"
     );
-    let mut user = format!("Briefing (may be incomplete):\n{context}\n{}\nPart {i} of {n}:\n<part>\n{part}\n</part>", glossary_block(glossary));
+    let mut user = format!(
+        "Briefing (may be incomplete):\n{context}\n{}\nPart {i} of {n}:\n<part>\n{part}\n</part>",
+        glossary_block(glossary)
+    );
     if forced {
         user.push_str("\n\nThis part is not empty: people explain, decide and ask things about the subject of the meeting. List at least 8 FACT lines with what was said (figures, names, tools, reasons), then any DECISION, ACTION or QUESTION. Do not write NONE.");
     }
@@ -510,7 +541,11 @@ pub fn parse_extracts(raw: &str, part: &str) -> Vec<Extract> {
 /// The line of the part that holds the words of an item the best, when at least two of its longer words are there.
 fn best_line(text: &str, part_lines: &[HashSet<String>]) -> Option<usize> {
     let words: HashSet<String> = tokens(text).iter().map(|t| fold(t)).filter(|t| t.chars().count() >= 4).collect();
-    let (i, n) = part_lines.iter().enumerate().map(|(i, l)| (i, words.iter().filter(|w| l.contains(*w)).count())).max_by_key(|(_, n)| *n)?;
+    let (i, n) = part_lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (i, words.iter().filter(|w| l.contains(*w)).count()))
+        .max_by_key(|(_, n)| *n)?;
     (n >= 2).then_some(i)
 }
 
@@ -533,11 +568,6 @@ fn quote_line(quote: &str, part_lines: &[HashSet<String>]) -> Option<usize> {
         return None;
     }
     part_lines.iter().position(|l| words.iter().filter(|w| l.contains(*w)).count() * 100 >= words.len() * 85)
-}
-
-#[cfg(test)]
-fn quote_supported(quote: &str, part_lines: &[HashSet<String>]) -> bool {
-    quote_line(quote, part_lines).is_some()
 }
 
 /// "who | what | when": the owner must be somebody named in the part, else TBD.
@@ -636,7 +666,9 @@ fn number_set(s: &str) -> HashSet<String> {
 
 /// Whether the text holds a number above 31 that the source does not have (small numbers are often spoken as words).
 fn unsupported_numbers(text: &str, source_numbers: &HashSet<String>) -> bool {
-    numbers_in(text).iter().any(|n| n.parse::<u64>().map(|v| v > 31).unwrap_or(true) && n.len() >= 2 && !source_numbers.contains(n))
+    numbers_in(text)
+        .iter()
+        .any(|n| n.parse::<u64>().map(|v| v > 31).unwrap_or(true) && n.len() >= 2 && !source_numbers.contains(n))
 }
 
 /// Drops repeated lines (the overlap between parts reads some turns twice).
@@ -644,7 +676,8 @@ pub fn dedupe(items: Vec<Extract>) -> Vec<Extract> {
     let mut seen: Vec<(Kind, HashSet<String>)> = Vec::new();
     let mut out = Vec::new();
     for it in items {
-        let toks: HashSet<String> = tokens(&it.text).iter().map(|t| fold(t)).filter(|t| t.chars().count() > 2).collect();
+        let toks: HashSet<String> =
+            tokens(&it.text).iter().map(|t| fold(t)).filter(|t| t.chars().count() > 2).collect();
         if toks.is_empty() {
             continue;
         }
@@ -763,7 +796,8 @@ pub fn clean_participants(notes: &str, speakers: &[String], page_notes: &str) ->
             Some((a, b)) => (format!("{a}:"), b.trim().trim_matches('*').trim().to_string()),
             None => (head.to_string(), String::new()),
         };
-        let mut names: Vec<String> = inline.split([',', ';']).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        let mut names: Vec<String> =
+            inline.split([',', ';']).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
         let mut j = i + 1;
         while j < lines.len() && lines[j].trim_start().starts_with("- ") {
             names.push(lines[j].trim_start()[2..].trim().to_string());
@@ -787,7 +821,24 @@ fn compact(s: &str) -> String {
     fold(s).chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-const NOTHING: &[&str] = &["none", "aucun", "aucune", "nothing", "noexplicit", "nodecision", "noaction", "notmentioned", "nonmentionne", "nomention", "nodate", "nonespecified", "nonestated", "pasde", "na", "tbd"];
+const NOTHING: &[&str] = &[
+    "none",
+    "aucun",
+    "aucune",
+    "nothing",
+    "noexplicit",
+    "nodecision",
+    "noaction",
+    "notmentioned",
+    "nonmentionne",
+    "nomention",
+    "nodate",
+    "nonespecified",
+    "nonestated",
+    "pasde",
+    "na",
+    "tbd",
+];
 
 /// Tidies the lists a small model writes its own way: sections that only say "none" go, checkboxes belong to
 /// actions only, and "owner | action | date" becomes "Action (owner, date)".
@@ -806,7 +857,11 @@ pub fn tidy_lists(notes: &str) -> String {
             let f = fold(h);
             f.contains("action") || f.contains("aktion") || f.contains("todo") || f.contains("tache")
         });
-        let text: String = body.iter().map(|l| l.trim_start_matches(['-', '*', ' ', '[', ']', 'x']).trim()).collect::<Vec<_>>().join(" ");
+        let text: String = body
+            .iter()
+            .map(|l| l.trim_start_matches(['-', '*', ' ', '[', ']', 'x']).trim())
+            .collect::<Vec<_>>()
+            .join(" ");
         let c = compact(&text);
         if head.is_some() && c.chars().count() < 60 && NOTHING.iter().any(|n| c.starts_with(n)) {
             continue;
@@ -907,7 +962,13 @@ fn has_unknown_name(line: &str, known: &HashSet<String>) -> bool {
         let w = word.trim_matches(['\'', '’', '-']).to_string();
         let first_upper = w.chars().next().is_some_and(|c| c.is_uppercase());
         let all_upper = w.chars().all(|c| !c.is_lowercase());
-        if !*start && first_upper && !all_upper && w.chars().count() >= 3 && !known.contains(&fold(&w)) && !known.contains(&fold(w.split(['\'', '’']).next_back().unwrap_or(&w))) {
+        if !*start
+            && first_upper
+            && !all_upper
+            && w.chars().count() >= 3
+            && !known.contains(&fold(&w))
+            && !known.contains(&fold(w.split(['\'', '’']).next_back().unwrap_or(&w)))
+        {
             *found = true;
         }
         *start = false;
@@ -939,7 +1000,9 @@ mod tests {
     fn transcript() -> String {
         let mut t = String::new();
         for i in 0..400 {
-            t.push_str(&format!("Alice : Point {i}: we discuss the budget of 41,500 for Lyon and the plan for Geneva.\n"));
+            t.push_str(&format!(
+                "Alice : Point {i}: we discuss the budget of 41,500 for Lyon and the plan for Geneva.\n"
+            ));
             t.push_str(&format!("Bob : Ok I will send the offer on 4 Dec, number {i}.\n"));
         }
         t
@@ -967,13 +1030,16 @@ mod tests {
 
     #[test]
     fn real_names_are_kept_as_speakers() {
-        let segs = clean_segments("Me : hello there friend\nSpeaker 3 : a long answer here\nAlice : yes of course\nAlice : more words");
+        let segs = clean_segments(
+            "Me : hello there friend\nSpeaker 3 : a long answer here\nAlice : yes of course\nAlice : more words",
+        );
         assert_eq!(speaker_names(&segs), vec!["Alice".to_string()]);
     }
 
     #[test]
     fn parts_overlap_and_cover_everything() {
-        let segs: Vec<String> = (0..100).map(|i| format!("A : sentence number {i} with some more words in it")).collect();
+        let segs: Vec<String> =
+            (0..100).map(|i| format!("A : sentence number {i} with some more words in it")).collect();
         let parts = split_parts(&segs, 800, 200);
         assert!(parts.len() > 3);
         assert!(parts[0].contains("number 0 "));
@@ -1011,7 +1077,8 @@ mod tests {
     #[test]
     fn invented_names_and_figures_are_marked() {
         let transcript = "Alice : we use the shared drive. The budget is 41,500.";
-        let notes = "# Notes\n- We use Dropbox for files\n- Budget of 41 500\n- Budget of 52 000\n- Alice sends the file";
+        let notes =
+            "# Notes\n- We use Dropbox for files\n- Budget of 41 500\n- Budget of 52 000\n- Alice sends the file";
         let (out, n) = flag_unsupported(notes, transcript, "");
         assert_eq!(n, 2, "{out}");
         assert!(out.contains("Dropbox (?)") || out.contains("for files (?)"));
@@ -1061,7 +1128,14 @@ mod tests {
 
     #[test]
     fn the_users_vocabulary_reaches_every_step() {
-        let req = NotesRequest { structure: "## Summary", title: "T", date: "d", transcript: "x", page_notes: "", vocabulary: "Atlantis,\nSCION" };
+        let req = NotesRequest {
+            structure: "## Summary",
+            title: "T",
+            date: "d",
+            transcript: "x",
+            page_notes: "",
+            vocabulary: "Atlantis,\nSCION",
+        };
         assert_eq!(all_glossary(&req), "Names and terms spelled this way: Atlantis, SCION");
         let p = single_pass_prompt(&req, "Alice : hello", &[]);
         assert!(p.user.contains("Atlantis, SCION"));
@@ -1080,8 +1154,10 @@ mod tests {
         assert_eq!(segs[0], "[00:05] Alice : we ship the report on Friday agreed");
         assert!(segs[1].starts_with("[12:31] Bob : I will send"));
         assert_eq!(speaker_names(&segs), vec!["Alice", "Bob"]);
-        let part = segs.join("
-");
+        let part = segs.join(
+            "
+",
+        );
         let raw = "ACTION: Bob | send the budget to Carol | tomorrow | \"I will send the budget to Carol tomorrow\"
 FACT: report | the report ships on Friday";
         let items = parse_extracts(raw, &part);
@@ -1093,8 +1169,10 @@ FACT: report | the report ships on Friday";
         // a fact keeps no time in the extracts
         assert!(shown.contains("- report | the report ships on Friday"), "{shown}");
         // an old transcript without times still works
-        let old = clean_segments("Alice : hello there
-Alice : second part");
+        let old = clean_segments(
+            "Alice : hello there
+Alice : second part",
+        );
         assert_eq!(old, vec!["Alice : hello there second part"]);
     }
 
@@ -1102,7 +1180,7 @@ Alice : second part");
     fn a_long_part_that_comes_back_empty_is_asked_about_again() {
         use std::cell::Cell;
         let line = "Alice : the new pipeline keeps every raw file and the cleaned version is rebuilt from the latest raw one each week";
-        let transcript = std::iter::repeat(line).take(200).collect::<Vec<_>>().join("\n");
+        let transcript = std::iter::repeat_n(line, 200).collect::<Vec<_>>().join("\n");
         let asked_again = Cell::new(0);
         let llm = |p: &Prompt| -> Result<String, AiError> {
             if p.system.contains("list what it contains") {
@@ -1119,7 +1197,14 @@ Alice : second part");
                 Ok("Purpose: a pipeline".into())
             }
         };
-        let req = NotesRequest { structure: "## Summary", title: "T", date: "d", transcript: &transcript, page_notes: "", vocabulary: "" };
+        let req = NotesRequest {
+            structure: "## Summary",
+            title: "T",
+            date: "d",
+            transcript: &transcript,
+            page_notes: "",
+            vocabulary: "",
+        };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert!(asked_again.get() >= 2, "every empty part was asked again");
         assert!(out.markdown.contains("raw files are kept"));
@@ -1127,7 +1212,8 @@ Alice : second part");
 
     #[test]
     fn only_the_first_questions_are_kept() {
-        let items: Vec<Extract> = (0..30).map(|i| Extract { kind: Kind::Question, text: format!("question {i}"), time: None }).collect();
+        let items: Vec<Extract> =
+            (0..30).map(|i| Extract { kind: Kind::Question, text: format!("question {i}"), time: None }).collect();
         assert_eq!(thin(items, 100_000).len(), MAX_QUESTIONS);
     }
 
@@ -1136,7 +1222,8 @@ Alice : second part");
         let notes = "## Decisions\n- [ ] None explicitly stated.\n\n## Actions\n- [ ] Bob | send the offer | 4 Dec\n- [ ] Speaker 6 | review it | -\n\n## Summary\n- [x] kept as a bullet\n\n## Next meeting\nNone mentioned.";
         let out = tidy_lists(notes);
         assert!(!out.contains("Decisions") && !out.contains("Next meeting"), "{out}");
-        let explicit = tidy_lists("## Decisions\n- No explicit decisions were made in the transcript.\n\n## Summary\n- kept");
+        let explicit =
+            tidy_lists("## Decisions\n- No explicit decisions were made in the transcript.\n\n## Summary\n- kept");
         assert!(!explicit.contains("Decisions") && explicit.contains("kept"), "{explicit}");
         assert!(out.contains("- [ ] send the offer (Bob, 4 Dec)"), "{out}");
         assert!(out.contains("- [ ] review it (TBD, TBD)"), "{out}");
@@ -1154,7 +1241,9 @@ Alice : second part");
         let a = Extract { kind: Kind::Fact, text: "Lyon | budget of 41,500 for the survey".into(), time: None };
         let b = Extract { kind: Kind::Fact, text: "Lyon | the budget of 41,500 for the survey".into(), time: None };
         assert_eq!(dedupe(vec![a.clone(), b]).len(), 1);
-        let many: Vec<Extract> = (0..100).map(|i| Extract { kind: Kind::Fact, text: format!("fact number {i} {}", "x".repeat(100)), time: None }).collect();
+        let many: Vec<Extract> = (0..100)
+            .map(|i| Extract { kind: Kind::Fact, text: format!("fact number {i} {}", "x".repeat(100)), time: None })
+            .collect();
         let mut with_decision = many.clone();
         with_decision.push(Extract { kind: Kind::Decision, text: "keep me".into(), time: None });
         let thinned = thin(with_decision, 4000);
@@ -1178,7 +1267,14 @@ Alice : second part");
                 Ok("# Notes\n- Budget of 41 500 for Lyon\n- Bob sends the offer".into())
             }
         };
-        let req = NotesRequest { structure: "## Summary", title: "Plan", date: "12 Mar 2026", transcript: &transcript(), page_notes: "", vocabulary: "" };
+        let req = NotesRequest {
+            structure: "## Summary",
+            title: "Plan",
+            date: "12 Mar 2026",
+            transcript: &transcript(),
+            page_notes: "",
+            vocabulary: "",
+        };
         let progress = Progress::default();
         let out = write_notes(&llm, &req, &progress).unwrap();
         assert!(out.parts > 3);
@@ -1194,7 +1290,14 @@ Alice : second part");
             *calls.borrow_mut() += 1;
             Ok("- We ship Friday".into())
         };
-        let req = NotesRequest { structure: "## Summary", title: "T", date: "d", transcript: "Alice : we ship Friday.", page_notes: "", vocabulary: "" };
+        let req = NotesRequest {
+            structure: "## Summary",
+            title: "T",
+            date: "d",
+            transcript: "Alice : we ship Friday.",
+            page_notes: "",
+            vocabulary: "",
+        };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert_eq!((out.parts, *calls.borrow()), (1, 1));
     }
