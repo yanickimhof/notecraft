@@ -60,7 +60,7 @@ pub(super) fn get_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _scop
         let d = &ws.dbs[db];
         let r = &d.rows[rid];
         for p in d.schema.properties.iter().filter(|p| p.kind != PropKind::Title) {
-            out.push_str(&format!("{}: {}\n", p.name, ws.display_value(db, r, p)));
+            out.push_str(&format!("{}: {}\n", p.name, ws.plain_value(db, r, p)));
         }
     }
     let links: Vec<String> = ws.backlinks(&doc).iter().map(|d| ws.title(d)).collect();

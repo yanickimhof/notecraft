@@ -192,6 +192,19 @@ pub(super) fn set_properties(
             continue;
         }
         let value = to_prop_value(ws, db, &p, v)?;
+        // A text sent back as it was read (without its markers) keeps its formatting.
+        if p.kind == PropKind::Text {
+            let unchanged = match &value {
+                PropValue::Text(new) => {
+                    let old = row_mut(ws, db, rid, template)?.value(&p).display();
+                    notecraft_core::inline::plain(&old) == *new
+                }
+                _ => false,
+            };
+            if unchanged {
+                continue;
+            }
+        }
         if matches!(p.kind, PropKind::Select | PropKind::MultiSelect | PropKind::Person) {
             let names: Vec<String> = match &value {
                 PropValue::Select(s) if !s.is_empty() => vec![s.clone()],
@@ -347,7 +360,7 @@ pub(super) fn row_json(ws: &Workspace, db: &str, rid: &str) -> Value {
     let mut props = Map::new();
     for p in &d.schema.properties {
         if p.kind != PropKind::Title {
-            props.insert(p.name.clone(), Value::String(ws.display_value(db, r, p)));
+            props.insert(p.name.clone(), Value::String(ws.plain_value(db, r, p)));
         }
     }
     json!({"id": r.meta.id, "title": r.meta.title, "icon": r.meta.icon, "properties": props, "updated": r.meta.updated})

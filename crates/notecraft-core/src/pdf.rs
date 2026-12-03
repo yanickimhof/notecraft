@@ -1,9 +1,10 @@
-//! PDF export: A4 pages, embedded fonts (Lato and Inconsolata, SIL OFL), pictures,
+//! PDF export: A4 pages, embedded fonts (Lato and Inconsolata, SIL OFL), emoji and other
+//! scripts from the fonts of macOS when they are there, tables, pictures,
 //! clickable links, bookmarks-free but numbered pages. Layout is done here, the file
 //! itself is written by `krilla`.
 
 use crate::blocks::Block;
-use crate::render::{css_colors, image_size, items, Item, Kind, Marker, Run};
+use crate::render::{column_weights, css_color, css_colors, image_size, items, Cell, Item, Kind, Marker, Run};
 use krilla::color::rgb;
 use krilla::geom::{PathBuilder, Point, Rect, Size};
 use krilla::metadata::Metadata;
@@ -33,7 +34,20 @@ enum F {
     Italic,
     BoldItalic,
     Mono,
+    /// Other scripts, from a font of the system.
+    Wide,
+    /// Colour emoji, from the system.
+    Emoji,
 }
+
+const WIDE_FONT: &str = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf";
+/// Large: read only for a document that holds an emoji, and not kept.
+const EMOJI_FONT: &str = "/System/Library/Fonts/Apple Color Emoji.ttc";
+
+static WIDE_DATA: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| std::fs::read(WIDE_FONT).ok());
+
+static WIDE_FACE: LazyLock<Option<ttf_parser::Face<'static>>> =
+    LazyLock::new(|| WIDE_DATA.as_deref().and_then(|d| ttf_parser::Face::parse(d, 0).ok()));
 
 const FONT_DATA: [(F, &[u8]); 5] = [
     (F::Regular, include_bytes!("../fonts/Lato-Regular.ttf")),
@@ -47,25 +61,89 @@ static FACES: LazyLock<HashMap<F, ttf_parser::Face<'static>>> = LazyLock::new(||
     FONT_DATA.iter().filter_map(|(f, d)| ttf_parser::Face::parse(d, 0).ok().map(|face| (*f, face))).collect()
 });
 
-fn has_glyph(c: char, f: F) -> bool {
-    c.is_whitespace() || FACES.get(&f).is_some_and(|face| face.glyph_index(c).is_some())
+fn face(f: F) -> Option<&'static ttf_parser::Face<'static>> {
+    match f {
+        F::Wide => WIDE_FACE.as_ref(),
+        _ => FACES.get(&f),
+    }
 }
 
-/// Characters the font cannot draw (emoji, rare scripts) are left out instead of showing boxes.
-fn clean(s: &str, f: F) -> String {
-    s.chars()
-        .filter(|&c| has_glyph(c, f) && !c.is_control() || c == ' ')
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .collect()
+fn has_glyph(c: char, f: F) -> bool {
+    c.is_whitespace() || face(f).is_some_and(|face| face.glyph_index(c).is_some())
+}
+
+fn starts_emoji(c: char, next: Option<char>) -> bool {
+    matches!(u32::from(c), 0x1F000..=0x1FAFF)
+        || next == Some('\u{FE0F}')
+        || (matches!(u32::from(c), 0x2300..=0x2BFF) && !has_glyph(c, F::Regular) && !has_glyph(c, F::Wide))
+}
+
+/// Length in characters of the emoji that starts here (joined people, flags, skin tones, keycaps).
+fn emoji_len(chars: &[char]) -> usize {
+    let flag = |c: char| matches!(u32::from(c), 0x1F1E6..=0x1F1FF);
+    let mut n = 1;
+    if flag(chars[0]) && chars.get(1).is_some_and(|&c| flag(c)) {
+        return 2;
+    }
+    while let Some(&c) = chars.get(n) {
+        match u32::from(c) {
+            0xFE0F | 0x20E3 | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F => n += 1,
+            0x200D if n + 1 < chars.len() => n += 2,
+            _ => break,
+        }
+    }
+    n
+}
+
+/// `s` cut by the font that can draw each part, `base` first. What no font draws is left out
+/// instead of showing boxes. An emoji is a part of its own.
+fn segments(s: &str, base: F, emoji: bool) -> Vec<(F, String)> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out: Vec<(F, String)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = if chars[i].is_whitespace() { ' ' } else { chars[i] };
+        if c != ' ' && starts_emoji(c, chars.get(i + 1).copied()) {
+            let n = emoji_len(&chars[i..]);
+            if emoji {
+                out.push((F::Emoji, chars[i..i + n].iter().collect()));
+            }
+            i += n;
+            continue;
+        }
+        i += 1;
+        if c.is_control() {
+            continue;
+        }
+        let f = if has_glyph(c, base) {
+            base
+        } else if has_glyph(c, F::Wide) {
+            F::Wide
+        } else {
+            continue;
+        };
+        match out.last_mut() {
+            Some((last, text)) if *last == f && f != F::Emoji => text.push(c),
+            _ => out.push((f, c.to_string())),
+        }
+    }
+    out
+}
+
+fn has_emoji_font() -> bool {
+    std::path::Path::new(EMOJI_FONT).exists()
 }
 
 fn char_w(c: char, f: F, size: f32) -> f32 {
-    let Some(face) = FACES.get(&f) else { return size * 0.5 };
+    let Some(face) = face(f) else { return size * 0.5 };
     let upm = f32::from(face.units_per_em());
     face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(size * 0.3, |a| f32::from(a) / upm * size)
 }
 
 fn text_w(s: &str, f: F, size: f32) -> f32 {
+    if f == F::Emoji {
+        return size * 1.25;
+    }
     s.chars().map(|c| char_w(c, f, size)).sum()
 }
 
@@ -196,46 +274,133 @@ impl Layout {
                     self.marker(m, x, base, size, top, lead);
                 }
             }
-            let mut cx = x;
-            for w in line {
-                if w.code {
-                    self.cur.push(Cmd::Rect {
-                        x: cx - 1.0,
-                        y: base - size * 0.95,
-                        w: w.w + 2.0,
-                        h: size * 1.25,
-                        color: CODE_BG,
-                    });
-                }
-                self.cur.push(Cmd::Text { x: cx, y: base, f: w.f, size, color: w.color, text: w.text.clone() });
-                let visible = w.w - if w.text.ends_with(' ') { char_w(' ', w.f, size) } else { 0.0 };
-                if w.underline || w.link.is_some() {
-                    self.cur.push(Cmd::Line {
-                        x1: cx,
-                        y1: base + 1.6,
-                        x2: cx + visible,
-                        y2: base + 1.6,
-                        w: 0.6,
-                        color: w.color,
-                    });
-                }
-                if w.strike {
-                    self.cur.push(Cmd::Line {
-                        x1: cx,
-                        y1: base - size * 0.3,
-                        x2: cx + visible,
-                        y2: base - size * 0.3,
-                        w: 0.6,
-                        color: w.color,
-                    });
-                }
-                if let Some(url) = w.link {
-                    self.cur.push(Cmd::Link { x: cx, y: top, w: visible, h: lead, url });
-                }
-                cx += w.w;
-            }
+            self.line(line, x, top, size, lead);
             self.y += lead;
         }
+    }
+
+    /// The words of one line, from `x`, in the band of height `lead` starting at `top`.
+    fn line(&mut self, line: Vec<Word>, x: f32, top: f32, size: f32, lead: f32) {
+        let base = top + lead * 0.5 + size * 0.34;
+        let mut cx = x;
+        for w in line {
+            if w.code {
+                self.cur.push(Cmd::Rect {
+                    x: cx - 1.0,
+                    y: base - size * 0.95,
+                    w: w.w + 2.0,
+                    h: size * 1.25,
+                    color: CODE_BG,
+                });
+            }
+            self.cur.push(Cmd::Text { x: cx, y: base, f: w.f, size, color: w.color, text: w.text.clone() });
+            let visible = w.w - if w.text.ends_with(' ') { char_w(' ', w.f, size) } else { 0.0 };
+            if w.underline || w.link.is_some() {
+                self.cur.push(Cmd::Line {
+                    x1: cx,
+                    y1: base + 1.6,
+                    x2: cx + visible,
+                    y2: base + 1.6,
+                    w: 0.6,
+                    color: w.color,
+                });
+            }
+            if w.strike {
+                self.cur.push(Cmd::Line {
+                    x1: cx,
+                    y1: base - size * 0.3,
+                    x2: cx + visible,
+                    y2: base - size * 0.3,
+                    w: 0.6,
+                    color: w.color,
+                });
+            }
+            if let Some(url) = w.link {
+                self.cur.push(Cmd::Link { x: cx, y: top, w: visible, h: lead, url });
+            }
+            cx += w.w;
+        }
+    }
+
+    /// A table across the width: header row shaded and repeated on each new page, thin borders.
+    fn table(&mut self, rows: &[Vec<Cell>], x: f32, width: f32, color: Rgb) {
+        const SIZE: f32 = 10.0;
+        const LEAD: f32 = 14.0;
+        const PAD: f32 = 5.0;
+        let weights = column_weights(rows);
+        let total: f32 = weights.iter().sum();
+        if total <= 0.0 {
+            return;
+        }
+        let widths: Vec<f32> = weights.iter().map(|w| width * w / total).collect();
+        let wrapped = |ri: usize| -> Vec<Vec<Vec<Word>>> {
+            widths
+                .iter()
+                .enumerate()
+                .map(|(ci, w)| {
+                    let runs = rows[ri].get(ci).map(|c| c.runs.as_slice()).unwrap_or_default();
+                    let base = if ri == 0 { F::Bold } else { F::Regular };
+                    Self::wrap(words_of(runs, base, SIZE, color), w - 2.0 * PAD, SIZE)
+                })
+                .collect()
+        };
+        let height = |lines: &[Vec<Vec<Word>>]| lines.iter().map(Vec::len).max().unwrap_or(1) as f32 * LEAD + 2.0 * PAD;
+        let room = PAGE_H - BOTTOM - MARGIN;
+        let header_h = height(&wrapped(0));
+        for ri in 0..rows.len() {
+            let mut lines = wrapped(ri);
+            // a row that fits on a page is not cut; a taller one goes on over the next pages
+            self.ensure((height(&lines)).min(room - header_h));
+            if ri > 0 && self.y <= MARGIN {
+                self.row(&rows[0], &widths, wrapped(0), x, header_h, true);
+            }
+            loop {
+                let fit = ((PAGE_H - BOTTOM - self.y - 2.0 * PAD) / LEAD).floor().max(1.0) as usize;
+                let rest: Vec<Vec<Vec<Word>>> =
+                    lines.iter_mut().map(|cell| cell.split_off(cell.len().min(fit))).collect();
+                let h = height(&lines);
+                self.row(&rows[ri], &widths, lines, x, h, ri == 0);
+                if rest.iter().all(Vec::is_empty) {
+                    break;
+                }
+                lines = rest;
+                self.pages.push(std::mem::take(&mut self.cur));
+                self.y = MARGIN;
+            }
+        }
+    }
+
+    fn row(&mut self, cells: &[Cell], widths: &[f32], lines: Vec<Vec<Vec<Word>>>, x: f32, h: f32, header: bool) {
+        const SIZE: f32 = 10.0;
+        const LEAD: f32 = 14.0;
+        const PAD: f32 = 5.0;
+        const EDGE: Rgb = (0xdd, 0xdd, 0xd9);
+        let top = self.y;
+        let mut cx = x;
+        for (ci, (w, cell)) in widths.iter().zip(lines).enumerate() {
+            let fill = cells
+                .get(ci)
+                .and_then(|c| c.fill.as_deref())
+                .and_then(|f| css_color(&format!("bg-{f}")))
+                .map(|(hex, _)| hex_rgb(hex))
+                .or_else(|| header.then_some(CODE_BG));
+            if let Some(color) = fill {
+                self.cur.push(Cmd::Rect { x: cx, y: top, w: *w, h, color });
+            }
+            for (k, line) in cell.into_iter().enumerate() {
+                self.line(line, cx + PAD, top + PAD + k as f32 * LEAD, SIZE, LEAD);
+            }
+            for (x1, y1, x2, y2) in [
+                (cx, top, cx + w, top),
+                (cx, top + h, cx + w, top + h),
+                (cx, top, cx, top + h),
+                (cx + w, top, cx + w, top + h),
+            ] {
+                self.cur.push(Cmd::Line { x1, y1, x2, y2, w: 0.6, color: EDGE });
+            }
+            cx += w;
+        }
+        self.y += h;
     }
 
     fn marker(&mut self, m: &Marker, x: f32, base: f32, size: f32, top: f32, lead: f32) {
@@ -348,20 +513,18 @@ fn words_of(runs: &[Run], base: F, size: f32, color: Rgb) -> Vec<Word> {
                 });
             }
             for piece in line.split_inclusive(' ') {
-                let text = clean(piece, f);
-                if text.is_empty() {
-                    continue;
+                for (face, text) in segments(piece, f, has_emoji_font()) {
+                    out.push(Word {
+                        w: text_w(&text, face, size),
+                        text,
+                        f: face,
+                        color: col,
+                        link: r.style.link.clone(),
+                        underline: r.style.underline,
+                        strike: r.style.strike,
+                        code: r.style.code,
+                    });
                 }
-                out.push(Word {
-                    w: text_w(&text, f, size),
-                    text,
-                    f,
-                    color: col,
-                    link: r.style.link.clone(),
-                    underline: r.style.underline,
-                    strike: r.style.strike,
-                    code: r.style.code,
-                });
             }
         }
     }
@@ -428,7 +591,7 @@ fn layout(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec
             }
             Kind::Callout(icon) => {
                 let mut runs = it.runs.clone();
-                let icon_ok = !icon.is_empty() && icon.chars().all(|c| has_glyph(c, F::Regular));
+                let icon_ok = !segments(icon, F::Regular, has_emoji_font()).is_empty();
                 if icon_ok {
                     runs.insert(0, Run { text: format!("{icon}  "), style: Default::default() });
                 }
@@ -453,12 +616,11 @@ fn layout(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec
                             w: 0.0,
                         });
                     }
-                    let text = clean(line, F::Mono);
-                    if !text.is_empty() {
+                    for (face, text) in segments(line, F::Mono, has_emoji_font()) {
                         ws.push(Word {
-                            w: text_w(&text, F::Mono, 9.5),
+                            w: text_w(&text, face, 9.5),
                             text,
-                            f: F::Mono,
+                            f: face,
                             color: INK,
                             link: None,
                             underline: false,
@@ -472,7 +634,11 @@ fn layout(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec
                 l.paragraph(ws, x + 12.0, w - 24.0, 9.5, 14.0, &deco);
                 l.y += 12.0;
             }
-            Kind::Table(_) => {}
+            Kind::Table(rows) => {
+                l.y += 3.0;
+                l.table(rows, x, w, color);
+                l.y += 10.0;
+            }
             Kind::Divider => {
                 l.ensure(20.0);
                 l.y += 8.0;
@@ -545,8 +711,20 @@ fn fill(c: Rgb) -> Fill {
 /// Render a page as a PDF.
 pub fn to_pdf(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<u8> {
     let l = layout(title, blocks, read_asset);
-    let fonts: HashMap<F, KFont> =
+    let mut fonts: HashMap<F, KFont> =
         FONT_DATA.iter().filter_map(|(f, d)| KFont::new(Arc::new(d.to_vec()).into(), 0).map(|k| (*f, k))).collect();
+    let used = |f: F| l.pages.iter().flatten().any(|c| matches!(c, Cmd::Text { f: used, .. } if *used == f));
+    let footer = segments(&title.chars().take(60).collect::<String>(), F::Regular, false);
+    if used(F::Wide) || footer.iter().any(|(f, _)| *f == F::Wide) {
+        if let Some(k) = WIDE_DATA.as_ref().and_then(|d| KFont::new(Arc::new(d.clone()).into(), 0)) {
+            fonts.insert(F::Wide, k);
+        }
+    }
+    if used(F::Emoji) {
+        if let Some(k) = std::fs::read(EMOJI_FONT).ok().and_then(|d| KFont::new(Arc::new(d).into(), 0)) {
+            fonts.insert(F::Emoji, k);
+        }
+    }
     let mut doc = Document::new();
     let total = l.pages.len();
     for (n, cmds) in l.pages.iter().enumerate() {
@@ -600,11 +778,16 @@ pub fn to_pdf(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option
             }
             // footer: title on the left, page number on the right
             let foot = PAGE_H - 36.0;
-            let short: String = clean(title, F::Regular).chars().take(60).collect();
             if let Some(font) = fonts.get(&F::Regular) {
                 s.set_stroke(None);
                 s.set_fill(Some(fill(GREY)));
-                s.draw_text(Point::from_xy(MARGIN, foot), font.clone(), 8.5, &short, false, TextDirection::Auto);
+                let mut at = MARGIN;
+                for (f, text) in &footer {
+                    if let Some(k) = fonts.get(f) {
+                        s.draw_text(Point::from_xy(at, foot), k.clone(), 8.5, text, false, TextDirection::Auto);
+                    }
+                    at += text_w(text, *f, 8.5);
+                }
                 let num = format!("{} / {}", n + 1, total);
                 let nw = text_w(&num, F::Regular, 8.5);
                 s.draw_text(

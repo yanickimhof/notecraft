@@ -153,6 +153,15 @@ fn timeline_orders_rows_and_fixes_bad_ends() {
 }
 
 #[test]
+fn plain_text_drops_markers_and_keeps_addresses() {
+    use crate::inline::plain;
+    assert_eq!(plain("**bold** and *it* with <u>line</u>"), "bold and it with line");
+    assert_eq!(plain("see [the **docs**](https://example.com) now"), "see the docs (https://example.com) now");
+    assert_eq!(plain("[https://example.com](https://example.com)"), "https://example.com");
+    assert_eq!(plain("<span style=\"color:red\">red</span> 2 * 3"), "red 2 * 3");
+}
+
+#[test]
 fn filters_and_sorts_read_the_words_of_a_formatted_text() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = crate::Workspace::open(dir.path().join("w")).unwrap();

@@ -249,6 +249,28 @@ pub fn strip(text: &str) -> String {
     parse(text).into_iter().filter(|s| !s.marker).map(|s| &text[s.range]).collect()
 }
 
+/// The text as a reader sees it, for exports and other programs: no marker, a link followed by its address.
+pub fn plain(text: &str) -> String {
+    let mut out = String::new();
+    let mut link: Option<(String, usize)> = None;
+    let close = |out: &mut String, link: &mut Option<(String, usize)>| {
+        if let Some((url, start)) = link.take() {
+            if out[start..] != url {
+                out.push_str(&format!(" ({url})"));
+            }
+        }
+    };
+    for s in parse(text).into_iter().filter(|s| !s.marker) {
+        if link.as_ref().map(|(u, _)| u) != s.style.link.as_ref() {
+            close(&mut out, &mut link);
+            link = s.style.link.clone().map(|u| (u, out.len()));
+        }
+        out.push_str(&text[s.range]);
+    }
+    close(&mut out, &mut link);
+    out
+}
+
 /// Titles of all `[[mentions]]` in a text.
 pub fn mentions(text: &str) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();

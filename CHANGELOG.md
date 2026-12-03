@@ -11,6 +11,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com). Bug fixes are no
 - Your meeting vocabulary also guides the notes, and the date of the meeting is read from its title.
 - Simple tables: a click in a cell shows the format bar for the whole cell, and each column can be deleted with the cross above it. Cells take links (bar or Command K).
 - Text properties of databases take formatting and links.
+- PDF and Word exports keep tables as tables; the PDF shows emoji and other alphabets.
+- Send by email opens an empty message, ready for the formatted page.
+- CSV export and the MCP server give database texts without formatting markers.
 
 ### Fixed
 - Small fixes.

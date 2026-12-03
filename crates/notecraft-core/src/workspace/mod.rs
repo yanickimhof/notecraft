@@ -1049,6 +1049,16 @@ impl Workspace {
         }
     }
 
+    /// [`Self::display_value`] without formatting markers, for CSV files and other programs.
+    pub fn plain_value(&self, db: &str, row: &Row, prop: &Property) -> String {
+        let shown = self.display_value(db, row, prop);
+        if prop.kind == PropKind::Text {
+            crate::inline::plain(&shown)
+        } else {
+            shown
+        }
+    }
+
     // ----------------------------------------------------------------- search
 
     /// Quick finder: title matches (fuzzy) first, then full-text hits.

@@ -140,8 +140,8 @@ impl NcApp {
     }
 
     /// Start an email in the default mail application (Mail, Outlook...) with the page's title as the
-    /// subject and the page's text as the body (when short enough); the formatted page is also put on the
-    /// clipboard, to paste over it (⌘V).
+    /// subject; the formatted page is put on the clipboard, to paste in the empty body (⌘V). The plain text
+    /// goes in the body only when the clipboard could not be used.
     pub fn email_page(&mut self, doc: &DocId) {
         self.flush_save();
         let Some(ws) = &self.ws else { return };
@@ -151,7 +151,7 @@ impl NcApp {
                     arboard::Clipboard::new().ok().is_some_and(|mut c| c.set_html(html, Some(text.clone())).is_ok());
                 #[cfg(target_os = "macos")]
                 let ok = std::process::Command::new("open")
-                    .arg(mailto_url(&subject, &text))
+                    .arg(mailto_url(&subject, if copied { "" } else { &text }))
                     .status()
                     .is_ok_and(|s| s.success());
                 #[cfg(not(target_os = "macos"))]
@@ -159,6 +159,7 @@ impl NcApp {
                 let key = match (copied, ok) {
                     (true, true) => "email_opened",
                     (true, false) => "email_copied",
+                    (false, true) => "email_text_only",
                     _ => "email_failed",
                 };
                 let msg = self.t(key).to_string();
@@ -186,7 +187,7 @@ impl NcApp {
 /// Longest page text (characters) put in the body of the `mailto:` link; mail applications refuse very long links.
 const MAILTO_BODY_MAX: usize = 6000;
 
-/// A `mailto:` link with the subject and, when short enough, the page's text as the body.
+/// A `mailto:` link with the subject and, when given and short enough, a plain text body.
 fn mailto_url(subject: &str, text: &str) -> String {
     let mut url = format!("mailto:?subject={}", percent_encode(subject));
     if !text.trim().is_empty() && text.chars().count() <= MAILTO_BODY_MAX {

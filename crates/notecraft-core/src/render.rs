@@ -55,11 +55,34 @@ pub(crate) enum Kind {
     Divider,
     Image(String),
     File,
-    /// A table as rows of cells (cell fill name, runs); only built for HTML, other exports get one line per row.
-    Table(Vec<Vec<(Option<String>, String)>>),
+    /// A table as rows of cells; the first row is the header.
+    Table(Vec<Vec<Cell>>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Cell {
+    /// Fill colour name.
+    pub(crate) fill: Option<String>,
+    pub(crate) runs: Vec<Run>,
+}
+
+/// Relative width of each column, from the longest text it holds (within bounds, so none gets crushed).
+pub(crate) fn column_weights(rows: &[Vec<Cell>]) -> Vec<f32> {
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    (0..cols)
+        .map(|c| {
+            let longest = rows
+                .iter()
+                .filter_map(|r| r.get(c))
+                .map(|cell| cell.runs.iter().map(|r| r.text.chars().count()).sum::<usize>())
+                .max()
+                .unwrap_or(0);
+            longest.clamp(8, 40) as f32
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Run {
     pub(crate) text: String,
     pub(crate) style: Style,
@@ -87,11 +110,6 @@ fn plain(text: &str) -> Vec<Run> {
 }
 
 pub(crate) fn items(blocks: &[Block]) -> Vec<Item> {
-    items_with(blocks, false)
-}
-
-/// `items`, with tables kept as tables (for HTML) instead of one line per row.
-pub(crate) fn items_with(blocks: &[Block], tables: bool) -> Vec<Item> {
     let mut counters: Vec<u32> = Vec::new();
     let mut out = Vec::new();
     for b in blocks {
@@ -135,14 +153,14 @@ pub(crate) fn items_with(blocks: &[Block], tables: bool) -> Vec<Item> {
             });
             continue;
         }
-        if b.kind == BlockKind::Table && tables {
+        if b.kind == BlockKind::Table {
             let rows = crate::blocks::table_cells(&b.text)
                 .iter()
                 .map(|row| {
                     row.iter()
                         .map(|c| {
                             let (fill, text) = crate::inline::split_fill(c);
-                            (fill.map(str::to_string), html_runs(&runs_of(text)))
+                            Cell { fill: fill.map(str::to_string), runs: runs_of(text) }
                         })
                         .collect()
                 })
@@ -154,20 +172,6 @@ pub(crate) fn items_with(blocks: &[Block], tables: bool) -> Vec<Item> {
                 runs: Vec::new(),
                 color: String::new(),
             });
-            continue;
-        }
-        if b.kind == BlockKind::Table {
-            // Exports show a table as one line per row, cells separated by a bar.
-            for row in crate::blocks::table_cells(&b.text) {
-                let mut runs = Vec::new();
-                for (i, cell) in row.iter().enumerate() {
-                    if i > 0 {
-                        runs.extend(plain("   |   "));
-                    }
-                    runs.extend(runs_of(crate::inline::split_fill(cell).1));
-                }
-                out.push(Item { kind: Kind::Para, marker: Marker::None, depth: b.depth, runs, color: String::new() });
-            }
             continue;
         }
         let d = b.depth as usize;
@@ -334,7 +338,7 @@ pub fn base64(data: &[u8]) -> String {
 /// The blocks as HTML elements, without the page around them (for the clipboard and emails).
 pub fn html_body(blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec<u8>>) -> String {
     let mut body = String::new();
-    for it in items_with(blocks, true) {
+    for it in items(blocks) {
         let mut style = String::new();
         if it.depth > 0 {
             style.push_str(&format!("margin-left:{}em;", f32::from(it.depth) * 1.5));
@@ -378,8 +382,10 @@ pub fn html_body(blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec<u8>>)
                 body.push_str(&format!("<table{attr} style=\"border-collapse:collapse;margin:.6em 0\">\n"));
                 for (ri, row) in rows.iter().enumerate() {
                     body.push_str("<tr>");
-                    for (fill, cell) in row {
-                        let bg = fill
+                    for c in row {
+                        let cell = html_runs(&c.runs);
+                        let bg = c
+                            .fill
                             .as_deref()
                             .and_then(|f| css_color(&format!("bg-{f}")))
                             .map(|(hex, _)| hex)
@@ -415,6 +421,49 @@ pub fn html_body(blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec<u8>>)
         }
     }
     body
+}
+
+/// The blocks as readable plain text, without any formatting marker; links keep their address.
+pub fn plain_text(blocks: &[Block]) -> String {
+    let joined = |runs: &[Run]| {
+        let mut o = String::new();
+        let mut i = 0;
+        while i < runs.len() {
+            let link = runs[i].style.link.clone();
+            let start = o.len();
+            while i < runs.len() && runs[i].style.link == link {
+                o.push_str(&runs[i].text);
+                i += 1;
+            }
+            if let Some(url) = link {
+                if o[start..] != url {
+                    o.push_str(&format!(" ({url})"));
+                }
+            }
+        }
+        o
+    };
+    let mut out = String::new();
+    for it in items(blocks) {
+        out.push_str(&"  ".repeat(usize::from(it.depth)));
+        match &it.marker {
+            Marker::None => {}
+            Marker::Bullet | Marker::Toggle => out.push_str("- "),
+            Marker::Num(n) => out.push_str(&format!("{n}. ")),
+            Marker::Todo(c) => out.push_str(if *c { "[x] " } else { "[ ] " }),
+        }
+        match &it.kind {
+            Kind::Table(rows) => {
+                let lines: Vec<String> =
+                    rows.iter().map(|r| r.iter().map(|c| joined(&c.runs)).collect::<Vec<_>>().join(" | ")).collect();
+                out.push_str(&lines.join("\n"));
+            }
+            Kind::Divider => out.push_str("---"),
+            _ => out.push_str(&joined(&it.runs)),
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// The page as a formatted HTML document for an email body.
@@ -560,6 +609,68 @@ fn docx_run(text: &str, st: &Style, rel: Option<&str>, size: Option<u32>, bold: 
     }
 }
 
+/// The runs of a paragraph; every link address gets one relationship id.
+fn docx_runs(runs: &[Run], links: &mut Vec<String>, size: Option<u32>, bold: bool) -> String {
+    let mut o = String::new();
+    for r in runs {
+        let rel = r.style.link.as_ref().map(|u| {
+            let k = links.iter().position(|x| x == u).unwrap_or_else(|| {
+                links.push(u.clone());
+                links.len() - 1
+            });
+            format!("rIdL{k}")
+        });
+        o.push_str(&docx_run(&r.text, &r.style, rel.as_deref(), size, bold));
+    }
+    o
+}
+
+/// A table across the page: thin borders, a shaded header row repeated on each page, cell fills.
+fn docx_table(rows: &[Vec<Cell>], indent: u32, links: &mut Vec<String>) -> String {
+    let weights = column_weights(rows);
+    let total: f32 = weights.iter().sum();
+    if total <= 0.0 {
+        return String::new();
+    }
+    // A4 minus the margins, in twentieths of a point
+    let width = 9638_u32.saturating_sub(indent);
+    let widths: Vec<u32> = weights.iter().map(|w| (width as f32 * w / total) as u32).collect();
+    let borders: String = ["top", "left", "bottom", "right", "insideH", "insideV"]
+        .iter()
+        .map(|side| format!("<w:{side} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"DDDDDD\"/>"))
+        .collect();
+    let mut o = format!(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"{width}\" w:type=\"dxa\"/><w:tblInd w:w=\"{indent}\" w:type=\"dxa\"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr><w:tblGrid>"
+    );
+    for w in &widths {
+        o.push_str(&format!("<w:gridCol w:w=\"{w}\"/>"));
+    }
+    o.push_str("</w:tblGrid>");
+    for (ri, row) in rows.iter().enumerate() {
+        o.push_str("<w:tr>");
+        if ri == 0 {
+            o.push_str("<w:trPr><w:tblHeader/></w:trPr>");
+        }
+        for (ci, w) in widths.iter().enumerate() {
+            let cell = row.get(ci);
+            let fill = cell
+                .and_then(|c| c.fill.as_deref())
+                .and_then(|f| css_color(&format!("bg-{f}")))
+                .map(|(hex, _)| hex.trim_start_matches('#').to_ascii_uppercase())
+                .or_else(|| (ri == 0).then(|| "F4F3F3".to_string()));
+            let shade = fill.map(|f| format!("<w:shd w:val=\"clear\" w:fill=\"{f}\"/>")).unwrap_or_default();
+            let runs = cell.map(|c| docx_runs(&c.runs, links, None, ri == 0)).unwrap_or_default();
+            o.push_str(&format!(
+                "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{shade}</w:tcPr><w:p><w:pPr><w:spacing w:before=\"40\" w:after=\"40\"/></w:pPr>{runs}</w:p></w:tc>"
+            ));
+        }
+        o.push_str("</w:tr>");
+    }
+    // Word wants a paragraph after a table
+    o.push_str("</w:tbl><w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr></w:p>");
+    o
+}
+
 /// A Word document (opens in Word, Pages, LibreOffice).
 pub fn to_docx(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<u8> {
     let mut links: Vec<String> = Vec::new();
@@ -568,6 +679,10 @@ pub fn to_docx(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Optio
     let para = |ppr: &str, runs: &str| format!("<w:p><w:pPr>{ppr}</w:pPr>{runs}</w:p>");
     body.push_str(&para("<w:spacing w:after=\"240\"/>", &docx_run(title, &Style::default(), None, Some(26), true)));
     for it in items(blocks) {
+        if let Kind::Table(rows) = &it.kind {
+            body.push_str(&docx_table(rows, u32::from(it.depth) * 360, &mut links));
+            continue;
+        }
         let indent = u32::from(it.depth) * 360;
         let ind = |extra: u32| format!("<w:ind w:left=\"{}\"/>", indent + extra);
         let mut runs = String::new();
@@ -590,7 +705,6 @@ pub fn to_docx(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Optio
             runs.push_str(&docx_run(&marker, &Style::default(), None, size, false));
         }
         match &it.kind {
-            Kind::Table(_) => {}
             Kind::Divider => {
                 body.push_str(&para(
                     "<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"BBBBBB\"/></w:pBdr>",
@@ -644,16 +758,7 @@ pub fn to_docx(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Optio
             _ => {}
         }
         if !matches!(it.kind, Kind::Image(_)) {
-            for r in &it.runs {
-                let rel = r.style.link.as_ref().map(|u| {
-                    let k = links.iter().position(|x| x == u).unwrap_or_else(|| {
-                        links.push(u.clone());
-                        links.len() - 1
-                    });
-                    format!("rIdL{k}")
-                });
-                runs.push_str(&docx_run(&r.text, &r.style, rel.as_deref(), size, bold));
-            }
+            runs.push_str(&docx_runs(&it.runs, &mut links, size, bold));
         }
         let ppr = match &it.kind {
             Kind::Quote => format!(
@@ -782,12 +887,29 @@ mod tests {
     }
 
     #[test]
-    fn a_formatted_cell_is_exported_without_its_markers() {
-        let blocks = vec![Block::new(BlockKind::Table, "| **Bold** | [docs](https://example.com) |\n|---|---|")];
-        let rows = items(&blocks);
-        let text: String = rows[0].runs.iter().map(|r| r.text.as_str()).collect();
-        assert_eq!(text, "Bold   |   docs");
-        assert!(rows[0].runs.iter().any(|r| r.style.link.as_deref() == Some("https://example.com")));
+    fn tables_are_real_tables_without_markers() {
+        let blocks = vec![Block::new(
+            BlockKind::Table,
+            "| **Bold** | [docs](https://example.com) |\n|---|---|\n| a | <!--bg:green-->b |",
+        )];
+        let plain = plain_text(&blocks);
+        assert_eq!(plain, "Bold | docs (https://example.com)\na | b\n");
+
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(to_docx("T", &blocks, &|_| None))).unwrap();
+        let mut xml = String::new();
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).unwrap();
+            if entry.name().is_ok_and(|n| n == "word/document.xml") {
+                std::io::Read::read_to_string(&mut entry, &mut xml).unwrap();
+            }
+        }
+        assert_eq!(xml.matches("<w:tr>").count(), 2);
+        assert_eq!(xml.matches("<w:tc>").count(), 4);
+        assert!(xml.contains("w:fill=\"EDF3EC\"") && xml.contains("<w:hyperlink r:id=\"rIdL0\">"));
+        assert!(!xml.contains("**"));
+
+        let long = format!("| h |\n|---|\n{}", "| row |\n".repeat(120));
+        assert!(crate::pdf::to_pdf("T", &[Block::new(BlockKind::Table, &long)], &|_| None).starts_with(b"%PDF"));
     }
 
     #[test]

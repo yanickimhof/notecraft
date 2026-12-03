@@ -223,6 +223,22 @@ pub fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn database_texts_are_read_without_markers_and_keep_them_when_sent_back() {
+        let (_d, mut s) = server(false);
+        call(&mut s, "create_database", json!({"title": "Crew", "properties": [{"name": "Note", "type": "text"}]}));
+        let note = "**urgent** [ticket](https://example.com)";
+        call(&mut s, "add_row", json!({"database": "Crew", "title": "A", "properties": {"Note": note}}));
+        let (_, read) = call(&mut s, "query_rows", json!({"database": "Crew"}));
+        assert!(read.contains("urgent ticket (https://example.com)") && !read.contains("**"), "{read}");
+        let back =
+            json!({"database": "Crew", "row": "A", "properties": {"Note": "urgent ticket (https://example.com)"}});
+        assert!(!call(&mut s, "update_row", back).0);
+        let db = s.ws.dbs.values().next().unwrap();
+        let prop = db.schema.properties.iter().find(|p| p.name == "Note").unwrap();
+        assert_eq!(db.rows.values().next().unwrap().value(prop).display(), note);
+    }
+
+    #[test]
     fn single_blocks_can_be_read_changed_moved_and_deleted() {
         let (_d, mut s) = server(false);
         call(&mut s, "create_page", json!({"title": "Plan"}));

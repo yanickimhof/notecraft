@@ -64,10 +64,10 @@ Quick finder with ⌘P and full text search across everything.
 
 ## Get things in and out
 
-- **Send a page by email** (page menu, Export): the default mail app opens a new message with the title as subject, and the formatted page is on the clipboard, ready to paste with ⌘V.
+- **Send a page by email** (page menu, Export): the default mail app opens a new message with the title as subject and an empty body: the formatted page is on the clipboard, ready to paste with ⌘V.
 
 - **Import** from Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a file or a folder, recognised automatically). The import runs in the background; skipped items are listed on an "Import report" page.
-- **Export** a page or the whole workspace as Markdown, and a page as PDF, Word or HTML, with its images.
+- **Export** a page or the whole workspace as Markdown, and a page as PDF, Word or HTML, with its images and tables. The PDF takes emoji and other alphabets from the fonts of macOS (right to left scripts are not laid out). CSV files and the MCP server give database texts without formatting marks, links followed by their address.
 
 ## Publish on the web (optional)
 

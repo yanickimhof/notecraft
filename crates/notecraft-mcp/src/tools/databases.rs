@@ -292,7 +292,11 @@ pub(super) fn list_templates(ws: &mut Workspace, args: &Value, _policy: &Policy,
             for p in d.schema.properties.iter().filter(|p| p.kind != PropKind::Title) {
                 let v = t.value(p);
                 if !v.is_empty() {
-                    props.insert(p.name.clone(), Value::String(v.display()));
+                    props.insert(p.name.clone(), Value::String(if p.kind == PropKind::Text {
+                        notecraft_core::inline::plain(&v.display())
+                    } else {
+                        v.display()
+                    }));
                 }
             }
             json!({"id": t.meta.id, "name": t.meta.title, "properties": props, "markdown": blocks::to_markdown(&t.blocks)})

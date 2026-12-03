@@ -88,6 +88,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("merge_speaker_into", "Merge into", "Fusionner avec"),
     ("email_opened", "Message started. ⌘V pastes the formatted page.", "Message créé. ⌘V colle la page mise en forme."),
     ("email_copied", "Page copied. Paste it into a new email with ⌘V.", "Page copiée. Colle-la dans un nouvel e-mail avec ⌘V."),
+    ("email_text_only", "Message started with the plain text.", "Message créé avec le texte sans mise en forme."),
     ("email_failed", "The page could not be copied.", "La page n'a pas pu être copiée."),
     ("workspace_too_broad", "Pick a dedicated folder, not your home, Desktop, Documents or Downloads.", "Choisissez un dossier dédié, pas votre dossier personnel, le Bureau, Documents ou Téléchargements."),
     ("about_title", "About NøteCraft", "À propos de NøteCraft"),

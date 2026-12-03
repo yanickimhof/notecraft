@@ -783,7 +783,7 @@ pub fn database_csv(ws: &Workspace, db: &str) -> String {
     let mut out = d.schema.properties.iter().map(|p| q(&p.name)).collect::<Vec<_>>().join(",");
     out.push('\n');
     for row in d.live_rows() {
-        let cells: Vec<String> = d.schema.properties.iter().map(|p| q(&ws.display_value(db, row, p))).collect();
+        let cells: Vec<String> = d.schema.properties.iter().map(|p| q(&ws.plain_value(db, row, p))).collect();
         out.push_str(&cells.join(","));
         out.push('\n');
     }
@@ -830,7 +830,7 @@ pub fn email_parts(ws: &Workspace, doc: &DocId) -> Result<(String, String, Strin
     let blocks = ws.blocks(doc).ok_or_else(|| crate::Error::NotFound("page".into()))?;
     let read = |rel: &str| std::fs::read(ws.asset_path(rel)).ok();
     let subject: String = ws.title(doc).chars().filter(|c| !c.is_control()).collect();
-    Ok((subject, crate::render::email_html(blocks, &read), crate::blocks::to_markdown(blocks)))
+    Ok((subject, crate::render::email_html(blocks, &read), crate::render::plain_text(blocks)))
 }
 
 /// Export every live top-level page and database into `dest`.
