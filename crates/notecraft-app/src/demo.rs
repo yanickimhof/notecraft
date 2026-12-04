@@ -41,7 +41,7 @@ const FR: &[Slide] = &[
         "Organiser",
         "Des bases de données vivantes",
         &[
-            "Tableau, kanban, liste, calendrier, galerie, graphique, frise",
+            "Tableau, kanban, liste, calendrier, galerie, graphique, frise, tableau de bord",
             "Formules, cumuls et relations entre bases",
             "Chaque ligne est une vraie page",
         ],
@@ -62,7 +62,7 @@ const FR: &[Slide] = &[
         "L'IA, à votre façon",
         &[
             "Ollama en local, ou votre propre clé Claude, ChatGPT ou Grok",
-            "Vous voyez toujours le résultat avant tout changement",
+            "Chaque modification peut être annulée",
             "Claude Desktop et Claude Code travaillent sur vos notes via MCP",
         ],
         "ai.jpg",
@@ -105,7 +105,7 @@ const EN: &[Slide] = &[
         "Organise",
         "Living databases",
         &[
-            "Table, board, list, calendar, gallery, chart, timeline",
+            "Table, board, list, calendar, gallery, chart, timeline, dashboard",
             "Formulas, rollups and relations between databases",
             "Every row is a real page",
         ],
@@ -126,7 +126,7 @@ const EN: &[Slide] = &[
         "AI, your way",
         &[
             "Ollama locally, or your own Claude, ChatGPT or Grok key",
-            "You always see the result before anything changes",
+            "Every change can be undone",
             "Claude Desktop and Claude Code work on your notes through MCP",
         ],
         "ai.jpg",

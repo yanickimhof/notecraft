@@ -91,10 +91,9 @@ Tire la poignée ronde au coin d'une image pour la redimensionner, clic droit po
 
 - **Pages dans les pages** : voir [[Une page dans la page]], dans l'arbre à gauche. Glisse-les pour les ranger.
 - **Liens** : écris `[[` puis le nom d'une page. L'autre page affiche un rétrolien.
-- **Graphe** : l'entrée « Graphe » de la barre latérale montre les liens entre tes pages.
 - **Icônes, couvertures, favoris** : dans le menu de la page (•••). La corbeille garde tout et permet de restaurer.
 - **Onglets** : ⌘T ouvre un onglet, ⌘ clic sur une page l'ouvre dans un nouvel onglet. Ils reviennent au redémarrage.
-- **Rappels** : sur une page, menu (•••), Rappel. L'entrée « Rappels » les liste tous.
+- **Rappels** : sur une page, menu (•••), Rappel.
 
 ## Étudier et visualiser
 
@@ -155,7 +154,7 @@ Propriétés : texte, nombre, sélection, sélection multiple, statut, date, cas
 
 ## Travailler avec l'IA
 
-- **⌘J** : résume, continue, améliore, traduis ou pose une question sur la page. Tu vois le résultat avant que rien ne change.
+- **⌘J** : résume, continue, améliore, traduis ou pose une question sur la page. Le résultat s'applique à la page et ⌘Z l'annule.
 - **Ollama** (tout reste sur ton Mac) ou ta propre clé **Claude**, **ChatGPT** ou **Grok**. Choisis le moteur et le modèle dans Réglages.
 - **MCP** : Claude Desktop et Claude Code peuvent lire et modifier tes notes, avec les droits que tu choisis (lecture seule, lecture et écriture, suppression) et, si tu veux, limités à une page et ses sous-pages.
 
@@ -265,10 +264,9 @@ Drag the round handle on an image corner to resize it, right click to align it l
 
 - **Pages inside pages**: see [[A page inside a page]], in the tree on the left. Drag them to organise.
 - **Links**: type `[[` then a page name. The other page shows a backlink.
-- **Graph**: the "Graph" entry in the sidebar shows the links between your pages.
 - **Icons, covers, favourites**: in the page menu (•••). The trash keeps everything and restores it.
 - **Tabs**: ⌘T opens a tab, ⌘-click on a page opens it in a new tab. They come back when you restart.
-- **Reminders**: on a page, menu (•••), Reminder. The "Reminders" entry lists them all.
+- **Reminders**: on a page, menu (•••), Reminder.
 
 ## Study and visualise
 
@@ -329,7 +327,7 @@ Properties: text, number, select, multi-select, status, date, checkbox, link, em
 
 ## Work with AI
 
-- **⌘J**: summarise, continue, improve, translate or ask a question about the page. You see the result before anything changes.
+- **⌘J**: summarise, continue, improve, translate or ask a question about the page. The result is applied to the page and ⌘Z undoes it.
 - **Ollama** (everything stays on your Mac) or your own **Claude**, **ChatGPT** or **Grok** key. Pick the engine and model in Settings.
 - **MCP**: Claude Desktop and Claude Code can read and edit your notes, with the permissions you choose (read only, read and write, deletion) and, if you want, limited to one page and its sub pages.
 
