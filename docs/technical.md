@@ -24,7 +24,7 @@ Checks run by CI (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clipp
 
 1. Update `CHANGELOG.md` and the version in `Cargo.toml`.
 2. `scripts/install-macos.sh --dmg` writes `target/release/NoteCraft.dmg` (not notarised; signed ad hoc).
-3. Tag `vX.Y.Z`, push the tag, and attach the DMG and its `.sha256` file to a GitHub release (`gh release create`). To republish a release for the same version, delete it with `gh release delete --cleanup-tag` and create it again on `main`; never force-push.
+3. Tag `vX.Y.Z`, push the tag, and attach the DMG and its `.sha256` file to a GitHub release (`gh release create`). To republish a release for the same version, move its tag (`git tag -f`, then `git push -f origin vX.Y.Z`) and replace the files with `gh release upload --clobber`. The `main` branch is never force-pushed.
 
 Installing an update is manual (DMG or `scripts/install-macos.sh`). Notes are plain folders, so an update never touches them. `scripts/bundle-macos.sh` signs the app with a self-signed `NoteCraft Local` code-signing certificate when one is in the login keychain, and falls back to ad hoc otherwise. A stable identity keeps the Keychain and microphone permissions across rebuilds; an ad hoc build changes identity on every install, so macOS asks again.
 
