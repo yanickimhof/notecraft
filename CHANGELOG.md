@@ -14,6 +14,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com). Bug fixes are no
 - PDF and Word exports keep tables as tables; the PDF shows emoji and other alphabets.
 - Word export with real heading styles, lists and page numbers.
 - Databases export to PDF, Word and HTML as tables, on their own or inside a page.
+- A switch in the Export menu includes the sub-pages, in every format.
 - Send by email opens an empty message, ready for the formatted page.
 - CSV export and the MCP server give database texts without formatting markers.
 

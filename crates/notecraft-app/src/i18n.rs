@@ -85,6 +85,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("export_pdf", "Export as PDF", "Exporter en PDF"),
     ("export_docx", "Export as Word", "Exporter en Word"),
     ("export_email", "Send by email…", "Envoyer par email…"),
+    ("export_subpages", "Include sub-pages", "Avec les sous-pages"),
     ("merge_speaker_into", "Merge into", "Fusionner avec"),
     ("email_opened", "Message started. ⌘V pastes the formatted page.", "Message créé. ⌘V colle la page mise en forme."),
     ("email_copied", "Page copied. Paste it into a new email with ⌘V.", "Page copiée. Colle-la dans un nouvel e-mail avec ⌘V."),

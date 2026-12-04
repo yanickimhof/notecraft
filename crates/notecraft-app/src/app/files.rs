@@ -112,11 +112,11 @@ impl NcApp {
         }
     }
 
-    pub fn export_doc(&mut self, doc: &DocId) {
+    pub fn export_doc(&mut self, doc: &DocId, subpages: bool) {
         self.flush_save();
         let Some(dir) = rfd::FileDialog::new().set_title(self.t("export_markdown")).pick_folder() else { return };
         let Some(ws) = &self.ws else { return };
-        match import_export::export_doc(ws, doc, &dir, true) {
+        match import_export::export_doc(ws, doc, &dir, subpages) {
             Ok(path) => {
                 reveal(&path);
                 let msg = format!("{} {}", self.t("exported"), path.display());
@@ -126,10 +126,10 @@ impl NcApp {
         }
     }
 
-    pub fn export_page_format(&mut self, doc: &DocId, format: notecraft_core::render::Format) {
+    pub fn export_page_format(&mut self, doc: &DocId, format: notecraft_core::render::Format, subpages: bool) {
         let Some(ws) = &self.ws else { return };
         let Some(dir) = rfd::FileDialog::new().set_title(self.t("export_markdown")).pick_folder() else { return };
-        match import_export::export_page_as(ws, doc, &dir, format) {
+        match import_export::export_page_as(ws, doc, &dir, format, subpages) {
             Ok(path) => {
                 reveal(&path);
                 let msg = format!("{} {}", self.t("exported"), path.display());
@@ -142,10 +142,10 @@ impl NcApp {
     /// Start an email in the default mail application (Mail, Outlook...) with the page's title as the
     /// subject; the formatted page is put on the clipboard, to paste in the empty body (⌘V). The plain text
     /// goes in the body only when the clipboard could not be used.
-    pub fn email_page(&mut self, doc: &DocId) {
+    pub fn email_page(&mut self, doc: &DocId, subpages: bool) {
         self.flush_save();
         let Some(ws) = &self.ws else { return };
-        match import_export::email_parts(ws, doc) {
+        match import_export::email_parts(ws, doc, subpages) {
             Ok((subject, html, text)) => {
                 let copied =
                     arboard::Clipboard::new().ok().is_some_and(|mut c| c.set_html(html, Some(text.clone())).is_ok());

@@ -250,6 +250,8 @@ pub struct NcApp {
     pub base: Option<(Target, Vec<Block>)>,
     pub ai: crate::ai_panel::AiState,
     pub publish_cfg: crate::settings::PublishCfg,
+    /// Page whose exports take its sub-pages too (the switch of the Export menu).
+    pub export_subpages: Option<String>,
     /// What is published, and where (kept in the app data folder, not in the notes).
     pub pubs: crate::publish::Store,
     pub publishing: Option<std::sync::mpsc::Receiver<crate::publish::Msg>>,
@@ -348,6 +350,7 @@ impl NcApp {
             base: None,
             ai: crate::ai_panel::AiState::default(),
             publish_cfg: Default::default(),
+            export_subpages: None,
             pubs: crate::publish::Store::load(),
             publishing: None,
             update_rx: None,

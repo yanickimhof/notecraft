@@ -67,7 +67,7 @@ Quick finder with ⌘P and full text search across everything.
 - **Send a page by email** (page menu, Export): the default mail app opens a new message with the title as subject and an empty body: the formatted page is on the clipboard, ready to paste with ⌘V.
 
 - **Import** from Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a file or a folder, recognised automatically). The import runs in the background; skipped items are listed on an "Import report" page.
-- **Export** a page or the whole workspace as Markdown, and a page or a database as PDF, Word or HTML, with its images and tables; a database shown in a page is included as a table (first view). The Word file uses real heading styles and lists. The PDF takes emoji and other alphabets from the fonts of macOS (right to left scripts are not laid out). CSV files and the MCP server give database texts without formatting marks, links followed by their address.
+- **Export** a page or the whole workspace as Markdown, and a page or a database as PDF, Word or HTML, with its images and tables; a database shown in a page is included as a table (first view). The **Include sub-pages** switch of the Export menu adds the sub-pages, for every format and for email; it is off by default, and encrypted sub-pages are never included. The Word file uses real heading styles and lists. The PDF takes emoji and other alphabets from the fonts of macOS (right to left scripts are not laid out). CSV files and the MCP server give database texts without formatting marks, links followed by their address.
 
 ## Publish on the web (optional)
 

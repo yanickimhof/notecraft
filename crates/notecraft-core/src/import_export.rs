@@ -792,7 +792,32 @@ pub fn database_csv(ws: &Workspace, db: &str) -> String {
 
 /// Export one page (with sub-pages when `recursive`) or database. Returns the main file.
 pub fn export_doc(ws: &Workspace, doc: &DocId, dest: &Path, recursive: bool) -> Result<PathBuf> {
-    let plan = plan(ws, std::slice::from_ref(doc), recursive);
+    let mut plan = plan(ws, std::slice::from_ref(doc), recursive);
+    // an encrypted sub-page never leaves in clear text along with its parent
+    plan.paths.retain(|d, _| d == doc || !matches!(d, DocId::Page(id) if ws.is_encrypted(id)));
+    // the databases a page shows belong to it, with or without its sub-pages
+    if !recursive {
+        let folder = plan.paths[doc].with_extension("");
+        for db in shown_databases(ws, doc) {
+            let id = DocId::Database(db.clone());
+            let file = folder.join(format!("{}.md", safe_file_name(&ws.title(&id))));
+            let rows = file.with_extension("");
+            plan.by_title.entry(ws.title(&id).to_lowercase()).or_insert(id.clone());
+            plan.paths.insert(id, file);
+            for (rid, r) in &ws.dbs[&db].rows {
+                if r.meta.trashed.is_none() {
+                    let row = DocId::Row(db.clone(), rid.clone());
+                    let mut name = rows.join(format!("{}.md", safe_file_name(&ws.title(&row))));
+                    let mut n = 2;
+                    while plan.paths.values().any(|x| x == &name) {
+                        name = rows.join(format!("{} {n}.md", safe_file_name(&ws.title(&row))));
+                        n += 1;
+                    }
+                    plan.paths.insert(row, name);
+                }
+            }
+        }
+    }
     write_plan(ws, &plan, dest)?;
     Ok(dest.join(&plan.paths[doc]))
 }
@@ -815,14 +840,46 @@ fn database_table(ws: &Workspace, d: &Database) -> Block {
     Block::new(BlockKind::Table, crate::blocks::cells_to_text(&cells))
 }
 
+/// The database a database block of `doc` shows: found by its title, a child of the page first.
+fn database_of<'a>(ws: &'a Workspace, doc: &DocId, title: &str) -> Option<&'a Database> {
+    let named = |d: &&Database| {
+        d.schema.title.eq_ignore_ascii_case(title.trim()) && ws.is_live(&DocId::Database(d.schema.id.clone()))
+    };
+    ws.dbs
+        .values()
+        .filter(named)
+        .find(|d| d.schema.parent.as_deref() == Some(doc.id()))
+        .or_else(|| ws.dbs.values().find(named))
+}
+
+/// Ids of the databases shown in the page itself.
+fn shown_databases(ws: &Workspace, doc: &DocId) -> Vec<String> {
+    let mut ids: Vec<String> = ws
+        .blocks(doc)
+        .into_iter()
+        .flatten()
+        .filter(|b| b.kind == BlockKind::Database)
+        .filter_map(|b| database_of(ws, doc, &b.text))
+        .map(|d| d.schema.id.clone())
+        .collect();
+    ids.dedup();
+    ids
+}
+
+/// Whether "include sub-pages" would add something to the export of this page.
+pub fn has_subpages(ws: &Workspace, doc: &DocId) -> bool {
+    let DocId::Page(id) = doc else { return false };
+    let shown = shown_databases(ws, doc);
+    ws.children(Some(id)).iter().any(|c| match &c.doc {
+        DocId::Page(p) => !ws.is_encrypted(p),
+        DocId::Database(d) => !shown.contains(d),
+        DocId::Row(..) => false,
+    })
+}
+
 /// The page's blocks with every database shown inside it turned into a titled table (its first view:
-/// same rows, order and columns), so that an export holds what the page shows. A database exported on
-/// its own is that table.
-fn export_blocks(ws: &Workspace, doc: &DocId) -> Result<Vec<Block>> {
-    if let DocId::Database(id) = doc {
-        let d = ws.dbs.get(id).ok_or_else(|| crate::Error::NotFound("database".into()))?;
-        return Ok(vec![database_table(ws, d)]);
-    }
+/// same rows, order and columns). `done` collects the databases written.
+fn page_blocks(ws: &Workspace, doc: &DocId, done: &mut Vec<String>) -> Result<Vec<Block>> {
     let blocks = ws.blocks(doc).ok_or_else(|| crate::Error::NotFound("page".into()))?;
     let mut out = Vec::with_capacity(blocks.len());
     for b in blocks {
@@ -830,25 +887,66 @@ fn export_blocks(ws: &Workspace, doc: &DocId) -> Result<Vec<Block>> {
             out.push(b.clone());
             continue;
         }
-        let named = |d: &&Database| {
-            d.schema.title.eq_ignore_ascii_case(b.text.trim()) && ws.is_live(&DocId::Database(d.schema.id.clone()))
-        };
-        let found = ws
-            .dbs
-            .values()
-            .filter(named)
-            .find(|d| d.schema.parent.as_deref() == Some(doc.id()))
-            .or_else(|| ws.dbs.values().find(named));
         out.push(Block::new(BlockKind::Heading(3), b.text.clone()).with_depth(b.depth));
-        let Some(d) = found else { continue };
+        let Some(d) = database_of(ws, doc, &b.text) else { continue };
+        done.push(d.schema.id.clone());
         out.push(database_table(ws, d).with_depth(b.depth));
     }
     Ok(out)
 }
 
+/// Add the sub-pages and databases under `parent`, each under its title, in the order of the sidebar.
+/// Archived, trashed and encrypted pages are left out.
+fn add_subpages(ws: &Workspace, parent: &str, level: u8, done: &mut Vec<String>, out: &mut Vec<Block>) -> Result<()> {
+    for child in ws.children(Some(parent)) {
+        let skip = match &child.doc {
+            DocId::Page(p) => ws.is_encrypted(p),
+            DocId::Database(d) => done.contains(d),
+            DocId::Row(..) => true,
+        };
+        if skip || level > 12 {
+            continue;
+        }
+        out.push(Block::new(BlockKind::Divider, ""));
+        out.push(Block::new(BlockKind::Heading(level.min(3)), child.title.clone()));
+        match &child.doc {
+            DocId::Database(d) => {
+                if let Some(db) = ws.dbs.get(d) {
+                    done.push(d.clone());
+                    out.push(database_table(ws, db));
+                }
+            }
+            doc => out.extend(page_blocks(ws, doc, done)?),
+        }
+        add_subpages(ws, child.doc.id(), level + 1, done, out)?;
+    }
+    Ok(())
+}
+
+/// What an export of `doc` holds: a database exported on its own is its table; a page is its blocks,
+/// followed by its sub-pages when asked.
+fn export_blocks(ws: &Workspace, doc: &DocId, subpages: bool) -> Result<Vec<Block>> {
+    if let DocId::Database(id) = doc {
+        let d = ws.dbs.get(id).ok_or_else(|| crate::Error::NotFound("database".into()))?;
+        return Ok(vec![database_table(ws, d)]);
+    }
+    let mut done = Vec::new();
+    let mut out = page_blocks(ws, doc, &mut done)?;
+    if subpages {
+        add_subpages(ws, doc.id(), 1, &mut done, &mut out)?;
+    }
+    Ok(out)
+}
+
 /// Export one page as HTML, Word or PDF into `dest` (a folder). Returns the file written.
-pub fn export_page_as(ws: &Workspace, doc: &DocId, dest: &Path, format: crate::render::Format) -> Result<PathBuf> {
-    let blocks = export_blocks(ws, doc)?;
+pub fn export_page_as(
+    ws: &Workspace,
+    doc: &DocId,
+    dest: &Path,
+    format: crate::render::Format,
+    subpages: bool,
+) -> Result<PathBuf> {
+    let blocks = export_blocks(ws, doc, subpages)?;
     let title = ws.title(doc);
     let read = |rel: &str| std::fs::read(ws.asset_path(rel)).ok();
     let bytes = crate::render::render(format, &title, &blocks, &read);
@@ -875,8 +973,8 @@ pub fn email_draft(ws: &Workspace, doc: &DocId, dest: &Path) -> Result<PathBuf> 
 }
 
 /// What an email needs from a page: its subject, the formatted HTML body and the plain-text version.
-pub fn email_parts(ws: &Workspace, doc: &DocId) -> Result<(String, String, String)> {
-    let blocks = export_blocks(ws, doc)?;
+pub fn email_parts(ws: &Workspace, doc: &DocId, subpages: bool) -> Result<(String, String, String)> {
+    let blocks = export_blocks(ws, doc, subpages)?;
     let read = |rel: &str| std::fs::read(ws.asset_path(rel)).ok();
     let subject: String = ws.title(doc).chars().filter(|c| !c.is_control()).collect();
     Ok((subject, crate::render::email_html(&blocks, &read), crate::render::plain_text(&blocks)))
@@ -901,12 +999,32 @@ mod tests {
         let db = ws.create_database(Some(&page), "Crew").unwrap();
         ws.add_row(&db, None, "Ernest").unwrap();
         ws.page_mut(&page).unwrap().blocks = vec![Block::new(BlockKind::Database, "Crew")];
-        let blocks = export_blocks(&ws, &DocId::Page(page)).unwrap();
+        let blocks = export_blocks(&ws, &DocId::Page(page.clone()), false).unwrap();
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[1].kind, BlockKind::Table);
         assert!(blocks[1].text.contains("Ernest"), "{}", blocks[1].text);
-        let alone = export_blocks(&ws, &DocId::Database(db)).unwrap();
+        let alone = export_blocks(&ws, &DocId::Database(db), false).unwrap();
         assert!(alone.len() == 1 && alone[0].text.contains("Ernest"));
+
+        // the database is already shown: only a real sub-page is more to include
+        let home = DocId::Page(page.clone());
+        assert!(!has_subpages(&ws, &home));
+        let child = ws.create_page(Some(&page), "Logbook").unwrap();
+        ws.page_mut(&child).unwrap().blocks = vec![Block::new(BlockKind::Paragraph, "Day one")];
+        assert!(has_subpages(&ws, &home));
+        let without = export_blocks(&ws, &home, false).unwrap();
+        assert!(!without.iter().any(|b| b.text == "Day one"));
+        let with = export_blocks(&ws, &home, true).unwrap();
+        assert!(with.iter().any(|b| b.kind == BlockKind::Heading(1) && b.text == "Logbook"));
+        assert!(with.iter().any(|b| b.text == "Day one"));
+        assert_eq!(with.iter().filter(|b| b.kind == BlockKind::Table).count(), 1);
+
+        // Markdown: the shown database goes with the page, the sub-page only when asked
+        let md = dir.path().join("md");
+        export_doc(&ws, &home, &md, false).unwrap();
+        assert!(md.join("Home/Crew.csv").is_file() && !md.join("Home/Logbook.md").exists());
+        export_doc(&ws, &home, &md, true).unwrap();
+        assert!(md.join("Home/Logbook.md").is_file());
     }
 
     #[test]

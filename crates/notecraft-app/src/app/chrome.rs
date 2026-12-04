@@ -227,6 +227,10 @@ impl NcApp {
                 let (own_lock, any_lock) =
                     self.ws.as_ref().map(|w| (w.has_own_lock(&doc), w.is_locked(&doc))).unwrap_or((false, false));
                 let mut pub_act: Option<PubAct> = None;
+                // asked for each time: the switch only holds for the page it was turned on for
+                let has_subpages =
+                    self.ws.as_ref().is_some_and(|w| notecraft_core::import_export::has_subpages(w, &doc));
+                let mut subpages = has_subpages && self.export_subpages.as_deref() == Some(doc.id());
                 let pub_info = match (&doc, self.ws.as_ref()) {
                     (DocId::Page(pid), Some(w)) => {
                         let key = w.root.display().to_string();
@@ -283,9 +287,13 @@ impl NcApp {
                             }
                         });
                     }
-                    ui.menu_button(self.t("export_menu"), |ui| {
+                    // stays open on a click inside, so that the switch can be set before choosing the format
+                    let stay = egui::containers::menu::MenuConfig::new()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                    egui::containers::menu::SubMenuButton::new(self.t("export_menu")).config(stay).ui(ui, |ui| {
                         if ui.button(self.t("export_markdown")).clicked() {
                             export = true;
+                            ui.close();
                         }
                         if matches!(doc, DocId::Page(_) | DocId::Database(_)) {
                             for (key, f) in [
@@ -295,11 +303,21 @@ impl NcApp {
                             ] {
                                 if ui.button(self.t(key)).clicked() {
                                     export_as = Some(f);
+                                    ui.close();
                                 }
                             }
                             if ui.button(self.t("export_email")).clicked() {
                                 email = true;
+                                ui.close();
                             }
+                        }
+                        if has_subpages {
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                let r = widgets::toggle(ui, &pal, &mut subpages);
+                                widgets::a11y(&r, self.t("export_subpages"));
+                                ui.label(RichText::new(self.t("export_subpages")).size(12.0).color(pal.text_secondary));
+                            });
                         }
                     });
                     if let DocId::Page(pid) = &doc {
@@ -412,10 +430,10 @@ impl NcApp {
                     }
                 }
                 if let Some(f) = export_as {
-                    self.export_page_format(&doc, f);
+                    self.export_page_format(&doc, f, subpages);
                 }
                 if email {
-                    self.email_page(&doc);
+                    self.email_page(&doc, subpages);
                 }
                 if let (Some(act), DocId::Page(pid)) = (pub_act, &doc) {
                     let ctx = ui.ctx().clone();
@@ -453,8 +471,11 @@ impl NcApp {
                     ui.label(RichText::new("🔒").size(14.0).color(pal.text_secondary))
                         .on_hover_text(self.t("locked_hint"));
                 }
+                if has_subpages {
+                    self.export_subpages = subpages.then(|| doc.id().to_string());
+                }
                 if export {
-                    self.export_doc(&doc);
+                    self.export_doc(&doc, subpages);
                 }
                 if duplicate {
                     if let (Some(ws), DocId::Page(id)) = (self.ws.as_mut(), &doc) {
