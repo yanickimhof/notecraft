@@ -340,9 +340,6 @@ pub enum Glyph {
     Mic,
     Speaker,
     Both,
-    Trash,
-    Download,
-    Check,
     None,
 }
 
@@ -450,25 +447,6 @@ fn paint_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
             paint_mic(p, c + Vec2::new(-5.0, 0.0), 0.75, color);
             paint_speaker(p, c + Vec2::new(5.0, 0.0), 0.75, color);
         }
-        Glyph::Trash => {
-            p.line_segment([c + Vec2::new(-6.0, -3.5), c + Vec2::new(6.0, -3.5)], stroke);
-            p.line_segment([c + Vec2::new(-2.0, -3.5), c + Vec2::new(-2.0, -6.0)], stroke);
-            p.line_segment([c + Vec2::new(-2.0, -6.0), c + Vec2::new(2.0, -6.0)], stroke);
-            p.line_segment([c + Vec2::new(2.0, -6.0), c + Vec2::new(2.0, -3.5)], stroke);
-            let body = egui::Rect::from_min_max(c + Vec2::new(-4.5, -3.5), c + Vec2::new(4.5, 6.5));
-            p.rect_stroke(body, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
-        }
-        Glyph::Download => {
-            p.line_segment([c + Vec2::new(0.0, -6.0), c + Vec2::new(0.0, 3.0)], stroke);
-            p.line_segment([c + Vec2::new(-3.5, -0.5), c + Vec2::new(0.0, 3.0)], stroke);
-            p.line_segment([c + Vec2::new(0.0, 3.0), c + Vec2::new(3.5, -0.5)], stroke);
-            p.line_segment([c + Vec2::new(-6.0, 7.0), c + Vec2::new(6.0, 7.0)], stroke);
-        }
-        Glyph::Check => {
-            let s2 = Stroke::new(1.8, color);
-            p.line_segment([c + Vec2::new(-5.0, 0.5), c + Vec2::new(-1.5, 4.0)], s2);
-            p.line_segment([c + Vec2::new(-1.5, 4.0), c + Vec2::new(5.5, -4.0)], s2);
-        }
         Glyph::None => {}
     }
 }
@@ -536,6 +514,39 @@ pub fn srow_tip(
     tip: &str,
     right: impl FnOnce(&mut Ui),
 ) {
+    srow_share(ui, pal, title, sub, sub_color, tip, 0.62, right);
+}
+
+/// A model of the settings page: one switch. On: the model is downloaded and used. Off: it is deleted.
+/// Returns the new state when the person clicked it.
+pub fn model_row(
+    ui: &mut Ui,
+    pal: &Palette,
+    title: &str,
+    sub: &str,
+    sub_color: Option<Color32>,
+    tip: &str,
+    on: bool,
+) -> Option<bool> {
+    let mut state = on;
+    let mut clicked = false;
+    srow_share(ui, pal, title, sub, sub_color, tip, 0.86, |ui| {
+        clicked = toggle(ui, pal, &mut state).changed();
+    });
+    clicked.then_some(state)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn srow_share(
+    ui: &mut Ui,
+    pal: &Palette,
+    title: &str,
+    sub: &str,
+    sub_color: Option<Color32>,
+    tip: &str,
+    share: f32,
+    right: impl FnOnce(&mut Ui),
+) {
     let h = if sub.is_empty() { 40.0 } else { 50.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
     if !tip.is_empty() {
@@ -545,7 +556,7 @@ pub fn srow_tip(
         ui.painter().rect_filled(rect, CornerRadius::same(8), pal.hover);
     }
     let inner = rect.shrink2(Vec2::new(10.0, 0.0));
-    let left = egui::Rect::from_min_size(inner.min, Vec2::new(inner.width() * 0.62, inner.height()));
+    let left = egui::Rect::from_min_size(inner.min, Vec2::new(inner.width() * share, inner.height()));
     let p = ui.painter().with_clip_rect(left);
     let (ty, sy) = (rect.center().y - if sub.is_empty() { 0.0 } else { 8.0 }, rect.center().y + 9.0);
     p.text(egui::pos2(inner.min.x, ty), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(13.0), pal.text);

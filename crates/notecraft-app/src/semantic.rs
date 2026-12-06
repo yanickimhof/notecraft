@@ -354,7 +354,7 @@ impl NcApp {
 
     /// "Search by meaning" in the settings: switch, state of the notes, and the models to choose from.
     pub(crate) fn semantic_card(&mut self, ui: &mut Ui) {
-        use crate::widgets::{icon_action, icon_choice, srow, srow_tip, text_link, toggle, Glyph};
+        use crate::widgets::text_link;
         let pal = self.pal;
         let lang = self.prefs.lang;
         ui.add_space(14.0);
@@ -368,8 +368,9 @@ impl NcApp {
         });
         ui.add_space(2.0);
         let model = self.prefs.semantic.model.clone();
-        let sub = if !self.prefs.semantic.enabled {
-            tr(lang, "semantic_off").to_string()
+        let enabled = self.prefs.semantic.enabled;
+        let status = if !enabled {
+            String::new()
         } else if !self.semantic_ready() {
             tr(lang, "semantic_need_model").to_string()
         } else {
@@ -388,92 +389,73 @@ impl NcApp {
                 format!("{docs} {}, {passages} {}", tr(lang, "semantic_notes_ready"), tr(lang, "semantic_passages"))
             }
         };
-        let mut on = self.prefs.semantic.enabled;
-        srow_tip(ui, &pal, tr(lang, "semantic_row"), &sub, None, tr(lang, "semantic_hint"), |ui| {
-            toggle(ui, &pal, &mut on);
-        });
-        if on != self.prefs.semantic.enabled {
-            self.prefs.semantic.enabled = on;
-            self.semantic.installed = None;
-            self.semantic.last_scan = None;
-            if !on {
-                self.semantic.queue.clear();
-                self.semantic.batch = None;
-            }
-        }
-        if !self.prefs.semantic.enabled {
-            return;
-        }
         let installed = self.semantic.installed.clone().unwrap_or_default();
-        let busy = self.semantic.pull.is_some();
-        let mut start: Option<String> = None;
-        let mut choose: Option<String> = None;
+        let ram = mac_ram_gb();
+        let pulling = self.semantic.pull.as_ref().map(|j| j.tag.clone());
+        let mut action: Option<(String, bool)> = None;
         for m in self.semantic.catalog.embeddings.clone() {
             let here = has_model(&installed, &m.tag);
-            let chosen = self.prefs.semantic.model == m.tag;
-            let what = match m.tag.as_str() {
-                "qwen3-embedding:0.6b" => tr(lang, "emb_qwen"),
-                "bge-m3" => tr(lang, "emb_bge"),
-                _ => "",
+            let fetching = pulling.as_deref() == Some(m.tag.as_str());
+            let on = enabled && model == m.tag && (here || fetching);
+            let (cap_key, use_key, need) = match m.tag.as_str() {
+                "bge-m3" => ("cap_emb_bge", "use_emb_bge", 8),
+                _ => ("cap_emb_qwen", "use_emb_qwen", 4),
             };
-            let sub =
-                if what.is_empty() { format!("{:.1} GB", m.size_gb) } else { format!("{what} · {:.1} GB", m.size_gb) };
-            let (use_key, need) = match m.tag.as_str() {
-                "bge-m3" => ("use_emb_bge", 8),
-                _ => ("use_emb_qwen", 4),
-            };
-            let ram = mac_ram_gb();
             let rec = m.tag == if ram < 16 { "qwen3-embedding:0.6b" } else { "bge-m3" };
             let heavy = ram > 0 && ram < need;
-            srow(ui, &pal, &m.label, &sub, None, |ui| {
-                if here {
-                    if icon_choice(ui, &pal, Glyph::Check, chosen, tr(lang, "choose")).clicked() && !chosen {
-                        choose = Some(m.tag.clone());
-                    }
-                } else if icon_action(
-                    ui,
-                    &pal,
-                    Glyph::Download,
-                    tr(lang, "meeting_download"),
-                    busy.then_some(pal.text_faint),
-                )
-                .clicked()
-                    && !busy
-                {
-                    start = Some(m.tag.clone());
-                }
-            });
-            let mut text = String::new();
+            let mut parts: Vec<String> = Vec::new();
             if rec {
-                text.push_str(tr(lang, "rec_badge"));
-                text.push(' ');
+                parts.push(tr(lang, "rec_short").to_string());
+            }
+            parts.push(tr(lang, cap_key).to_string());
+            parts.push(format!("{:.1} GB", m.size_gb));
+            if heavy {
+                parts.push(tr(lang, "needs_gb").replace("{need}", &need.to_string()));
+            }
+            let mut tip = String::new();
+            if rec {
+                tip.push_str(tr(lang, "rec_badge"));
+                tip.push(' ');
             }
             if heavy {
-                text.push_str(
-                    &tr(lang, "heavy_badge").replace("{need}", &need.to_string()).replace("{have}", &ram.to_string()),
-                );
-                text.push(' ');
+                tip.push_str(&tr(lang, "heavy_tip").replace("{have}", &ram.to_string()));
+                tip.push(' ');
             }
-            text.push_str(tr(lang, use_key));
-            crate::widgets::row_note(
+            tip.push_str(tr(lang, use_key));
+            if let Some(now) = crate::widgets::model_row(
                 ui,
                 &pal,
-                &text,
-                if heavy {
-                    Some(pal.danger)
-                } else if rec {
-                    Some(pal.text)
-                } else {
-                    None
-                },
-            );
+                &m.label,
+                &parts.join(" \u{b7} "),
+                heavy.then_some(pal.danger),
+                &tip,
+                on,
+            ) {
+                action = Some((m.tag.clone(), now));
+            }
         }
-        if let Some(t) = choose {
-            self.semantic_choose(&t);
+        if let Some((tag, now_on)) = action {
+            if now_on {
+                if !enabled {
+                    self.prefs.semantic.enabled = true;
+                    self.semantic.installed = None;
+                    self.semantic.last_scan = None;
+                }
+                let here = has_model(&installed, &tag);
+                self.semantic_choose(&tag);
+                if !here {
+                    self.semantic_start_pull(&tag);
+                }
+            } else {
+                self.prefs.semantic.enabled = false;
+                self.semantic.queue.clear();
+                self.semantic.batch = None;
+                self.semantic.installed = None;
+                self.semantic.last_scan = None;
+            }
         }
-        if let Some(t) = start {
-            self.semantic_choose(&t);
-            self.semantic_start_pull(&t);
+        if !status.is_empty() {
+            crate::widgets::row_note(ui, &pal, &status, None);
         }
         if let Some(job) = &self.semantic.pull {
             let (d, t) = (job.done.load(Ordering::Relaxed), job.total.load(Ordering::Relaxed));

@@ -181,6 +181,8 @@ pub struct MeetingState {
     session: Option<Session>,
     notes: Option<NotesJob>,
     download: Option<DownloadJob>,
+    /// The model to keep once it is downloaded: the other speech models are then deleted.
+    pub(crate) prune_to: Option<String>,
     pub error: Option<String>,
     pub mic_help: bool,
     pub audio_help: bool,

@@ -5,12 +5,11 @@ use super::*;
 impl NcApp {
     /// Speech model, language and note template for `/meeting` blocks: icons for choices, one line each.
     pub(super) fn meeting_card(&mut self, ui: &mut Ui) {
-        use crate::widgets::{cycle, icon_action, icon_choice, row_note, srow, srow_tip, Glyph};
+        use crate::widgets::{cycle, icon_choice, model_row, srow, srow_tip, Glyph};
         use notecraft_meeting::MODELS;
         let pal = self.pal;
         let lang = self.prefs.lang;
         let downloading = self.meeting_view().download.is_some();
-        let faint = Some(pal.text_faint);
         let group = |ui: &mut Ui, title: &str, what: &str| {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -32,62 +31,56 @@ impl NcApp {
         }
         let ram = crate::semantic::mac_ram_gb();
         let recommended = if ram < 12 { "small" } else { "turbo-f16" };
-        // the note under a row: the badge for this Mac, then what the model is for
-        let note = |ui: &mut Ui, key: &str, need: u32, rec: bool| {
+        let fetching_name = self.meeting_view().download.map(|d| d.0);
+        // under a name: the badge for this Mac, what the model is, its size and, if it is too big, what it needs
+        let describe = |rec: bool, cap: &str, size: String, need: u32| -> (String, bool) {
             let heavy = ram > 0 && ram < need;
-            let mut text = String::new();
+            let mut parts: Vec<String> = Vec::new();
             if rec {
-                text.push_str(tr(lang, "rec_badge"));
-                text.push(' ');
+                parts.push(tr(lang, "rec_short").to_string());
+            }
+            parts.push(cap.to_string());
+            parts.push(size);
+            if heavy {
+                parts.push(tr(lang, "needs_gb").replace("{need}", &need.to_string()));
+            }
+            (parts.join(" · "), heavy)
+        };
+        // the longer explanation, shown when the pointer rests on the row
+        let tip_for = |rec: bool, heavy: bool, key: &str| -> String {
+            let mut t = String::new();
+            if rec {
+                t.push_str(tr(lang, "rec_badge"));
+                t.push(' ');
             }
             if heavy {
-                text.push_str(
-                    &tr(lang, "heavy_badge").replace("{need}", &need.to_string()).replace("{have}", &ram.to_string()),
-                );
-                text.push(' ');
+                t.push_str(&tr(lang, "heavy_tip").replace("{have}", &ram.to_string()));
+                t.push(' ');
             }
-            text.push_str(tr(lang, key));
-            let color = if heavy {
-                Some(pal.danger)
-            } else if rec {
-                Some(pal.text)
-            } else {
-                None
-            };
-            row_note(ui, &pal, &text, color);
+            t.push_str(tr(lang, key));
+            t
         };
+        if let Some(keep) = self.meeting.prune_to.clone() {
+            if MODELS.iter().any(|m| m.id == keep && m.installed()) {
+                for m in MODELS.iter().filter(|m| m.id != keep) {
+                    let _ = m.delete();
+                }
+                self.meeting.prune_to = None;
+            } else if !downloading {
+                self.meeting.prune_to = None;
+            }
+        }
         group(ui, tr(lang, "grp_transcribe"), tr(lang, "grp_transcribe_what"));
+        let mut action: Option<(&'static str, bool)> = None;
         for m in MODELS.iter() {
-            let chosen = self.prefs.meeting.model == m.id;
+            let installed = m.installed();
+            let fetching = fetching_name.as_deref() == Some(m.label);
+            let on = (self.prefs.meeting.model == m.id && installed) || fetching;
             let size = if m.size_mb >= 1000 {
                 format!("{:.1} GB", f32::from(u16::try_from(m.size_mb / 100).unwrap_or(0)) / 10.0)
             } else {
                 format!("{} MB", m.size_mb)
             };
-            let sub = format!("{} · {size}", tr(lang, &format!("model_{}", m.note)));
-            let installed = m.installed();
-            srow(ui, &pal, m.label, &sub, None, |ui| {
-                if installed {
-                    if icon_action(ui, &pal, Glyph::Trash, tr(lang, "delete"), None).clicked() {
-                        let _ = m.delete();
-                    }
-                    if icon_choice(ui, &pal, Glyph::Check, chosen, tr(lang, "choose")).clicked() && !chosen {
-                        self.prefs.meeting.model = m.id.to_string();
-                    }
-                } else if icon_action(
-                    ui,
-                    &pal,
-                    Glyph::Download,
-                    tr(lang, "meeting_download"),
-                    downloading.then_some(pal.text_faint),
-                )
-                .clicked()
-                    && !downloading
-                {
-                    self.prefs.meeting.model = m.id.to_string();
-                    self.meeting_action(crate::meeting::MeetingAction::DownloadModel);
-                }
-            });
             let need = if m.note.starts_with("full") {
                 16
             } else if m.note == "fast_light" {
@@ -95,57 +88,71 @@ impl NcApp {
             } else {
                 8
             };
-            note(ui, &format!("use_{}", m.note), need, m.id == recommended);
+            let rec = m.id == recommended;
+            let (sub, heavy) = describe(rec, tr(lang, &format!("cap_{}", m.note)), size, need);
+            let tip = tip_for(rec, heavy, &format!("use_{}", m.note));
+            if let Some(now) = model_row(ui, &pal, m.label, &sub, heavy.then_some(pal.danger), &tip, on) {
+                action = Some((m.id, now));
+            }
+        }
+        if let Some((id, now_on)) = action {
+            if let Some(m) = MODELS.iter().find(|m| m.id == id) {
+                if now_on {
+                    if !downloading {
+                        self.prefs.meeting.model = m.id.to_string();
+                        if m.installed() {
+                            for o in MODELS.iter().filter(|o| o.id != m.id) {
+                                let _ = o.delete();
+                            }
+                        } else {
+                            self.meeting_action(crate::meeting::MeetingAction::DownloadModel);
+                            self.meeting.prune_to = Some(m.id.to_string());
+                        }
+                    }
+                } else if fetching_name.as_deref() == Some(m.label) {
+                    self.meeting_action(crate::meeting::MeetingAction::CancelDownload);
+                } else {
+                    let _ = m.delete();
+                }
+            }
         }
         {
             use notecraft_meeting::models::{parakeet_delete, parakeet_installed, PARAKEET_MB};
-            let installed = parakeet_installed();
-            let sub = format!("{} · {PARAKEET_MB} MB", tr(lang, "parakeet_short"));
-            srow_tip(ui, &pal, "Parakeet", &sub, None, tr(lang, "parakeet_note"), |ui| {
-                if installed {
-                    if icon_action(ui, &pal, Glyph::Trash, tr(lang, "delete"), None).clicked() {
-                        let _ = parakeet_delete();
+            let fetching = fetching_name.as_deref() == Some("Parakeet");
+            let on = parakeet_installed() || fetching;
+            let (sub, heavy) = describe(false, tr(lang, "parakeet_short"), format!("{PARAKEET_MB} MB"), 8);
+            let tip = tip_for(false, heavy, "use_parakeet");
+            if let Some(now) = model_row(ui, &pal, "Parakeet", &sub, heavy.then_some(pal.danger), &tip, on) {
+                if now {
+                    if !downloading {
+                        self.meeting_action(crate::meeting::MeetingAction::DownloadParakeet);
                     }
-                } else if icon_action(
-                    ui,
-                    &pal,
-                    Glyph::Download,
-                    tr(lang, "meeting_download"),
-                    faint.filter(|_| downloading),
-                )
-                .clicked()
-                    && !downloading
-                {
-                    self.meeting_action(crate::meeting::MeetingAction::DownloadParakeet);
+                } else if fetching {
+                    self.meeting_action(crate::meeting::MeetingAction::CancelDownload);
+                } else {
+                    let _ = parakeet_delete();
                 }
-            });
-            note(ui, "use_parakeet", 8, false);
+            }
         }
         group(ui, tr(lang, "grp_speakers"), tr(lang, "grp_speakers_what"));
         #[cfg(target_os = "macos")]
         {
             use notecraft_meeting::models::{speaker_delete, speaker_installed, SPEAKER_MB};
-            let installed = speaker_installed();
-            let sub = format!("{} · {SPEAKER_MB} MB", tr(lang, "speaker_short"));
-            srow_tip(ui, &pal, tr(lang, "speaker_title"), &sub, None, tr(lang, "speaker_note"), |ui| {
-                if installed {
-                    if icon_action(ui, &pal, Glyph::Trash, tr(lang, "delete"), None).clicked() {
-                        let _ = speaker_delete();
+            let fetching = fetching_name.as_deref() == Some("Speakers");
+            let on = speaker_installed() || fetching;
+            let (sub, _) = describe(false, tr(lang, "speaker_short"), format!("{SPEAKER_MB} MB"), 0);
+            let tip = tip_for(false, false, "use_speaker");
+            if let Some(now) = model_row(ui, &pal, tr(lang, "speaker_title"), &sub, None, &tip, on) {
+                if now {
+                    if !downloading {
+                        self.meeting_action(crate::meeting::MeetingAction::DownloadSpeaker);
                     }
-                } else if icon_action(
-                    ui,
-                    &pal,
-                    Glyph::Download,
-                    tr(lang, "meeting_download"),
-                    faint.filter(|_| downloading),
-                )
-                .clicked()
-                    && !downloading
-                {
-                    self.meeting_action(crate::meeting::MeetingAction::DownloadSpeaker);
+                } else if fetching {
+                    self.meeting_action(crate::meeting::MeetingAction::CancelDownload);
+                } else {
+                    let _ = speaker_delete();
                 }
-            });
-            note(ui, "use_speaker", 0, false);
+            }
         }
         if let Some((name, frac)) = self.meeting_view().download {
             ui.add_space(4.0);
