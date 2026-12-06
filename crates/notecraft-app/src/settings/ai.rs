@@ -486,7 +486,11 @@ impl NcApp {
         let bin_s = bin.display().to_string();
         let bin_exists = bin.exists();
         let opts_id = egui::Id::unique("mcp-options");
-        let mut opts: McpOptions = ui.data_mut(|d| d.get_temp(opts_id)).unwrap_or_default();
+        let mut opts: McpOptions = ui.data_mut(|d| d.get_temp(opts_id)).unwrap_or_else(|| McpOptions {
+            level: if self.prefs.mcp_readonly { McpLevel::Readonly } else { McpLevel::Standard },
+            delete: self.prefs.mcp_delete,
+            ..McpOptions::default()
+        });
 
         // two switches: may the apps edit, and may they delete
         let mut write = opts.level == McpLevel::Standard;
@@ -502,6 +506,8 @@ impl NcApp {
                 toggle(ui, &pal, &mut opts.delete);
             });
         });
+        self.prefs.mcp_readonly = opts.level == McpLevel::Readonly;
+        self.prefs.mcp_delete = opts.delete;
         ui.data_mut(|d| d.insert_temp(opts_id, opts.clone()));
 
         let mut extra: Vec<String> = Vec::new();

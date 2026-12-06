@@ -89,6 +89,9 @@ pub struct Prefs {
     pub tabs: Vec<String>,
     pub active_tab: usize,
     pub tabs_workspace: Option<PathBuf>,
+    /// Assistants (MCP): connect read only, and allow deleting pages. Kept so the switches survive a restart.
+    pub mcp_readonly: bool,
+    pub mcp_delete: bool,
 }
 
 /// French when the Mac's first preferred language is French, English otherwise.
@@ -130,6 +133,8 @@ impl Default for Prefs {
             tabs: Vec::new(),
             active_tab: 0,
             tabs_workspace: None,
+            mcp_readonly: false,
+            mcp_delete: false,
         }
     }
 }
