@@ -238,6 +238,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("ai_title", "Artificial intelligence", "Intelligence artificielle"),
     ("restore_short", "Restore", "Restaurer"),
     ("parakeet_short", "Very fast, English and 24 languages, ignores the vocabulary", "Très rapide, anglais et 24 langues, ignore le vocabulaire"),
+    ("models_locked", "Network lockdown is on, so no model can be downloaded. Turn it off in the AI settings, download the model, then turn it back on.", "Le verrouillage réseau est activé : aucun modèle ne peut être téléchargé. Désactivez-le dans les réglages IA, téléchargez le modèle, puis réactivez-le."),
     ("grp_transcribe", "Transcription", "Transcription"),
     ("grp_transcribe_what", "Turns speech into text. Whisper handles about 99 languages and uses your vocabulary; the larger the model, the more faithful the text and the slower it runs.", "Transforme la parole en texte. Whisper comprend environ 99 langues et utilise votre vocabulaire ; plus le modèle est grand, plus le texte est fidèle, et plus il est lent."),
     ("grp_speakers", "Speaker recognition", "Reconnaissance des interlocuteurs"),

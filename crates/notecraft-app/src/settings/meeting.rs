@@ -23,6 +23,13 @@ impl NcApp {
             });
             ui.add_space(2.0);
         };
+        if self.prefs.ai.network_lockdown {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(10.0);
+                ui.label(RichText::new(tr(lang, "models_locked")).size(12.0).color(pal.danger));
+            });
+        }
         group(ui, tr(lang, "grp_transcribe"), tr(lang, "grp_transcribe_what"));
         for m in MODELS.iter() {
             let chosen = self.prefs.meeting.model == m.id;
@@ -112,6 +119,13 @@ impl NcApp {
                 if crate::widgets::text_link(ui, &pal, tr(lang, "cancel")).clicked() {
                     self.meeting_action(crate::meeting::MeetingAction::CancelDownload);
                 }
+            });
+        }
+        if let Some(e) = self.meeting_view().error.filter(|e| e.contains(tr(lang, "meeting_download_failed"))) {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(10.0);
+                ui.label(RichText::new(e).size(12.0).color(pal.danger));
             });
         }
         ui.add_space(8.0);

@@ -278,4 +278,15 @@ mod tests {
         assert!(PARAKEET_FILES.iter().any(|(n, _)| *n == "vocab.txt"));
         assert!(parakeet_dir().ends_with("NoteCraft/parakeet"));
     }
+
+    #[test]
+    #[ignore = "uses the network"]
+    fn a_full_precision_download_starts() {
+        for id in ["turbo-f16", "large-f16"] {
+            let m = WhisperModel::by_id(id).unwrap();
+            let dest = std::env::temp_dir().join(format!("nc-probe-{id}.bin"));
+            let r = fetch(&m.url(), &dest, u64::from(m.size_mb) * 1_000_000, &mut |d, _| d < 8_000_000);
+            assert_eq!(r, Err("cancelled".to_string()), "{id}");
+        }
+    }
 }
