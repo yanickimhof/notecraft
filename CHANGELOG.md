@@ -9,6 +9,7 @@ New features by version. Bug fixes are not itemised.
 - Better PDF and Word exports, databases included
 - Export a page with its sub-pages
 - Full precision speech models for the most faithful transcripts
+- Search by meaning in the quick finder, with a local embedding model (optional)
 
 ## 0.6.0 (2026-11-29)
 

@@ -103,7 +103,10 @@ impl Index {
              CREATE TABLE IF NOT EXISTS links(src TEXT NOT NULL, target TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS links_target ON links(target);
              CREATE INDEX IF NOT EXISTS links_src ON links(src);
-             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS emb(
+                 key TEXT NOT NULL, part INTEGER NOT NULL, model TEXT NOT NULL, fp TEXT NOT NULL,
+                 passage TEXT NOT NULL, vec BLOB NOT NULL, PRIMARY KEY(key, part));",
         )?;
         self.conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
@@ -165,6 +168,76 @@ impl Index {
             Ok(Hit { key: r.get(0)?, title: r.get(1)?, icon: r.get(2)?, snippet: r.get(3)? })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    // ---- search by meaning (the vectors are a cache too: `rebuild` leaves them alone)
+
+    /// For each document with vectors made by `model`: its key and the fingerprint they were made from.
+    pub fn emb_state(&self, model: &str) -> Result<std::collections::HashMap<String, String>> {
+        let mut st = self.conn.prepare("SELECT DISTINCT key, fp FROM emb WHERE model = ?1")?;
+        let rows = st.query_map(params![model], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Replaces the vectors of a document. `parts` are (passage, vector), vectors of length 1.
+    pub fn emb_put(&mut self, key: &str, model: &str, fp: &str, parts: &[(String, Vec<f32>)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM emb WHERE key = ?1", params![key])?;
+        for (i, (text, v)) in parts.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO emb(key, part, model, fp, passage, vec) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![key, i as i64, model, fp, text, crate::semantic::encode(v)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn emb_remove(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM emb WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
+    /// Forgets every vector (another model was chosen, or the search by meaning was switched off).
+    pub fn emb_clear(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM emb", [])?;
+        Ok(())
+    }
+
+    /// How many documents and passages have vectors made by `model`.
+    pub fn emb_count(&self, model: &str) -> (usize, usize) {
+        self.conn
+            .query_row("SELECT COUNT(DISTINCT key), COUNT(*) FROM emb WHERE model = ?1", params![model], |r| {
+                Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize))
+            })
+            .unwrap_or((0, 0))
+    }
+
+    /// The documents closest in meaning to `query` (a vector of length 1), best first, one entry per
+    /// document with its best passage. Trashed documents are skipped.
+    pub fn emb_search(&self, model: &str, query: &[f32], limit: usize) -> Result<Vec<crate::semantic::Match>> {
+        let mut st = self.conn.prepare(
+            "SELECT e.key, e.passage, e.vec FROM emb e JOIN docs d ON d.key = e.key
+             WHERE e.model = ?1 AND d.trashed = 0",
+        )?;
+        let mut best: std::collections::HashMap<String, (f32, String)> = std::collections::HashMap::new();
+        let mut rows = st.query(params![model])?;
+        while let Some(r) = rows.next()? {
+            let blob: Vec<u8> = r.get(2)?;
+            if blob.len() != query.len() * 4 {
+                continue; // made by a model of another size
+            }
+            let score = crate::semantic::dot(query, &crate::semantic::decode(&blob));
+            let key: String = r.get(0)?;
+            if best.get(&key).is_none_or(|(s, _)| score > *s) {
+                best.insert(key, (score, r.get(1)?));
+            }
+        }
+        let mut out: Vec<crate::semantic::Match> =
+            best.into_iter().map(|(key, (score, passage))| crate::semantic::Match { key, score, passage }).collect();
+        out.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.key.cmp(&b.key)));
+        out.truncate(limit);
+        Ok(out)
     }
 
     /// Keys of documents that mention a title (`[[title]]`).

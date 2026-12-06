@@ -77,12 +77,28 @@ fn snippet_job(s: &str, normal: Color32, strong: Color32) -> LayoutJob {
 impl NcApp {
     pub fn finder_ui(&mut self, ctx: &egui::Context) {
         let Some(mut finder) = self.finder.take() else { return };
+        let by_meaning = match finder.mode {
+            FinderMode::Template { .. } => vec![],
+            _ => self.semantic_finder_results(ctx, &finder.query),
+        };
         let Some(ws) = &self.ws else { return };
         let pal = self.pal;
         let lang = self.prefs.lang;
         let results = match finder.mode {
             FinderMode::Template { .. } => crate::app::template_results(ws, &finder.query),
-            _ => ws.search(&finder.query, 24),
+            _ => {
+                let mut r = ws.search(&finder.query, 24);
+                // notes close in meaning come after the ones that contain the words
+                if !by_meaning.is_empty() {
+                    r.truncate(16);
+                    for m in by_meaning {
+                        if r.len() < 24 && !r.iter().any(|x| x.doc == m.doc) {
+                            r.push(m);
+                        }
+                    }
+                }
+                r
+            }
         };
         let n = results.len();
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) && n > 0 {

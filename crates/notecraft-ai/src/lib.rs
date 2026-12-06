@@ -444,6 +444,64 @@ pub fn ollama_pull(url: &str, model: &str, mut progress: impl FnMut(u64, u64) ->
     Ok(())
 }
 
+/// An embedding model for the search by meaning: Ollama tag, label, size in GB, and the query prefix it expects.
+pub struct EmbeddingModel {
+    pub tag: &'static str,
+    pub label: &'static str,
+    pub size_gb: f32,
+    /// Text put before a search query (not before the notes); some models are trained for it.
+    pub query_prefix: &'static str,
+    /// Similarity under which a note is not offered (measured: related notes score above it, unrelated ones below).
+    pub min_score: f32,
+}
+
+/// The embedding models offered for the search by meaning, the first one being the default.
+pub const EMBEDDING_MODELS: &[EmbeddingModel] = &[
+    EmbeddingModel {
+        tag: "qwen3-embedding:0.6b",
+        label: "Qwen3 Embedding 0.6B",
+        size_gb: 0.64,
+        query_prefix: "Instruct: Given a search query, retrieve the notes that answer it\nQuery: ",
+        min_score: 0.30,
+    },
+    EmbeddingModel { tag: "bge-m3", label: "BGE-M3", size_gb: 1.2, query_prefix: "", min_score: 0.45 },
+];
+
+/// Vectors for `texts`, one per text, in order (`POST /api/embed`). Local Ollama only. Text longer than
+/// the model reads is cut by Ollama, not refused.
+pub fn ollama_embed(url: &str, model: &str, texts: &[String], t: Timeouts) -> Result<Vec<Vec<f32>>, AiError> {
+    guard_local(url)?;
+    if texts.is_empty() {
+        return Ok(vec![]);
+    }
+    let base = trim_url(url);
+    let mut resp = local_agent(t)
+        .post(format!("{base}/api/embed"))
+        .send_json(json!({"model": model, "input": texts, "truncate": true}))
+        .map_err(|e| map_err(e, Some(&base)))?;
+    let status = resp.status().as_u16();
+    let body = resp.body_mut().read_to_string().map_err(|e| map_err(e, Some(&base)))?;
+    if status != 200 {
+        return Err(AiError::Api(status, body));
+    }
+    parse_embeddings(&body, texts.len())
+}
+
+fn parse_embeddings(body: &str, expected: usize) -> Result<Vec<Vec<f32>>, AiError> {
+    let v: Value = serde_json::from_str(body).map_err(|e| AiError::BadResponse(e.to_string()))?;
+    let rows = v["embeddings"].as_array().ok_or_else(|| AiError::BadResponse("no embeddings".into()))?;
+    let out: Vec<Vec<f32>> = rows
+        .iter()
+        .map(|r| {
+            r.as_array().map(|a| a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect()).unwrap_or_default()
+        })
+        .collect();
+    if out.len() != expected || out.iter().any(|e| e.is_empty()) {
+        return Err(AiError::BadResponse(format!("expected {expected} vectors, got {}", out.len())));
+    }
+    Ok(out)
+}
+
 /// Models the Claude API offers to this key (`GET /v1/models`), newest first as the API sends them.
 /// The list changes when Anthropic releases a model, so it is fetched, never hard-coded.
 pub fn claude_models(url: &str, api_key: &str, t: Timeouts) -> Result<Vec<String>, AiError> {
@@ -797,6 +855,38 @@ fn complete_raw(
 
 #[cfg(test)]
 mod tests {
+    /// Real Ollama with the default embedding model installed: related text is closer than unrelated text.
+    #[test]
+    #[ignore = "needs Ollama and qwen3-embedding:0.6b"]
+    fn a_real_embedding_model_puts_related_text_closer() {
+        let m = &EMBEDDING_MODELS[0];
+        let texts = vec![
+            "Taille des rosiers\nIl faut tailler les rosiers à la fin de l'hiver.".to_string(),
+            "Recette de pain\nMélanger la farine, l'eau et le levain.".to_string(),
+            format!("{}how do I look after my flowers", m.query_prefix),
+        ];
+        let v = embed_for_test(&texts);
+        let cos = |a: &Vec<f32>, b: &Vec<f32>| {
+            let n = |x: &Vec<f32>| x.iter().map(|y| y * y).sum::<f32>().sqrt();
+            a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() / (n(a) * n(b))
+        };
+        assert!(cos(&v[2], &v[0]) > cos(&v[2], &v[1]) + 0.1);
+        assert!(cos(&v[2], &v[0]) > m.min_score);
+    }
+
+    fn embed_for_test(texts: &[String]) -> Vec<Vec<f32>> {
+        ollama_embed(DEFAULT_OLLAMA_URL, EMBEDDING_MODELS[0].tag, texts, Timeouts::default()).unwrap()
+    }
+
+    #[test]
+    fn embeddings_are_read_in_order_and_a_wrong_count_is_refused() {
+        let ok = r#"{"model":"m","embeddings":[[0.5,1.0],[2.0,-1.0]]}"#;
+        assert_eq!(parse_embeddings(ok, 2).unwrap(), vec![vec![0.5, 1.0], vec![2.0, -1.0]]);
+        assert!(parse_embeddings(ok, 3).is_err());
+        assert!(parse_embeddings(r#"{"embeddings":[[]]}"#, 1).is_err());
+        assert!(parse_embeddings("{}", 1).is_err());
+    }
+
     #[test]
     fn the_local_guard_refuses_look_alike_hosts() {
         assert!(is_local_url("http://localhost:11434"));

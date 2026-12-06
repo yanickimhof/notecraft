@@ -441,3 +441,21 @@ fn pages_with_the_same_position_and_title_keep_a_stable_order() {
         assert_eq!(got, ids, "the id breaks the tie, in the same order every time");
     }
 }
+
+#[test]
+fn semantic_vectors_follow_the_documents() {
+    let (_dir, mut w) = ws();
+    let a = w.create_page(None, "Garden notes").unwrap();
+    w.pages.get_mut(&a).unwrap().blocks.push(Block::paragraph("Roses need pruning in late winter and plenty of sun."));
+    w.save_page(&a).unwrap();
+    let pending = w.semantic_scan("m");
+    assert_eq!(pending.len(), 1);
+    w.semantic_store("m", &pending[0], vec![vec![1.0, 0.0]; pending[0].passages.len()]);
+    assert_eq!(w.semantic_count("m").0, 1);
+    assert!(w.semantic_scan("m").is_empty(), "nothing changed, nothing to embed");
+    assert_eq!(w.semantic_search("m", &[1.0, 0.0], 5, 0.5).len(), 1);
+    assert!(w.semantic_search("m", &[0.0, 1.0], 5, 0.5).is_empty());
+    assert!(w.semantic_search("other", &[1.0, 0.0], 5, 0.0).is_empty());
+    w.semantic_clear();
+    assert_eq!(w.semantic_count("m"), (0, 0));
+}

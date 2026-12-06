@@ -1132,6 +1132,79 @@ impl Workspace {
         out
     }
 
+    /// Documents whose vectors by `model` are missing or out of date, with their passages. Vectors of
+    /// documents that no longer exist are dropped. Encrypted pages have no text here, so they never get any.
+    pub fn semantic_scan(&mut self, model: &str) -> Vec<crate::semantic::Pending> {
+        let have = self.index.emb_state(model).unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for doc in self.all_docs() {
+            let d = self.index_doc(&doc);
+            seen.insert(d.key.clone());
+            if d.trashed {
+                continue;
+            }
+            let fp = crate::semantic::fingerprint(&d.title, &d.body);
+            if have.get(&d.key) == Some(&fp) {
+                continue;
+            }
+            let passages = crate::semantic::passages(&d.title, &d.body);
+            if passages.is_empty() {
+                let _ = self.index.emb_remove(&d.key);
+                continue;
+            }
+            out.push(crate::semantic::Pending { key: d.key, fingerprint: fp, passages });
+        }
+        for key in have.keys().filter(|k| !seen.contains(*k)) {
+            let _ = self.index.emb_remove(key);
+        }
+        out
+    }
+
+    /// Keeps the vectors of one document (passage, vector of length 1).
+    pub fn semantic_store(&mut self, model: &str, pending: &crate::semantic::Pending, vectors: Vec<Vec<f32>>) {
+        let parts: Vec<(String, Vec<f32>)> =
+            pending.passages.iter().cloned().zip(vectors.into_iter().map(crate::semantic::normalize)).collect();
+        if parts.len() == pending.passages.len() {
+            let _ = self.index.emb_put(&pending.key, model, &pending.fingerprint, &parts);
+        }
+    }
+
+    /// Forgets every vector.
+    pub fn semantic_clear(&mut self) {
+        let _ = self.index.emb_clear();
+    }
+
+    /// (documents, passages) that have vectors by `model`.
+    pub fn semantic_count(&self, model: &str) -> (usize, usize) {
+        self.index.emb_count(model)
+    }
+
+    /// Documents closest in meaning to a query vector (length 1). `min_score` drops weak matches.
+    pub fn semantic_search(&self, model: &str, query: &[f32], limit: usize, min_score: f32) -> Vec<SearchResult> {
+        let Ok(found) = self.index.emb_search(model, query, limit) else { return vec![] };
+        found
+            .into_iter()
+            .filter(|m| m.score >= min_score)
+            .filter_map(|m| {
+                let doc = DocId::from_key(&m.key)?;
+                if !self.exists(&doc) {
+                    return None;
+                }
+                // the passage starts with the title: the excerpt is what follows it
+                let text = m.passage.split_once('\n').map_or(m.passage.as_str(), |(_, rest)| rest);
+                let snippet: String = text.chars().take(160).collect();
+                Some(SearchResult {
+                    title: self.title(&doc),
+                    icon: self.icon(&doc),
+                    snippet,
+                    path: self.path_label(&doc),
+                    doc,
+                })
+            })
+            .collect()
+    }
+
     /// `Parent / Child` label of where a document lives.
     pub fn path_label(&self, doc: &DocId) -> String {
         let mut crumbs = self.breadcrumbs(doc);

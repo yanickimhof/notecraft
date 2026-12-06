@@ -71,6 +71,8 @@ pub struct Prefs {
     pub ai: crate::ai_panel::AiPrefs,
     /// Meeting notes: speech model, language and note template.
     pub meeting: crate::meeting::MeetingPrefs,
+    /// Search by meaning (an option, off by default).
+    pub semantic: crate::semantic::SemanticPrefs,
     /// Minutes between automatic backups (0 = off).
     pub backup_minutes: u32,
     /// The first launch assistant was completed or skipped.
@@ -118,6 +120,7 @@ impl Default for Prefs {
             text_percent: 100,
             ai: crate::ai_panel::AiPrefs::default(),
             meeting: crate::meeting::MeetingPrefs::default(),
+            semantic: Default::default(),
             backup_minutes: 1440,
             onboarded: false,
             demo_seen: false,
@@ -269,6 +272,7 @@ pub struct NcApp {
     /// Asked when a removal would leave a page live on the web.
     pub pub_guard: Option<PubGuard>,
     pub meeting: crate::meeting::MeetingState,
+    pub semantic: crate::semantic::SemanticState,
     pub show_other_version: bool,
 }
 
@@ -362,6 +366,7 @@ impl NcApp {
             subdomain: None,
             pub_guard: None,
             meeting: crate::meeting::MeetingState::default(),
+            semantic: Default::default(),
             show_other_version: false,
         };
         let folder = if let Some(w) = args.workspace.clone() {
@@ -964,6 +969,7 @@ impl eframe::App for NcApp {
         self.poll_disk(&ctx);
         self.poll_ai(&ctx);
         self.poll_meeting(&ctx);
+        self.poll_semantic(&ctx);
         self.poll_backup(&ctx, false);
         if self.present_pending {
             self.present_pending = false;

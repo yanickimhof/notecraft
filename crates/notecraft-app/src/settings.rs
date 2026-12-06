@@ -159,6 +159,7 @@ impl NcApp {
                         Tab::Ai => {
                             self.sub_header(ui, tr(lang, "set_meeting"));
                             self.meeting_card(ui);
+                            self.semantic_card(ui);
                         }
                         Tab::Assistants => {
                             self.sub_header(ui, tr(lang, "set_assistants"));

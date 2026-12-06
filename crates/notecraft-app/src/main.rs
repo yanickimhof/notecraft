@@ -30,6 +30,7 @@ mod publish;
 mod quick_note;
 mod remind;
 mod rich;
+mod semantic;
 mod settings;
 mod sidebar;
 mod svg_export;
