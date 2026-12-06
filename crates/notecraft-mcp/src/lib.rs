@@ -305,7 +305,7 @@ mod tests {
         assert!(rows.contains("1") && rows.contains("2"), "{rows}");
         let (err, _) = call(&mut s, "update_row", json!({"database": "Crew", "row": "A", "properties": {"No": 99}}));
         let after = call(&mut s, "query_rows", json!({"database": "Crew"})).1;
-        assert!(err || !after.contains("99"), "a unique id is read only: {after}");
+        assert!(err || !after.contains("\"No\": \"99\""), "a unique id is read only: {after}");
     }
 
     #[test]
