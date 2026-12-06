@@ -28,6 +28,21 @@ pub const MODELS: &[WhisperModel] = &[
         size_mb: 574,
         note: "best",
     },
+    // Full precision (f16): the weights as OpenAI trained them, without the 5-bit compression above.
+    WhisperModel {
+        id: "turbo-f16",
+        label: "Large v3 Turbo, full precision",
+        file: "ggml-large-v3-turbo.bin",
+        size_mb: 1625,
+        note: "full",
+    },
+    WhisperModel {
+        id: "large-f16",
+        label: "Large v3, full precision",
+        file: "ggml-large-v3.bin",
+        size_mb: 3095,
+        note: "full_max",
+    },
 ];
 
 impl WhisperModel {

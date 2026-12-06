@@ -8,6 +8,7 @@ New features by version. Bug fixes are not itemised.
 - Links and formatting in tables and databases
 - Better PDF and Word exports, databases included
 - Export a page with its sub-pages
+- Full precision speech models for the most faithful transcripts
 
 ## 0.6.0 (2026-11-29)
 

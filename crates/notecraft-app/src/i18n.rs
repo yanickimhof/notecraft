@@ -471,6 +471,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("model_fast_light", "Fast and light", "Rapide et léger"),
     ("model_balanced", "Balanced, recommended", "Équilibré, recommandé"),
     ("model_best", "Most accurate", "Le plus précis"),
+    ("model_full", "Full precision, most faithful, 16 GB or more", "Pleine précision, le plus fidèle, 16 Go ou plus"),
+    ("model_full_max", "Full precision, highest quality, slowest, 16 GB or more", "Pleine précision, qualité maximale, le plus lent, 16 Go ou plus"),
     ("choose", "Use", "Utiliser"),
     ("meeting_installed", "Installed", "Installé"),
     ("meeting_spoken_language", "Language spoken", "Langue parlée"),
