@@ -381,7 +381,7 @@ impl NcApp {
     /// Where a page is published: a Cloudflare account of your own. One line with an icon; the
     /// account ID and the token sit in a small box under the icon, like the key of an AI service.
     fn publish_row(&mut self, ui: &mut Ui) {
-        use crate::widgets::{icon_action, srow, text_link, Glyph};
+        use crate::widgets::{srow, text_link};
         let pal = self.pal;
         let lang = self.prefs.lang;
         if self.publish_cfg.status.is_none() {
@@ -394,11 +394,25 @@ impl NcApp {
         let sub = if ready { tr(lang, "publish_sub_ready") } else { tr(lang, "publish_sub_missing") };
         let mut anchor: Option<egui::Response> = None;
         let mut toggle_box = false;
+        let mut remove_token = false;
+        let mut on = ready;
         srow(ui, &pal, tr(lang, "publish_title"), sub, (!ready).then_some(pal.danger), |ui| {
-            let r = icon_action(ui, &pal, Glyph::Cloud, tr(lang, "publish_title"), (!ready).then_some(pal.danger));
-            toggle_box = r.clicked();
+            let r = toggle(ui, &pal, &mut on);
+            if r.changed() {
+                // on: the box for the token opens; off: the token is forgotten
+                if on {
+                    toggle_box = true;
+                } else {
+                    remove_token = true;
+                }
+            }
             anchor = Some(r);
         });
+        if remove_token {
+            let _ = keychain::delete_item(keychain::PUBLISH_TOKEN_ACCOUNT);
+            self.publish_cfg.status = None;
+            self.publish_cfg.open = false;
+        }
         if toggle_box {
             self.publish_cfg.open = !self.publish_cfg.open;
         }

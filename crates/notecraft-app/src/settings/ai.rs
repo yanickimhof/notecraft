@@ -94,7 +94,7 @@ impl NcApp {
     /// The AI lines. First: where the text goes, as icons (this Mac, Claude, OpenAI, Grok), with the
     /// key of a cloud service. Second: the model, in a small menu.
     pub(super) fn ai_row(&mut self, ui: &mut Ui) {
-        use crate::widgets::{icon_action, icon_choice, srow, text_link, Glyph};
+        use crate::widgets::{icon_action, icon_choice, model_row, srow, srow_tip, text_link, Glyph};
         let pal = self.pal;
         let lang = self.prefs.lang;
         let engine = self.prefs.ai.engine;
@@ -158,77 +158,148 @@ impl NcApp {
             .map(|m| (m.tag.clone(), format!("{:.1} GB", m.size_gb)))
             .collect();
         let mut delete_model: Option<String> = None;
-        srow(ui, &pal, tr(lang, "ai_model"), "", None, |ui| {
-            if can_pick {
-                if !models.is_empty() || local {
-                    model = crate::widgets::model_menu(ui, &pal, &current, &models, |ui| {
-                        if !local {
-                            return;
-                        }
-                        use std::sync::atomic::Ordering;
-                        ui.separator();
-                        let busy = self.ai.pull.is_some();
-                        for (tag, size) in &suggestions {
-                            let (tag, size) = (tag.as_str(), size.as_str());
-                            if models.iter().any(|m| m == tag || m.starts_with(&format!("{tag}:"))) {
-                                continue;
-                            }
-                            match self.ai.pull.as_ref().filter(|j| j.model == tag) {
-                                Some(job) => {
-                                    let (d, t) = (job.done.load(Ordering::Relaxed), job.total.load(Ordering::Relaxed));
-                                    let pct = (d * 100).checked_div(t).map_or("…".to_string(), |v| format!("{v}%"));
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new(format!("{tag} {pct}")).size(13.0).color(pal.text_faint),
-                                        );
-                                        if text_link(ui, &pal, tr(lang, "cancel")).clicked() {
-                                            job.cancel.store(true, Ordering::Relaxed);
-                                        }
-                                    });
-                                }
-                                None => {
-                                    let label = format!("\u{2193} {tag}  ({size})");
-                                    if ui.add_enabled(!busy, egui::Button::new(label).frame(false)).clicked() {
-                                        pull_start = Some(tag.to_string());
-                                        ui.close();
-                                    }
-                                }
-                            }
-                        }
-                        if !models.is_empty() {
-                            ui.menu_button(tr(lang, "remove"), |ui| {
-                                // two clicks: the first asks, the second removes
-                                let cid = Id::unique("confirm-delete-model");
-                                let pending: Option<String> = ui.data(|d| d.get_temp(cid));
-                                for m in &models {
-                                    let asked = pending.as_deref() == Some(m.as_str());
-                                    let label = if asked {
-                                        format!("{} {m}", tr(lang, "model_delete_confirm"))
-                                    } else {
-                                        m.clone()
-                                    };
-                                    if ui.button(label).clicked() {
-                                        if asked {
-                                            delete_model = Some(m.clone());
-                                            ui.data_mut(|d| d.remove::<String>(cid));
-                                            ui.close();
-                                        } else {
-                                            ui.data_mut(|d| d.insert_temp(cid, m.clone()));
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                    });
-                }
-            } else {
-                match ostate {
-                    OllamaState::Missing => download = text_link(ui, &pal, tr(lang, "ollama_download")).clicked(),
-                    OllamaState::Stopped => launch = text_link(ui, &pal, tr(lang, "ollama_launch")).clicked(),
-                    _ => {}
+        let list = local && can_pick;
+        if list {
+            // one switch per model: on downloads and uses it, off deletes it (after a question)
+            use std::sync::atomic::Ordering;
+            let busy = self.ai.pull.is_some();
+            let pulling = self
+                .ai
+                .pull
+                .as_ref()
+                .map(|j| (j.model.clone(), j.done.load(Ordering::Relaxed), j.total.load(Ordering::Relaxed)));
+            let mut entries: Vec<(String, String, bool)> =
+                models.iter().map(|m| (m.clone(), String::new(), true)).collect();
+            for (tag, size) in &suggestions {
+                if !models.iter().any(|m| m == tag || m.starts_with(&format!("{tag}:"))) {
+                    entries.push((tag.clone(), size.clone(), false));
                 }
             }
-        });
+            let confirm_id = Id::unique("confirm-delete-chat-model");
+            let pending: Option<String> = ui.data(|d| d.get_temp(confirm_id));
+            let mut request: Option<(String, bool, bool)> = None;
+            for (tag, size, installed) in &entries {
+                let fetching = pulling.as_ref().filter(|p| &p.0 == tag);
+                let on = fetching.is_some() || (*installed && *tag == current);
+                let sub = match fetching {
+                    Some((_, d, t)) => {
+                        let pct = (d * 100).checked_div(*t).map_or("…".to_string(), |v| format!("{v}%"));
+                        format!("{} {pct}", tr(lang, "chat_downloading"))
+                    }
+                    None if *installed => tr(lang, "chat_installed").to_string(),
+                    None => size.clone(),
+                };
+                if let Some(now) = model_row(ui, &pal, tag, &sub, None, tr(lang, "chat_model_tip"), on) {
+                    request = Some((tag.clone(), now, *installed));
+                }
+            }
+            if let Some((tag, now_on, installed)) = request {
+                if now_on {
+                    if installed {
+                        model = Some(tag);
+                    } else if !busy {
+                        self.prefs.ai.set_model(tag.clone());
+                        pull_start = Some(tag);
+                    }
+                } else if pulling.as_ref().is_some_and(|p| p.0 == tag) {
+                    if let Some(job) = &self.ai.pull {
+                        job.cancel.store(true, Ordering::Relaxed);
+                    }
+                } else {
+                    ui.data_mut(|d| d.insert_temp(confirm_id, tag));
+                }
+            }
+            if let Some(tag) = pending {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(tr(lang, "chat_delete_ask").replace("{m}", &tag)).size(12.0).color(pal.danger),
+                    );
+                    if text_link(ui, &pal, tr(lang, "delete")).clicked() {
+                        delete_model = Some(tag.clone());
+                        ui.data_mut(|d| d.remove::<String>(confirm_id));
+                    }
+                    if text_link(ui, &pal, tr(lang, "cancel")).clicked() {
+                        ui.data_mut(|d| d.remove::<String>(confirm_id));
+                    }
+                });
+            }
+        }
+        if !list {
+            srow(ui, &pal, tr(lang, "ai_model"), "", None, |ui| {
+                if can_pick {
+                    if !models.is_empty() || local {
+                        model = crate::widgets::model_menu(ui, &pal, &current, &models, |ui| {
+                            if !local {
+                                return;
+                            }
+                            use std::sync::atomic::Ordering;
+                            ui.separator();
+                            let busy = self.ai.pull.is_some();
+                            for (tag, size) in &suggestions {
+                                let (tag, size) = (tag.as_str(), size.as_str());
+                                if models.iter().any(|m| m == tag || m.starts_with(&format!("{tag}:"))) {
+                                    continue;
+                                }
+                                match self.ai.pull.as_ref().filter(|j| j.model == tag) {
+                                    Some(job) => {
+                                        let (d, t) =
+                                            (job.done.load(Ordering::Relaxed), job.total.load(Ordering::Relaxed));
+                                        let pct =
+                                            (d * 100).checked_div(t).map_or("…".to_string(), |v| format!("{v}%"));
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!("{tag} {pct}")).size(13.0).color(pal.text_faint),
+                                            );
+                                            if text_link(ui, &pal, tr(lang, "cancel")).clicked() {
+                                                job.cancel.store(true, Ordering::Relaxed);
+                                            }
+                                        });
+                                    }
+                                    None => {
+                                        let label = format!("\u{2193} {tag}  ({size})");
+                                        if ui.add_enabled(!busy, egui::Button::new(label).frame(false)).clicked() {
+                                            pull_start = Some(tag.to_string());
+                                            ui.close();
+                                        }
+                                    }
+                                }
+                            }
+                            if !models.is_empty() {
+                                ui.menu_button(tr(lang, "remove"), |ui| {
+                                    // two clicks: the first asks, the second removes
+                                    let cid = Id::unique("confirm-delete-model");
+                                    let pending: Option<String> = ui.data(|d| d.get_temp(cid));
+                                    for m in &models {
+                                        let asked = pending.as_deref() == Some(m.as_str());
+                                        let label = if asked {
+                                            format!("{} {m}", tr(lang, "model_delete_confirm"))
+                                        } else {
+                                            m.clone()
+                                        };
+                                        if ui.button(label).clicked() {
+                                            if asked {
+                                                delete_model = Some(m.clone());
+                                                ui.data_mut(|d| d.remove::<String>(cid));
+                                                ui.close();
+                                            } else {
+                                                ui.data_mut(|d| d.insert_temp(cid, m.clone()));
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                    }
+                } else {
+                    match ostate {
+                        OllamaState::Missing => download = text_link(ui, &pal, tr(lang, "ollama_download")).clicked(),
+                        OllamaState::Stopped => launch = text_link(ui, &pal, tr(lang, "ollama_launch")).clicked(),
+                        _ => {}
+                    }
+                }
+            });
+        }
         if local {
             // network lock: closed = the local engine only talks to this Mac; open (red) = any address is allowed
             let open = self.prefs.ai.allow_remote_ollama;
@@ -237,12 +308,11 @@ impl NcApp {
             } else {
                 (tr(lang, "ollama_lock_closed"), tr(lang, "ollama_lock_closed_sub"), None)
             };
-            let mut toggled = false;
-            srow(ui, &pal, title, sub, color, |ui| {
-                let (glyph, col) = if open { ("\u{1F513}", pal.danger) } else { ("\u{1F512}", pal.text_secondary) };
-                let r = ui.add(egui::Button::new(RichText::new(glyph).size(16.0).color(col)).frame(false));
-                toggled = r.on_hover_text(tr(lang, "ollama_lock_tip")).clicked();
+            let mut closed = !open;
+            srow_tip(ui, &pal, title, sub, color, tr(lang, "ollama_lock_tip"), |ui| {
+                crate::widgets::toggle(ui, &pal, &mut closed);
             });
+            let toggled = closed == open;
             if toggled {
                 self.prefs.ai.allow_remote_ollama = !open;
                 if open && !notecraft_ai::is_local_url(&self.prefs.ai.ollama_url) {
@@ -477,16 +547,19 @@ impl NcApp {
             DesktopState::Missing => tr(lang, "mcp_desktop_missing"),
         };
         let can = bin_exists && state != DesktopState::Missing;
-        srow(ui, &pal, tr(lang, "mcp_desktop_title"), desktop_sub, None, |ui| match state {
-            DesktopState::Connected => remove = text_link(ui, &pal, tr(lang, "mcp_desktop_remove")).clicked(),
-            DesktopState::Different => {
-                remove = text_link(ui, &pal, tr(lang, "mcp_desktop_remove")).clicked();
-                add = text_link(ui, &pal, tr(lang, "mcp_desktop_update")).clicked();
-            }
-            _ => {
-                ui.add_enabled_ui(can, |ui| {
-                    add = text_link(ui, &pal, tr(lang, "mcp_connect")).clicked();
-                });
+        let mut desktop_on = matches!(state, DesktopState::Connected | DesktopState::Different);
+        srow(ui, &pal, tr(lang, "mcp_desktop_title"), desktop_sub, None, |ui| {
+            ui.add_enabled_ui(can || desktop_on, |ui| {
+                if toggle(ui, &pal, &mut desktop_on).changed() {
+                    if desktop_on {
+                        add = true;
+                    } else {
+                        remove = true;
+                    }
+                }
+            });
+            if state == DesktopState::Different {
+                add = text_link(ui, &pal, tr(lang, "mcp_desktop_update")).clicked() || add;
             }
         });
         let (mut code_add, mut code_copy) = (false, false);

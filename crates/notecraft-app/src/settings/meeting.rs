@@ -221,14 +221,10 @@ impl NcApp {
             ];
             cycle(ui, &pal, &mut self.prefs.meeting.language, &opts, false);
         });
-        srow_tip(ui, &pal, tr(lang, "meeting_engine"), "", None, tr(lang, "meeting_engine_sub"), |ui| {
-            let opts = [
-                ("auto".to_string(), Glyph::Code("AUTO"), tr(lang, "engine_auto").to_string()),
-                ("whisper".to_string(), Glyph::Code("Whisper"), tr(lang, "engine_whisper").to_string()),
-                ("parakeet".to_string(), Glyph::Code("Parakeet"), tr(lang, "engine_parakeet").to_string()),
-            ];
-            cycle(ui, &pal, &mut self.prefs.meeting.engine, &opts, false);
-        });
+        // the speech engine is chosen by itself: Parakeet for English when it is switched on and no vocabulary is set
+        if self.prefs.meeting.engine != "auto" {
+            self.prefs.meeting.engine = "auto".into();
+        }
         // show a template that exists, not a built-in key left over from before
         self.prefs.meeting.template = self.effective_template();
         srow(ui, &pal, tr(lang, "meeting_template"), "", None, |ui| {
