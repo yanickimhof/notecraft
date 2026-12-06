@@ -297,7 +297,10 @@ impl NcApp {
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let t = Timeouts { connect: std::time::Duration::from_secs(2), total: std::time::Duration::from_secs(5) };
-            let _ = tx.send(notecraft_ai::ollama_models(&url, t));
+            let _ = tx.send(
+                notecraft_ai::ollama_models(&url, t)
+                    .map(|v| v.into_iter().filter(|m| !notecraft_ai::is_embedding_model(m)).collect()),
+            );
         });
         self.ai.models_loading = Some(rx);
     }

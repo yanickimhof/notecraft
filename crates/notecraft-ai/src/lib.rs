@@ -374,6 +374,12 @@ pub fn ollama_installed() -> bool {
     .any(|p| p.exists())
 }
 
+/// True for a model that turns text into vectors and cannot chat, so it is left out of the chat model lists.
+pub fn is_embedding_model(name: &str) -> bool {
+    let n = name.to_lowercase();
+    ["embed", "bge-", "minilm", "e5-", "gte-"].iter().any(|k| n.contains(k))
+}
+
 /// Models installed in Ollama (`GET /api/tags`). Never downloads anything.
 pub fn ollama_models(url: &str, t: Timeouts) -> Result<Vec<String>, AiError> {
     guard_local(url)?;
@@ -856,6 +862,16 @@ fn complete_raw(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embedding_models_are_not_offered_for_chat() {
+        for n in ["bge-m3:latest", "qwen3-embedding:0.6b", "nomic-embed-text"] {
+            assert!(is_embedding_model(n), "{n}");
+        }
+        for n in ["qwen3:8b", "qwen3.5:9b-mlx", "llama3.2"] {
+            assert!(!is_embedding_model(n), "{n}");
+        }
+    }
+
     /// Real Ollama with the default embedding model installed: related text is closer than unrelated text.
     #[test]
     #[ignore = "needs Ollama and qwen3-embedding:0.6b"]
