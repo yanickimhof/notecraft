@@ -3523,6 +3523,7 @@ dependencies = [
  "notecraft-net",
  "objc2 0.6.5",
  "objc2-av-foundation",
+ "ort",
  "parakeet-rs",
  "ureq",
  "whisper-rs",
