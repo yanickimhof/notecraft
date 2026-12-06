@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "chat": [
+    { "tag": "qwen3:4b", "size_gb": 2.5, "min_ram_gb": 8 },
+    { "tag": "qwen3:8b", "size_gb": 5.2, "min_ram_gb": 16 },
+    { "tag": "qwen3.5:9b", "size_gb": 7.6, "min_ram_gb": 16 },
+    { "tag": "qwen3:14b", "size_gb": 9.3, "min_ram_gb": 32 }
+  ],
+  "embeddings": [
+    {
+      "tag": "qwen3-embedding:0.6b",
+      "label": "Qwen3 Embedding 0.6B",
+      "size_gb": 0.64,
+      "query_prefix": "Instruct: Given a search query, retrieve the notes that answer it\nQuery: ",
+      "min_score": 0.3
+    },
+    { "tag": "bge-m3", "label": "BGE-M3", "size_gb": 1.2, "query_prefix": "", "min_score": 0.45 }
+  ]
+}

@@ -33,7 +33,7 @@ pub struct VoicePrint {
     frames: usize,
 }
 
-fn fft(re: &mut [f32], im: &mut [f32]) {
+pub(crate) fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {
@@ -205,9 +205,77 @@ pub fn distance(a: &VoicePrint, b: &VoicePrint) -> f32 {
 pub struct Diarizer {
     speakers: Vec<VoicePrint>,
     last: usize,
+    /// The neural speaker model, when its file is installed: it then does the telling apart.
+    #[cfg(target_os = "macos")]
+    net: Option<crate::speaker_net::SpeakerNet>,
+    /// One vector of length 1 per speaker, with the seconds of speech behind it.
+    #[cfg(target_os = "macos")]
+    centres: Vec<(Vec<f32>, f32)>,
 }
 
+/// Cosine similarity from which two stretches are the same speaker (neural model).
+#[cfg(target_os = "macos")]
+pub const SAME_SPEAKER_COSINE: f32 = 0.5;
+
 impl Diarizer {
+    /// A numberer that uses the neural speaker model when it is installed and loads, the built-in voice
+    /// print otherwise.
+    pub fn new() -> Diarizer {
+        #[allow(unused_mut)]
+        let mut d = Diarizer::default();
+        #[cfg(target_os = "macos")]
+        if crate::models::speaker_installed() {
+            d.net = crate::speaker_net::SpeakerNet::load(&crate::models::speaker_path()).ok();
+        }
+        d
+    }
+
+    /// True when the neural model does the work.
+    pub fn is_neural(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.net.is_some()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// The speaker of a stretch of speech given as samples (16 kHz mono).
+    pub fn assign_audio(&mut self, samples: &[f32]) -> usize {
+        #[cfg(target_os = "macos")]
+        if let Some(net) = self.net.as_mut() {
+            // too short to tell (a "yes", a "hm"): whoever spoke before
+            let Some(v) = net.embed(samples) else { return self.last };
+            let secs = samples.len() as f32 / SAMPLE_RATE as f32;
+            let best = self
+                .centres
+                .iter()
+                .enumerate()
+                .map(|(i, (c, _))| (i, crate::speaker_net::cosine(c, &v)))
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            let id = match best {
+                Some((i, s)) if s >= SAME_SPEAKER_COSINE || self.centres.len() >= MAX_SPEAKERS => {
+                    let (c, w) = &mut self.centres[i];
+                    let mut merged: Vec<f32> = c.iter().zip(&v).map(|(a, b)| a * *w + b * secs).collect();
+                    let n = merged.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+                    merged.iter_mut().for_each(|x| *x /= n);
+                    *c = merged;
+                    *w += secs;
+                    i
+                }
+                _ => {
+                    self.centres.push((v, secs));
+                    self.centres.len() - 1
+                }
+            };
+            self.last = id;
+            return id;
+        }
+        self.assign(voice_print(samples))
+    }
+
     /// The speaker of a stretch of speech. A stretch too short to tell goes to whoever spoke last.
     pub fn assign(&mut self, print: Option<VoicePrint>) -> usize {
         let Some(p) = print else { return self.last };

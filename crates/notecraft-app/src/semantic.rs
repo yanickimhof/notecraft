@@ -5,6 +5,7 @@
 use crate::app::NcApp;
 use crate::i18n::tr;
 use eframe::egui::{self, RichText, Ui};
+use notecraft_ai::catalog::{Catalog, EmbModel};
 use notecraft_ai::{AiError, Timeouts, EMBEDDING_MODELS};
 use notecraft_core::semantic::Pending;
 use notecraft_core::workspace::SearchResult;
@@ -65,10 +66,25 @@ pub struct SemanticState {
     query_rx: Option<Receiver<Result<Vec<f32>, String>>>,
     found_for: String,
     found: Vec<SearchResult>,
+    /// The models offered: the list built into the app, plus what the project's catalog adds.
+    pub catalog: Catalog,
+    catalog_loaded: bool,
+    catalog_asked: bool,
+    catalog_rx: Option<Receiver<Option<Catalog>>>,
 }
 
-fn model_info(tag: &str) -> &'static notecraft_ai::EmbeddingModel {
-    EMBEDDING_MODELS.iter().find(|m| m.tag == tag).unwrap_or(&EMBEDDING_MODELS[0])
+/// Memory of this Mac in GB (8 when it cannot be read).
+pub fn mac_ram_gb() -> u32 {
+    static RAM: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *RAM.get_or_init(|| {
+        std::process::Command::new("sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .map_or(8, |b| (b / 1_073_741_824) as u32)
+    })
 }
 
 fn has_model(list: &[String], tag: &str) -> bool {
@@ -77,6 +93,49 @@ fn has_model(list: &[String], tag: &str) -> bool {
 }
 
 impl NcApp {
+    fn model_info(&self, tag: &str) -> EmbModel {
+        let fallback = Catalog::default();
+        self.semantic
+            .catalog
+            .embedding(tag)
+            .or_else(|| fallback.embedding(tag))
+            .or_else(|| fallback.embeddings.first())
+            .cloned()
+            .expect("the built-in list is not empty")
+    }
+
+    /// Loads the list kept from the last launch, then asks the project's catalog once per launch (same
+    /// switch as the update check, never in lockdown).
+    fn poll_catalog(&mut self, ctx: &egui::Context) {
+        if !self.semantic.catalog_loaded {
+            self.semantic.catalog_loaded = true;
+            self.semantic.catalog = notecraft_ai::catalog::load_cached();
+        }
+        if let Some(rx) = &self.semantic.catalog_rx {
+            match rx.try_recv() {
+                Ok(found) => {
+                    self.semantic.catalog_rx = None;
+                    if let Some(c) = found {
+                        self.semantic.catalog = c;
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(500)),
+                Err(_) => self.semantic.catalog_rx = None,
+            }
+        } else if !self.semantic.catalog_asked
+            && self.prefs.check_updates
+            && (self.prefs.onboarded || self.prefs.last_workspace.is_some())
+            && !notecraft_net::lockdown()
+        {
+            self.semantic.catalog_asked = true;
+            let (tx, rx) = channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(notecraft_ai::catalog::refresh());
+            });
+            self.semantic.catalog_rx = Some(rx);
+        }
+    }
+
     fn semantic_ready(&self) -> bool {
         self.prefs.semantic.enabled
             && self.ws.is_some()
@@ -133,6 +192,7 @@ impl NcApp {
 
     /// Called every frame: keeps the vectors up to date in the background, a few notes at a time.
     pub fn poll_semantic(&mut self, ctx: &egui::Context) {
+        self.poll_catalog(ctx);
         if let Some(rx) = &self.semantic.models_rx {
             if let Ok(r) = rx.try_recv() {
                 self.semantic.models_rx = None;
@@ -245,13 +305,15 @@ impl NcApp {
             self.semantic.typed_at = Some(Instant::now());
         }
         let model = self.prefs.semantic.model.clone();
+        let info = self.model_info(&model);
         if let Some(rx) = &self.semantic.query_rx {
             match rx.try_recv() {
                 Ok(Ok(v)) => {
                     self.semantic.query_rx = None;
                     let v = notecraft_core::semantic::normalize(v);
+                    let min_score = info.min_score;
                     if let Some(ws) = &self.ws {
-                        self.semantic.found = ws.semantic_search(&model, &v, 12, model_info(&model).min_score);
+                        self.semantic.found = ws.semantic_search(&model, &v, 12, min_score);
                     }
                     self.semantic.found_for = std::mem::take(&mut self.semantic.asked);
                 }
@@ -268,7 +330,7 @@ impl NcApp {
         if self.semantic.query_rx.is_none() && self.semantic.found_for != q && self.semantic.asked != q {
             if pause_over {
                 self.semantic.asked = q.to_string();
-                let text = format!("{}{q}", model_info(&model).query_prefix);
+                let text = format!("{}{q}", info.query_prefix);
                 let url = self.prefs.ai.ollama_url.clone();
                 let (tx, rx) = channel();
                 std::thread::spawn(move || {
@@ -300,7 +362,11 @@ impl NcApp {
             ui.add_space(10.0);
             ui.label(RichText::new(tr(lang, "semantic_title")).size(18.0).color(pal.text));
         });
-        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(10.0);
+            ui.label(RichText::new(tr(lang, "semantic_what")).size(12.0).color(pal.text_faint));
+        });
+        ui.add_space(2.0);
         let model = self.prefs.semantic.model.clone();
         let sub = if !self.prefs.semantic.enabled {
             tr(lang, "semantic_off").to_string()
@@ -340,16 +406,22 @@ impl NcApp {
         }
         let installed = self.semantic.installed.clone().unwrap_or_default();
         let busy = self.semantic.pull.is_some();
-        let mut start: Option<&'static str> = None;
-        let mut choose: Option<&'static str> = None;
-        for m in EMBEDDING_MODELS {
-            let here = has_model(&installed, m.tag);
+        let mut start: Option<String> = None;
+        let mut choose: Option<String> = None;
+        for m in self.semantic.catalog.embeddings.clone() {
+            let here = has_model(&installed, &m.tag);
             let chosen = self.prefs.semantic.model == m.tag;
-            let sub = format!("{:.1} GB", m.size_gb);
-            srow(ui, &pal, m.label, &sub, None, |ui| {
+            let what = match m.tag.as_str() {
+                "qwen3-embedding:0.6b" => tr(lang, "emb_qwen"),
+                "bge-m3" => tr(lang, "emb_bge"),
+                _ => "",
+            };
+            let sub =
+                if what.is_empty() { format!("{:.1} GB", m.size_gb) } else { format!("{what} · {:.1} GB", m.size_gb) };
+            srow(ui, &pal, &m.label, &sub, None, |ui| {
                 if here {
                     if icon_choice(ui, &pal, Glyph::Check, chosen, tr(lang, "choose")).clicked() && !chosen {
-                        choose = Some(m.tag);
+                        choose = Some(m.tag.clone());
                     }
                 } else if icon_action(
                     ui,
@@ -361,16 +433,16 @@ impl NcApp {
                 .clicked()
                     && !busy
                 {
-                    start = Some(m.tag);
+                    start = Some(m.tag.clone());
                 }
             });
         }
         if let Some(t) = choose {
-            self.semantic_choose(t);
+            self.semantic_choose(&t);
         }
         if let Some(t) = start {
-            self.semantic_choose(t);
-            self.semantic_start_pull(t);
+            self.semantic_choose(&t);
+            self.semantic_start_pull(&t);
         }
         if let Some(job) = &self.semantic.pull {
             let (d, t) = (job.done.load(Ordering::Relaxed), job.total.load(Ordering::Relaxed));

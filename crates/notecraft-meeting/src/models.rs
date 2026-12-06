@@ -221,6 +221,40 @@ pub fn parakeet_download(mut progress: impl FnMut(u64, u64) -> bool) -> Result<(
     Ok(())
 }
 
+// ---- Speaker model (WeSpeaker ResNet34, CC BY 4.0): tells voices apart better than the built-in voice print.
+
+/// Fixed revision of the model repository, so what is downloaded is what was reviewed.
+const SPEAKER_URL: &str = "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/f0c48c298fd835726c27956a5d617bad7115627e/voxceleb_resnet34_LM.onnx";
+pub const SPEAKER_FILE: &str = "voxceleb_resnet34_LM.onnx";
+pub const SPEAKER_BYTES: u64 = 26_530_309;
+/// Approximate download size in megabytes.
+pub const SPEAKER_MB: u32 = 27;
+
+pub fn speaker_dir() -> PathBuf {
+    app_data().join("speaker")
+}
+
+pub fn speaker_path() -> PathBuf {
+    speaker_dir().join(SPEAKER_FILE)
+}
+
+pub fn speaker_installed() -> bool {
+    std::fs::metadata(speaker_path()).is_ok_and(|m| m.len() == SPEAKER_BYTES)
+}
+
+pub fn speaker_delete() -> std::io::Result<()> {
+    match fs::remove_dir_all(speaker_dir()) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Downloads the speaker model. `progress(done, total)` returns false to cancel.
+pub fn speaker_download(mut progress: impl FnMut(u64, u64) -> bool) -> Result<(), String> {
+    fs::create_dir_all(speaker_dir()).map_err(|e| e.to_string())?;
+    fetch(SPEAKER_URL, &speaker_path(), SPEAKER_BYTES, &mut progress)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -75,6 +75,8 @@ pub enum MeetingAction {
     DownloadModel,
     /// Download the Parakeet engine (several files, about 670 MB).
     DownloadParakeet,
+    /// Download the speaker model (about 27 MB).
+    DownloadSpeaker,
     CancelDownload,
     /// Write (or rewrite) the notes of the meeting block from its transcript.
     Notes(u64),
@@ -486,6 +488,7 @@ impl NcApp {
             }
             MeetingAction::DownloadModel => self.start_model_download(),
             MeetingAction::DownloadParakeet => self.start_parakeet_download(),
+            MeetingAction::DownloadSpeaker => self.start_speaker_download(),
             MeetingAction::CancelDownload => {
                 self.meeting.start_after = None;
                 if let Some(d) = &self.meeting.download {
@@ -528,6 +531,25 @@ impl NcApp {
             let _ = tx.send(r);
         });
         self.meeting.download = Some(DownloadJob { label: model.label.to_string(), done, total, cancel, rx });
+    }
+
+    fn start_speaker_download(&mut self) {
+        if self.meeting.download.is_some() {
+            return;
+        }
+        let (done, total, cancel) =
+            (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+        let (d2, t2, c2) = (done.clone(), total.clone(), cancel.clone());
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let r = models::speaker_download(|d, t| {
+                d2.store(d, Ordering::Relaxed);
+                t2.store(t, Ordering::Relaxed);
+                !c2.load(Ordering::Relaxed)
+            });
+            let _ = tx.send(r);
+        });
+        self.meeting.download = Some(DownloadJob { label: "Speakers".to_string(), done, total, cancel, rx });
     }
 
     fn start_parakeet_download(&mut self) {

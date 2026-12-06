@@ -11,9 +11,27 @@ impl NcApp {
         let lang = self.prefs.lang;
         let downloading = self.meeting_view().download.is_some();
         let faint = Some(pal.text_faint);
+        let group = |ui: &mut Ui, title: &str, what: &str| {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(RichText::new(title).size(15.0).color(pal.text));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(10.0);
+                ui.label(RichText::new(what).size(12.0).color(pal.text_faint));
+            });
+            ui.add_space(2.0);
+        };
+        group(ui, tr(lang, "grp_transcribe"), tr(lang, "grp_transcribe_what"));
         for m in MODELS.iter() {
             let chosen = self.prefs.meeting.model == m.id;
-            let sub = format!("{}, {} MB", tr(lang, &format!("model_{}", m.note)), m.size_mb);
+            let size = if m.size_mb >= 1000 {
+                format!("{:.1} GB", f32::from(u16::try_from(m.size_mb / 100).unwrap_or(0)) / 10.0)
+            } else {
+                format!("{} MB", m.size_mb)
+            };
+            let sub = format!("{} · {size}", tr(lang, &format!("model_{}", m.note)));
             let installed = m.installed();
             srow(ui, &pal, m.label, &sub, None, |ui| {
                 if installed {
@@ -41,7 +59,7 @@ impl NcApp {
         {
             use notecraft_meeting::models::{parakeet_delete, parakeet_installed, PARAKEET_MB};
             let installed = parakeet_installed();
-            let sub = format!("{}, {PARAKEET_MB} MB", tr(lang, "parakeet_short"));
+            let sub = format!("{} · {PARAKEET_MB} MB", tr(lang, "parakeet_short"));
             srow_tip(ui, &pal, "Parakeet", &sub, None, tr(lang, "parakeet_note"), |ui| {
                 if installed {
                     if icon_action(ui, &pal, Glyph::Trash, tr(lang, "delete"), None).clicked() {
@@ -58,6 +76,31 @@ impl NcApp {
                     && !downloading
                 {
                     self.meeting_action(crate::meeting::MeetingAction::DownloadParakeet);
+                }
+            });
+        }
+        group(ui, tr(lang, "grp_speakers"), tr(lang, "grp_speakers_what"));
+        #[cfg(target_os = "macos")]
+        {
+            use notecraft_meeting::models::{speaker_delete, speaker_installed, SPEAKER_MB};
+            let installed = speaker_installed();
+            let sub = format!("{} · {SPEAKER_MB} MB", tr(lang, "speaker_short"));
+            srow_tip(ui, &pal, tr(lang, "speaker_title"), &sub, None, tr(lang, "speaker_note"), |ui| {
+                if installed {
+                    if icon_action(ui, &pal, Glyph::Trash, tr(lang, "delete"), None).clicked() {
+                        let _ = speaker_delete();
+                    }
+                } else if icon_action(
+                    ui,
+                    &pal,
+                    Glyph::Download,
+                    tr(lang, "meeting_download"),
+                    faint.filter(|_| downloading),
+                )
+                .clicked()
+                    && !downloading
+                {
+                    self.meeting_action(crate::meeting::MeetingAction::DownloadSpeaker);
                 }
             });
         }

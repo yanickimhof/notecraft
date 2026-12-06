@@ -10,6 +10,8 @@ New features by version. Bug fixes are not itemised.
 - Export a page with its sub-pages
 - Full precision speech models for the most faithful transcripts
 - Search by meaning in the quick finder, with a local embedding model (optional)
+- Neural speaker recognition for meetings (optional)
+- A clearer models page: what each model is for and what it needs
 
 ## 0.6.0 (2026-11-29)
 

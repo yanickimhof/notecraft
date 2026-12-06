@@ -6,6 +6,8 @@ pub mod chunker;
 pub mod diarize;
 pub mod models;
 pub mod permission;
+#[cfg(target_os = "macos")]
+pub mod speaker_net;
 pub mod transcribe;
 
 pub use audio::{input_devices, Recorder, Source};

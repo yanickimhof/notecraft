@@ -10,6 +10,7 @@
 //!
 //! Results are always returned as drafts; the app asks before applying them.
 
+pub mod catalog;
 pub mod keychain;
 pub mod pipeline;
 pub mod prompts;

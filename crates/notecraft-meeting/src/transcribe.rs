@@ -156,8 +156,7 @@ fn remote_runs_timed(
 ) -> Vec<(usize, String)> {
     let mut runs: Vec<(usize, usize, String)> = Vec::new();
     for (text, from, to) in segments {
-        let print = crate::diarize::voice_print(&samples[(*from).min(*to)..*to]);
-        let id = diarizer.assign(print);
+        let id = diarizer.assign_audio(&samples[(*from).min(*to)..*to]);
         match runs.last_mut() {
             Some((last, _, t)) if *last == id => {
                 t.push(' ');
@@ -336,7 +335,7 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
     let _ = etx.send(Event::Ready);
     // In auto mode the language is detected on the first clear speech, then kept for the whole meeting,
     // so a short or noisy chunk cannot flip a French meeting into English.
-    let mut diarizer = crate::diarize::Diarizer::default();
+    let mut diarizer = crate::diarize::Diarizer::new();
     let mut locked: Option<String> = (language != "auto").then(|| language.to_string());
     // Parakeet is loaded only when it is first needed (loading takes a couple of seconds and a lot of memory).
     let mut parakeet: Option<parakeet_rs::ParakeetTDT> = None;

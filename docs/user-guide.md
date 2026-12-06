@@ -91,12 +91,15 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 **Speakers**
 - They are told apart by their voices (**Speaker 1**, **Speaker 2**, and **Me** for your microphone), on your Mac. Similar voices or very short replies can be mixed up.
 - Meetings in a room are handled too: see the **Tell the voices apart** setting.
+- With the optional **Speaker model** (27 MB) downloaded in the settings, voices are told apart by a neural model, which is much more reliable than the built-in method.
 - Click a speaker under the card to type the real name. Giving two speakers the same name merges them.
 
 **Settings, Meetings**
 - **Vocabulary**: names and jargon, so they are spelled right.
-- **Model**: Base, Small or Large v3 Turbo (Whisper).
+- **Model**: Base, Small or Large v3 Turbo (Whisper), or the full precision Large v3 Turbo and Large v3 for the most faithful transcripts (1.6 and 3.1 GB, 16 GB of memory or more).
 - **Parakeet** (optional, about 670 MB): much faster, 25 languages, but ignores the vocabulary.
+
+**Search by meaning** (optional, settings next to the meeting options): the quick finder also offers the notes closest in meaning to what you type, even when the words differ. It needs Ollama and an embedding model (0.6 to 1.2 GB), downloaded when you click. The vectors stay in the search index on your Mac.
 
 **Templates**: pages of the **Transcription templates** section. Their text is the instruction given to the AI. Add or edit them freely.
 

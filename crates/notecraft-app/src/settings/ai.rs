@@ -149,6 +149,14 @@ impl NcApp {
         let local = provider.is_none();
         let can_pick = ready || (local && matches!(ostate, OllamaState::NoModel));
         let mut pull_start: Option<String> = None;
+        // models that suit this Mac, from the built-in list and the project's catalog
+        let suggestions: Vec<(String, String)> = self
+            .semantic
+            .catalog
+            .chat_for(crate::semantic::mac_ram_gb())
+            .into_iter()
+            .map(|m| (m.tag.clone(), format!("{:.1} GB", m.size_gb)))
+            .collect();
         let mut delete_model: Option<String> = None;
         srow(ui, &pal, tr(lang, "ai_model"), "", None, |ui| {
             if can_pick {
@@ -160,12 +168,8 @@ impl NcApp {
                         use std::sync::atomic::Ordering;
                         ui.separator();
                         let busy = self.ai.pull.is_some();
-                        for (tag, size) in [
-                            ("qwen2.5:7b", "4.7 GB"),
-                            ("llama3.2", "2 GB"),
-                            ("qwen2.5:3b", "1.9 GB"),
-                            ("qwen2.5:1.5b", "1 GB"),
-                        ] {
+                        for (tag, size) in &suggestions {
+                            let (tag, size) = (tag.as_str(), size.as_str());
                             if models.iter().any(|m| m == tag || m.starts_with(&format!("{tag}:"))) {
                                 continue;
                             }
