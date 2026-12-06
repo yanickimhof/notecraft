@@ -504,6 +504,15 @@ fn chevron_right(p: &egui::Painter, c: egui::Pos2, color: Color32) {
     p.line_segment([c + Vec2::new(2.0, 0.0), c + Vec2::new(-1.5, 3.5)], s);
 }
 
+/// A short explanation under a settings row: what the choice is for, in a few plain words.
+pub fn row_note(ui: &mut Ui, pal: &Palette, text: &str, color: Option<Color32>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        ui.label(RichText::new(text).size(11.5).color(color.unwrap_or(pal.text_faint)));
+    });
+    ui.add_space(4.0);
+}
+
 /// One line of the settings page: title (and a small grey line under it) on the left, a control on
 /// the right, a soft background under the pointer.
 pub fn srow(

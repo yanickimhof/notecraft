@@ -11,7 +11,7 @@ New features by version. Bug fixes are not itemised.
 - Full precision speech models for the most faithful transcripts
 - Search by meaning in the quick finder, with a local embedding model (optional)
 - Neural speaker recognition for meetings (optional)
-- A clearer models page: what each model is for and what it needs, and a visible message when the network lockdown blocks a download
+- A clearer models page: what each model is for, which one suits this Mac, and a visible message when the network lockdown blocks a download
 
 ## 0.6.0 (2026-11-29)
 

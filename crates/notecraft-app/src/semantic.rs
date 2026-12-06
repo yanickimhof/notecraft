@@ -418,6 +418,13 @@ impl NcApp {
             };
             let sub =
                 if what.is_empty() { format!("{:.1} GB", m.size_gb) } else { format!("{what} · {:.1} GB", m.size_gb) };
+            let (use_key, need) = match m.tag.as_str() {
+                "bge-m3" => ("use_emb_bge", 8),
+                _ => ("use_emb_qwen", 4),
+            };
+            let ram = mac_ram_gb();
+            let rec = m.tag == if ram < 16 { "qwen3-embedding:0.6b" } else { "bge-m3" };
+            let heavy = ram > 0 && ram < need;
             srow(ui, &pal, &m.label, &sub, None, |ui| {
                 if here {
                     if icon_choice(ui, &pal, Glyph::Check, chosen, tr(lang, "choose")).clicked() && !chosen {
@@ -436,6 +443,30 @@ impl NcApp {
                     start = Some(m.tag.clone());
                 }
             });
+            let mut text = String::new();
+            if rec {
+                text.push_str(tr(lang, "rec_badge"));
+                text.push(' ');
+            }
+            if heavy {
+                text.push_str(
+                    &tr(lang, "heavy_badge").replace("{need}", &need.to_string()).replace("{have}", &ram.to_string()),
+                );
+                text.push(' ');
+            }
+            text.push_str(tr(lang, use_key));
+            crate::widgets::row_note(
+                ui,
+                &pal,
+                &text,
+                if heavy {
+                    Some(pal.danger)
+                } else if rec {
+                    Some(pal.text)
+                } else {
+                    None
+                },
+            );
         }
         if let Some(t) = choose {
             self.semantic_choose(&t);

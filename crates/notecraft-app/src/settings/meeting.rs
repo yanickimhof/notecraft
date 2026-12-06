@@ -5,7 +5,7 @@ use super::*;
 impl NcApp {
     /// Speech model, language and note template for `/meeting` blocks: icons for choices, one line each.
     pub(super) fn meeting_card(&mut self, ui: &mut Ui) {
-        use crate::widgets::{cycle, icon_action, icon_choice, srow, srow_tip, Glyph};
+        use crate::widgets::{cycle, icon_action, icon_choice, row_note, srow, srow_tip, Glyph};
         use notecraft_meeting::MODELS;
         let pal = self.pal;
         let lang = self.prefs.lang;
@@ -30,6 +30,32 @@ impl NcApp {
                 ui.label(RichText::new(tr(lang, "models_locked")).size(12.0).color(pal.danger));
             });
         }
+        let ram = crate::semantic::mac_ram_gb();
+        let recommended = if ram < 12 { "small" } else { "turbo-f16" };
+        // the note under a row: the badge for this Mac, then what the model is for
+        let note = |ui: &mut Ui, key: &str, need: u32, rec: bool| {
+            let heavy = ram > 0 && ram < need;
+            let mut text = String::new();
+            if rec {
+                text.push_str(tr(lang, "rec_badge"));
+                text.push(' ');
+            }
+            if heavy {
+                text.push_str(
+                    &tr(lang, "heavy_badge").replace("{need}", &need.to_string()).replace("{have}", &ram.to_string()),
+                );
+                text.push(' ');
+            }
+            text.push_str(tr(lang, key));
+            let color = if heavy {
+                Some(pal.danger)
+            } else if rec {
+                Some(pal.text)
+            } else {
+                None
+            };
+            row_note(ui, &pal, &text, color);
+        };
         group(ui, tr(lang, "grp_transcribe"), tr(lang, "grp_transcribe_what"));
         for m in MODELS.iter() {
             let chosen = self.prefs.meeting.model == m.id;
@@ -62,6 +88,14 @@ impl NcApp {
                     self.meeting_action(crate::meeting::MeetingAction::DownloadModel);
                 }
             });
+            let need = if m.note.starts_with("full") {
+                16
+            } else if m.note == "fast_light" {
+                0
+            } else {
+                8
+            };
+            note(ui, &format!("use_{}", m.note), need, m.id == recommended);
         }
         {
             use notecraft_meeting::models::{parakeet_delete, parakeet_installed, PARAKEET_MB};
@@ -85,6 +119,7 @@ impl NcApp {
                     self.meeting_action(crate::meeting::MeetingAction::DownloadParakeet);
                 }
             });
+            note(ui, "use_parakeet", 8, false);
         }
         group(ui, tr(lang, "grp_speakers"), tr(lang, "grp_speakers_what"));
         #[cfg(target_os = "macos")]
@@ -110,6 +145,7 @@ impl NcApp {
                     self.meeting_action(crate::meeting::MeetingAction::DownloadSpeaker);
                 }
             });
+            note(ui, "use_speaker", 0, false);
         }
         if let Some((name, frac)) = self.meeting_view().download {
             ui.add_space(4.0);
