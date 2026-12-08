@@ -216,6 +216,28 @@ pub(super) fn meeting_card(
                             if text_link(ui, pal, l).clicked() {
                                 act = Some(crate::meeting::MeetingAction::Notes(bid));
                             }
+                            // who wrote the notes, and the same notes by the other kind of engine
+                            if let Some((mode, engine)) =
+                                crate::meeting::notes_author(&blocks[i].key).filter(|_| has_notes)
+                            {
+                                let local = mode == "local";
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} {} · {engine}",
+                                        tr(lang, "meeting_notes_by"),
+                                        tr(lang, if local { "meeting_mode_local" } else { "meeting_mode_cloud" })
+                                    ))
+                                    .size(11.5)
+                                    .color(pal.text_faint),
+                                );
+                                let other = if local { "meeting_rewrite_cloud" } else { "meeting_rewrite_local" };
+                                if text_link(ui, pal, tr(lang, other)).clicked() {
+                                    act = Some(crate::meeting::MeetingAction::NotesWith(
+                                        bid,
+                                        if local { "cloud" } else { "local" }.to_string(),
+                                    ));
+                                }
+                            }
                         }
                         if has_trace {
                             ui.add_space(6.0);
@@ -300,6 +322,23 @@ pub(super) fn meeting_card(
                                 }
                             }
                         });
+                        // real names guessed from the transcript ("I'm Thomas"), each confirmed with a click
+                        let guesses = crate::meeting::name_suggestions(blocks, bid, j);
+                        if !guesses.is_empty() && editing.is_none() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.label(RichText::new(tr(lang, "meeting_suggest")).size(12.0).color(pal.text_faint));
+                                for (who, name) in guesses {
+                                    let chip = egui::Button::new(
+                                        RichText::new(format!("{who} \u{2192} {name}")).size(12.5).color(pal.accent),
+                                    )
+                                    .stroke(egui::Stroke::NONE);
+                                    if ui.add(chip).on_hover_text(tr(lang, "meeting_suggest_hint")).clicked() {
+                                        act = Some(crate::meeting::MeetingAction::RenameSpeaker(bid, who, name));
+                                    }
+                                }
+                            });
+                        }
                         ui.ctx().data_mut(|d| match editing {
                             Some(e) => {
                                 d.insert_temp(sid, e);

@@ -12,6 +12,10 @@ New features by version. Bug fixes are not itemised.
 - Meetings: in automatic mode the language is checked on every piece, only between French and English, and changes only when the new one clearly wins (no more English or Korean lines in a French meeting)
 - Meetings: fewer invented lines on silence (video subtitle phrases, doubtful short words), the end of the previous sentence and the names written on the page above the meeting are given to the speech engine
 - Meetings: names of your vocabulary are put right after transcription, for both engines, so Parakeet (once downloaded) is used for French and English too
+- Meetings: the notes go through the same steps and checks with a cloud AI as with a local one; times that do not exist in the transcript and doubtful lines are marked "(uncertain)"
+- Meetings: the card shows who wrote the notes (on this Mac or cloud) and can rewrite them with the other one
+- Meetings: names heard in the meeting ("I'm Thomas") are suggested for numbered speakers, one click to accept
+- Meetings: notes by the AI can be switched off (transcript only, no AI at all)
 
 ## 0.7.1 (2026-12-08)
 

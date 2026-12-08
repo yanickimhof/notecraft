@@ -266,9 +266,14 @@ impl NcApp {
                     .desired_width(f32::INFINITY),
             );
         }
-        srow(ui, &pal, tr(lang, "meeting_auto_notes"), "", None, |ui| {
-            toggle(ui, &pal, &mut self.prefs.meeting.auto_notes);
+        srow_tip(ui, &pal, tr(lang, "meeting_notes_ai"), "", None, tr(lang, "meeting_notes_ai_hint"), |ui| {
+            toggle(ui, &pal, &mut self.prefs.meeting.notes_ai);
         });
+        if self.prefs.meeting.notes_ai {
+            srow(ui, &pal, tr(lang, "meeting_auto_notes"), "", None, |ui| {
+                toggle(ui, &pal, &mut self.prefs.meeting.auto_notes);
+            });
+        }
         srow_tip(ui, &pal, tr(lang, "meeting_keep_audio"), "", None, tr(lang, "meeting_keep_audio_hint"), |ui| {
             toggle(ui, &pal, &mut self.prefs.meeting.keep_audio);
         });

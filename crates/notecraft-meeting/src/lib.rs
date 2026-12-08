@@ -5,6 +5,7 @@ pub mod audio;
 pub mod chunker;
 pub mod diarize;
 pub mod models;
+pub mod names;
 pub mod permission;
 pub mod replay;
 #[cfg(target_os = "macos")]

@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Below this size the transcript is read in one go: parts would only lose context.
 pub const SINGLE_PASS_CHARS: usize = 12_000;
+/// A cloud model (Claude, ChatGPT, Grok) reads up to this much in one go (about 100,000 tokens).
+pub const CLOUD_SINGLE_PASS_CHARS: usize = 350_000;
 /// Size of one part (characters, about 2,500 tokens).
 pub const PART_CHARS: usize = 7_000;
 /// How much of the previous part is repeated at the start of the next one.
@@ -73,6 +75,18 @@ type Llm<'a> = &'a dyn Fn(&Prompt) -> Result<String, AiError>;
 
 /// Writes the notes. See the module documentation.
 pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<NotesOutput, AiError> {
+    write_notes_with(llm, req, progress, SINGLE_PASS_CHARS)
+}
+
+/// Like `write_notes`, reading the transcript in one go up to `single_pass` characters: `SINGLE_PASS_CHARS`
+/// for a local model, `CLOUD_SINGLE_PASS_CHARS` for a cloud one. The same checks run on the result
+/// whatever the model: names and numbers not in the transcript, and times that do not exist.
+pub fn write_notes_with(
+    llm: Llm,
+    req: &NotesRequest,
+    progress: &Progress,
+    single_pass: usize,
+) -> Result<NotesOutput, AiError> {
     // the template's own title is not part of the notes
     let structure: String = req.structure.lines().filter(|l| !l.starts_with("# ")).collect::<Vec<_>>().join("\n");
     let req = &NotesRequest { structure: &structure, ..*req };
@@ -80,13 +94,14 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     let cleaned = segments.join("\n");
     let speakers = speaker_names(&segments);
 
-    if cleaned.chars().count() <= SINGLE_PASS_CHARS {
+    if cleaned.chars().count() <= single_pass {
         progress.set_total(1);
         let md = crate::clean_answer(&llm(&single_pass_prompt(req, &cleaned, &speakers))?);
         let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
         progress.advance();
         let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
-        return Ok(NotesOutput { markdown, flagged, parts: 1 });
+        let (markdown, wrong_times) = flag_times(&markdown, req.transcript);
+        return Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: 1 });
     }
 
     let parts = split_parts(&segments, PART_CHARS, PART_OVERLAP);
@@ -127,7 +142,8 @@ pub fn write_notes(llm: Llm, req: &NotesRequest, progress: &Progress) -> Result<
     let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
-    Ok(NotesOutput { markdown, flagged, parts: parts.len() })
+    let (markdown, wrong_times) = flag_times(&markdown, req.transcript);
+    Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: parts.len() })
 }
 
 /// Set NOTECRAFT_DEBUG_NOTES to print what the model answered at each step (to stderr).
@@ -949,6 +965,53 @@ pub fn flag_unsupported(notes: &str, transcript: &str, allowed: &str) -> (String
     (s, flagged)
 }
 
+/// Seconds of every "[mm:ss]" or "[h:mm:ss]" in a text.
+pub fn times_in(text: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(']') else { break };
+        let parts: Vec<&str> = after[..close].split(':').collect();
+        let ok = (parts.len() == 2 || parts.len() == 3)
+            && parts.iter().all(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()));
+        if ok {
+            out.push(parts.iter().fold(0u32, |acc, p| acc * 60 + p.parse::<u32>().unwrap_or(0)));
+        }
+        rest = &after[close + 1..];
+    }
+    out
+}
+
+/// How far a time in the notes may be from a line of the transcript (lines start where a piece starts, and
+/// a piece lasts up to 25 seconds).
+const TIME_SLACK: u32 = 30;
+
+/// Marks "(?)" on every line of the notes citing a time that no line of the transcript is near. Returns the
+/// notes and how many lines were marked. A transcript without times leaves the notes as they are.
+pub fn flag_times(notes: &str, transcript: &str) -> (String, usize) {
+    let known = times_in(transcript);
+    if known.is_empty() {
+        return (notes.to_string(), 0);
+    }
+    let mut flagged = 0;
+    let mut out: Vec<String> = Vec::new();
+    for line in notes.lines() {
+        let wrong = times_in(line).iter().any(|t| !known.iter().any(|k| k.abs_diff(*t) <= TIME_SLACK));
+        if wrong && !line.contains("(?)") {
+            flagged += 1;
+            out.push(format!("{} (?)", line.trim_end()));
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    let mut s = out.join("\n");
+    if notes.ends_with('\n') {
+        s.push('\n');
+    }
+    (s, flagged)
+}
+
 fn has_unknown_name(line: &str, known: &HashSet<String>) -> bool {
     // text after markup, split in words keeping where a sentence starts
     let mut start = true;
@@ -1300,5 +1363,16 @@ Alice : second part",
         };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert_eq!((out.parts, *calls.borrow()), (1, 1));
+    }
+
+    #[test]
+    fn times_that_no_line_of_the_transcript_is_near_are_marked() {
+        assert_eq!(times_in("a [12:31] b [1:02:03] c [x:1] [123:4]"), vec![751, 3723]);
+        let transcript = "[00:00] Me : bonjour\n[12:20] Speaker 1 : on valide\n";
+        let notes = "## Décisions\n- On valide [12:31]\n- Budget voté [45:00]\n- Sans heure\n";
+        let (out, n) = flag_times(notes, transcript);
+        assert_eq!(n, 1);
+        assert!(out.contains("On valide [12:31]\n") && out.contains("Budget voté [45:00] (?)"), "{out}");
+        assert_eq!(flag_times(notes, "no times here").1, 0);
     }
 }

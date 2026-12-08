@@ -52,6 +52,8 @@ pub struct MeetingPrefs {
     pub room_voices: bool,
     /// Keep the audio of each meeting on this Mac for `AUDIO_DAYS` days, to check it or transcribe it again.
     pub keep_audio: bool,
+    /// Notes written by the AI engine; off: the transcript alone, no AI at all for meetings.
+    pub notes_ai: bool,
 }
 
 /// How long the audio of a meeting is kept on this Mac.
@@ -71,6 +73,7 @@ impl Default for MeetingPrefs {
             engine: "auto".into(),
             room_voices: false,
             keep_audio: true,
+            notes_ai: true,
             notes_seeded: false,
             seed_failed: false,
         }
@@ -106,6 +109,8 @@ pub enum MeetingAction {
     RenameSpeaker(u64, String, String),
     /// Show what really happened in this meeting: settings, engines, languages, levels, notes.
     Diagnostic(u64),
+    /// Write the notes again with the other kind of engine: "local" (a model on this Mac) or "cloud".
+    NotesWith(u64, String),
 }
 
 /// What the editor shows on the card, copied each frame.
@@ -662,7 +667,21 @@ impl NcApp {
             }
             MeetingAction::Start(block) => self.start_meeting(block),
             MeetingAction::Stop => self.stop_meeting(),
-            MeetingAction::Notes(block) => {
+            MeetingAction::Notes(block) | MeetingAction::NotesWith(block, _) => {
+                let engine = match &a {
+                    MeetingAction::NotesWith(_, mode) => match self.engine_for(mode) {
+                        Ok(e) => Some(e),
+                        Err(key) => {
+                            self.meeting.error = Some(self.t(key).into());
+                            return;
+                        }
+                    },
+                    _ => None,
+                };
+                if engine.is_none() && !self.prefs.meeting.notes_ai {
+                    self.meeting.error = Some(self.t("meeting_notes_ai_off").into());
+                    return;
+                }
                 let Some(target) = self.current.clone() else { return };
                 let text = {
                     let Some(ws) = self.ws.as_mut() else { return };
@@ -671,7 +690,7 @@ impl NcApp {
                     locate(blocks, i).transcript.map(|j| transcript_text(blocks, j))
                 };
                 match text {
-                    Some(t) if !t.trim().is_empty() => self.start_notes(target, block, t),
+                    Some(t) if !t.trim().is_empty() => self.start_notes(target, block, t, engine),
                     _ => self.meeting.error = Some(self.t("meeting_no_transcript").into()),
                 }
             }
@@ -903,7 +922,41 @@ impl NcApp {
         });
     }
 
-    fn start_notes(&mut self, target: Target, block: u64, transcript: String) {
+    /// The engine of the other kind, to write the notes again: a model on this Mac ("local"), or a cloud
+    /// engine ("cloud": the one of the settings, else the first with a key). Err is the message key.
+    fn engine_for(&self, mode: &str) -> Result<Engine, &'static str> {
+        let ai = &self.prefs.ai;
+        if mode == "local" {
+            return Ok(Engine::Ollama { url: ai.ollama_url.clone(), model: ai.ollama_model.clone() });
+        }
+        if ai.network_lockdown {
+            return Err("meeting_notes_lockdown");
+        }
+        if ai.engine != crate::ai_panel::EngineChoice::Ollama {
+            return Ok(ai.engine());
+        }
+        let mut probe = ai.clone();
+        for choice in [
+            crate::ai_panel::EngineChoice::Claude,
+            crate::ai_panel::EngineChoice::OpenAi,
+            crate::ai_panel::EngineChoice::Grok,
+        ] {
+            probe.engine = choice;
+            let e = probe.engine();
+            let has_key = match &e {
+                Engine::Claude { api_key, .. } | Engine::OpenAi { api_key, .. } | Engine::Grok { api_key, .. } => {
+                    !api_key.trim().is_empty()
+                }
+                _ => false,
+            };
+            if has_key {
+                return Ok(e);
+            }
+        }
+        Err("meeting_notes_no_cloud")
+    }
+
+    fn start_notes(&mut self, target: Target, block: u64, transcript: String, chosen: Option<Engine>) {
         let prefs = self.prefs.meeting.clone();
         let page_notes = self
             .ws
@@ -949,7 +1002,12 @@ impl NcApp {
         };
         let structure = notecraft_ai::notes_structure(&tpl, &custom).to_string();
         let vocabulary = prefs.vocabulary.clone();
-        let mut engine = self.prefs.ai.engine();
+        let mut engine = chosen.unwrap_or_else(|| self.prefs.ai.engine());
+        // the lockdown comes first: a cloud engine is refused with a clear message, nothing is sent
+        if !matches!(engine, Engine::Ollama { .. }) && self.prefs.ai.network_lockdown {
+            self.meeting.error = Some(self.t("meeting_notes_lockdown").into());
+            return;
+        }
         if let Engine::Ollama { model, .. } = &mut engine {
             if model.trim().is_empty() {
                 match notecraft_ai::pick_chat_model(&self.ai.models) {
@@ -976,23 +1034,24 @@ impl NcApp {
         std::thread::spawn(move || {
             // each call may take a few minutes on a small local model; a long meeting makes several calls
             let t = Timeouts { connect: Duration::from_secs(6), total: Duration::from_secs(300) };
-            let result = if matches!(engine, Engine::Ollama { .. }) {
-                // a local model cannot read an hour in one go: read it part by part
-                let llm = |p: &notecraft_ai::Prompt| notecraft_ai::complete_with_retry(&engine, p, t);
-                let req = notecraft_ai::pipeline::NotesRequest {
-                    structure: &structure,
-                    title: &title,
-                    date: &date,
-                    transcript: &transcript,
-                    page_notes: &page_notes,
-                    vocabulary: &vocabulary,
-                };
-                notecraft_ai::pipeline::write_notes(&llm, &req, &shared).map(|o| (o.markdown, o.parts, o.flagged))
+            // the same steps and checks whatever the engine; a local model reads an hour part by part, a cloud
+            // model in one go
+            let single_pass = if matches!(engine, Engine::Ollama { .. }) {
+                notecraft_ai::pipeline::SINGLE_PASS_CHARS
             } else {
-                // cloud models take the whole transcript
-                let prompt = notecraft_ai::build_notes_prompt(&tpl, &custom, &title, &date, &transcript);
-                notecraft_ai::complete_with_retry(&engine, &prompt, t).map(|m| (m, 1, 0))
+                notecraft_ai::pipeline::CLOUD_SINGLE_PASS_CHARS
             };
+            let llm = |p: &notecraft_ai::Prompt| notecraft_ai::complete_with_retry(&engine, p, t);
+            let req = notecraft_ai::pipeline::NotesRequest {
+                structure: &structure,
+                title: &title,
+                date: &date,
+                transcript: &transcript,
+                page_notes: &page_notes,
+                vocabulary: &vocabulary,
+            };
+            let result = notecraft_ai::pipeline::write_notes_with(&llm, &req, &shared, single_pass)
+                .map(|o| (o.markdown, o.parts, o.flagged));
             let _ = tx.send(result);
         });
         self.meeting.notes = Some(NotesJob {
@@ -1204,8 +1263,8 @@ impl NcApp {
                 return;
             }
             self.close_transcript(&s.target, s.block);
-            if self.prefs.meeting.auto_notes {
-                self.start_notes(s.target, s.block, s.parts.join("\n\n"));
+            if self.prefs.meeting.auto_notes && self.prefs.meeting.notes_ai {
+                self.start_notes(s.target, s.block, s.parts.join("\n\n"), None);
             }
         }
     }
@@ -1230,7 +1289,9 @@ impl NcApp {
         match r {
             Ok((text, parts, flagged)) => {
                 (nt.parts, nt.flagged) = (parts, flagged);
+                let text = uncertain_marks(&text, self.t("meeting_uncertain"));
                 self.insert_notes(&target, block, &text);
+                set_notes_author(&key, &nt.mode, &nt.engine);
             }
             Err(e) => {
                 nt.error = e.to_string();
@@ -1530,6 +1591,84 @@ fn pick(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[(&str, &str)
     });
 }
 
+/// Writes the "(?)" the checks put on doubtful lines as the word of the person's language ("(incertain)").
+pub fn uncertain_marks(notes: &str, word: &str) -> String {
+    let mark = format!("({word})");
+    if mark == "(?)" {
+        return notes.to_string();
+    }
+    let mut out: Vec<String> = notes
+        .lines()
+        .map(|l| match l.trim_end().strip_suffix("(?)") {
+            Some(rest) => format!("{rest}{mark}"),
+            None => l.to_string(),
+        })
+        .collect();
+    if notes.ends_with('\n') {
+        out.push(String::new());
+    }
+    out.join("\n")
+}
+
+/// Meeting id -> who wrote its notes (mode, engine), or None when no notes were written.
+type Authors = std::collections::HashMap<String, Option<(String, String)>>;
+/// Block -> (size of the transcript, suggested (speaker, name) pairs).
+type Suggestions = std::collections::HashMap<u64, (usize, Vec<(String, String)>)>;
+
+thread_local! {
+    /// Who wrote the notes of each meeting (meeting id -> mode and engine), read once from the trace.
+    static AUTHORS: std::cell::RefCell<Authors> =
+        std::cell::RefCell::new(Default::default());
+    /// Name suggestions per meeting block, kept while its transcript does not change: (block, lines) -> pairs.
+    static SUGGESTIONS: std::cell::RefCell<Suggestions> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// Who wrote the last notes of a meeting: ("local" or "cloud", engine and model).
+pub fn notes_author(key: &str) -> Option<(String, String)> {
+    if key.is_empty() {
+        return None;
+    }
+    AUTHORS.with(|a| {
+        a.borrow_mut()
+            .entry(key.to_string())
+            .or_insert_with(|| {
+                Trace::load(key).and_then(|t| {
+                    t.notes.iter().rev().find(|n| n.error.is_empty()).map(|n| (n.mode.clone(), n.engine.clone()))
+                })
+            })
+            .clone()
+    })
+}
+
+fn set_notes_author(key: &str, mode: &str, engine: &str) {
+    if !key.is_empty() {
+        AUTHORS.with(|a| a.borrow_mut().insert(key.to_string(), Some((mode.to_string(), engine.to_string()))));
+    }
+}
+
+/// Real names suggested for the numbered speakers of a meeting's transcript (block `j` is the transcript
+/// toggle); `known` are names written on the page.
+pub fn name_suggestions(blocks: &[Block], block: u64, j: usize) -> Vec<(String, String)> {
+    let end = blocks::subtree_end(blocks, j);
+    let lines: Vec<String> = blocks[j + 1..end].iter().map(|b| b.text.clone()).collect();
+    let n = lines.len() + lines.iter().map(String::len).sum::<usize>();
+    SUGGESTIONS.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((m, v)) = c.get(&block) {
+            if *m == n {
+                return v.clone();
+            }
+        }
+        let i = blocks.iter().position(|b| b.id == block).unwrap_or(0);
+        let page: String = blocks[..i].iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
+        let known = notecraft_meeting::transcribe::names_in(&page, 30);
+        let v = notecraft_meeting::names::suggest(&lines, &known);
+        c.insert(block, (n, v.clone()));
+        v
+    })
+}
+
 /// Label of a note template in the current language.
 pub fn template_label(lang: crate::i18n::Lang, key: &str) -> &'static str {
     tr(lang, &format!("tpl_{key}"))
@@ -1600,6 +1739,16 @@ mod tests {
         let mut blocks = transcript(&["Speaker 1 : a", "Speaker 2 : b", "Speaker 3 : c"]);
         assert_eq!(rename_speaker(&mut blocks, 1, "Speaker 3", "Speaker 1"), 1);
         assert_eq!(speakers(&blocks, 1), vec!["Speaker 1", "Speaker 2"]);
+    }
+
+    #[test]
+    fn doubtful_lines_are_marked_in_the_person_s_language() {
+        let notes = "## Décisions\n- Budget de 40 k (?)\n- On livre vendredi\n";
+        assert_eq!(
+            uncertain_marks(notes, "incertain"),
+            "## Décisions\n- Budget de 40 k (incertain)\n- On livre vendredi\n"
+        );
+        assert_eq!(uncertain_marks(notes, "?"), notes);
     }
 
     #[test]

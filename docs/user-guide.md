@@ -86,13 +86,14 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 1. Type `/meeting` and press **Start recording**. The speech model downloads once (60 MB to 3.1 GB; the two full precision models give the most faithful transcripts).
 2. Choose the language (by default French or English, checked on every sentence, so a meeting can change language), and what to record: **microphone**, **system audio** (video calls, macOS 14.6 or later), or both.
 3. The transcript appears live, with the time of each line.
-4. When you stop, your AI engine writes the notes from the transcript, following the selected template.
+4. When you stop, your AI engine writes the notes from the transcript, following the selected template. The card says who wrote them (on this Mac or in the cloud) and offers to rewrite them with the other. Lines with a name, number or time not found in the transcript end with "(uncertain)". Notes by the AI can be switched off in Settings, Meetings.
 
 **Speakers**
 - They are told apart by their voices (**Speaker 1**, **Speaker 2**, and **Me** for your microphone), on your Mac. Similar voices or very short replies can be mixed up.
 - When you record the microphone and system audio together, the microphone is told apart too: your own words are marked **Me**, people next to you get their own number, and what the microphone only heard from your speakers is left out. With the **Speaker model**, your voice is learnt from your calls (Settings, Meetings, **Your voice**, where you can also forget it).
 - Meetings in a room are handled too: see the **Tell the voices apart** setting.
 - With the optional **Speaker model** (27 MB) downloaded in the settings, voices are told apart by a neural model, which is much more reliable than the built-in method.
+- **Names heard** under the speakers: when someone introduces themselves or is called by name, the name is suggested for that speaker; click it to rename them everywhere.
 - Click a speaker under the card to type the real name. Giving two speakers the same name merges them.
 
 **Settings, Meetings**
