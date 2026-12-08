@@ -774,17 +774,24 @@ impl NcApp {
                     }
                 }
                 Action::CreateSubpage { index, replace } => {
+                    // a database row cannot hold pages: the new page goes next to the database, linked from the row
+                    let in_row = match &self.current {
+                        Some(Target::Doc(DocId::Row(db, _))) => Some(db.clone()),
+                        _ => None,
+                    };
                     let parent = match &self.current {
                         Some(Target::Doc(DocId::Page(p))) => Some(p.clone()),
-                        _ => None,
+                        _ => in_row.as_ref().and_then(|db| self.ws.as_ref()?.dbs.get(db)?.schema.parent.clone()),
                     };
                     let untitled = self.t("untitled");
                     let Some(ws) = self.ws.as_mut() else { continue };
                     let title = Self::unique_title(ws, untitled);
                     match ws.create_page(parent.as_deref(), &title) {
                         Ok(id) => {
-                            // the new page is listed in the Sub-pages section of this page: no link in the body
-                            let _ = (index, replace);
+                            if in_row.is_some() {
+                                self.insert_blocks(index, replace, vec![Block::paragraph(format!("[[{title}]]"))]);
+                            }
+                            // in a page, the new page is listed in its Sub-pages section: no link in the body
                             self.flush_save();
                             self.navigate(Target::Doc(DocId::Page(id)));
                             self.focus_title = true;

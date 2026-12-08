@@ -76,6 +76,7 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 ## AI (optional)
 
 - **Engines**: Ollama on your Mac (nothing leaves it), or your own Claude, ChatGPT or Grok key. Choose in Settings.
+- **Local models**: Settings, AI lists the models that suit the memory of this Mac (the list is updated from the project, without a new version). "Other model" downloads any model of the Ollama library by its name.
 - **⌘J**: summarise, continue, improve, translate, proofread, or ask a question about the page.
 - Changes are applied at once and **⌘Z undoes them**. Answers to questions stay in the panel. If figures or dates differ from the original, you check a draft first.
 - Transcripts, databases, images and code are never sent to be rewritten.

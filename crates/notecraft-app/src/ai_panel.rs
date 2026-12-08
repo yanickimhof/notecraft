@@ -195,6 +195,8 @@ pub struct AiState {
     /// A local model being downloaded through Ollama.
     pub pull: Option<PullJob>,
     pub key_input: String,
+    /// A local model not in the list, typed by the person ("other model").
+    pub other_model: String,
     pub key_status: Option<String>,
     pub openai_key_status: Option<String>,
     /// Models the Claude API offers to the saved key.

@@ -893,7 +893,8 @@ impl NcApp {
         let mut trace = SessionTrace {
             version: env!("CARGO_PKG_VERSION").to_string(),
             started: now_label(),
-            source: p.source.clone(),
+            // what is really recorded: the microphone alone when the system audio could not be opened
+            source: source.id().to_string(),
             device: device.clone(),
             language: p.language.clone(),
             engine: p.engine.clone(),

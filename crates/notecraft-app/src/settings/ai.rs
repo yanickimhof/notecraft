@@ -224,6 +224,17 @@ impl NcApp {
                     }
                 });
             }
+            // any other model of the Ollama library, by its name
+            srow_tip(ui, &pal, tr(lang, "chat_other"), "", None, tr(lang, "chat_other_tip"), |ui| {
+                let tag = self.ai.other_model.trim().to_string();
+                let ok = notecraft_ai::catalog::valid_tag(&tag);
+                if ui.add_enabled(ok && !busy, egui::Button::new(tr(lang, "chat_other_get"))).clicked() {
+                    self.prefs.ai.set_model(tag.clone());
+                    pull_start = Some(tag);
+                    self.ai.other_model.clear();
+                }
+                ui.add(egui::TextEdit::singleline(&mut self.ai.other_model).hint_text("qwen3:8b").desired_width(180.0));
+            });
         }
         if !list {
             srow(ui, &pal, tr(lang, "ai_model"), "", None, |ui| {

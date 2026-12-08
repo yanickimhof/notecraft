@@ -10,6 +10,7 @@ New features by version. Bug fixes are not itemised.
 - Meetings: Parakeet used for French and English, names of your vocabulary and of the page put right after transcription
 - Meetings: the same checks for local and cloud notes, doubtful lines marked "(uncertain)", rewrite with the other AI, names suggested for speakers
 - Meetings: notes by the AI can be switched off
+- Local AI: any model of the Ollama library can be downloaded by its name, besides the list suited to this Mac
 
 ## 0.7.1 (2026-12-08)
 

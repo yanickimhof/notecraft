@@ -117,7 +117,8 @@ impl Catalog {
 }
 
 /// An Ollama tag: letters, digits and `. _ : / -`, at most 64 characters.
-fn valid_tag(t: &str) -> bool {
+/// A model name Ollama can take ("qwen3:8b", "library/name:tag"), nothing else.
+pub fn valid_tag(t: &str) -> bool {
     !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || ".:_/-".contains(c))
 }
 
