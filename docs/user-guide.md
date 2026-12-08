@@ -98,7 +98,7 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 **Settings, Meetings**
 - **Vocabulary**: names and jargon, so they are spelled right.
 - **Model**: Base, Small or Large v3 Turbo (Whisper), or the full precision Large v3 Turbo and Large v3 for the most faithful transcripts (1.6 and 3.1 GB, 16 GB of memory or more).
-- **Parakeet** (optional, about 670 MB): much faster, 25 languages, but ignores the vocabulary.
+- **Parakeet** (optional, about 670 MB): much faster, 25 languages; once downloaded it is used for French and English, and your vocabulary is put right after it. Compare it with Whisper on a real meeting with **Diagnostic**, **Transcribe again**.
 
 **Search by meaning** (optional, settings next to the meeting options): the quick finder also offers the notes closest in meaning to what you type, even when the words differ. It needs Ollama and an embedding model (0.6 to 1.2 GB), downloaded when you click. The vectors stay in the search index on your Mac.
 

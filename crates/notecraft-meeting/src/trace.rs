@@ -61,6 +61,8 @@ pub struct ChunkTrace {
     pub chars: usize,
     /// Pieces of text thrown away and why ("noise", "loop", "vocabulary").
     pub dropped: Vec<String>,
+    /// Words of the vocabulary put right after the engine.
+    pub corrected: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -142,6 +144,7 @@ impl SessionTrace {
             for d in &ch.dropped {
                 bump(&mut c.dropped, d);
             }
+            c.corrected += ch.corrected;
         }
         c
     }
@@ -155,6 +158,7 @@ pub struct Counts {
     pub tracks: Vec<(String, usize)>,
     pub dropped: Vec<(String, usize)>,
     pub silent: usize,
+    pub corrected: usize,
 }
 
 fn bump(v: &mut Vec<(String, usize)>, key: &str) {
@@ -222,6 +226,7 @@ pub fn report(t: &Trace, fr: bool) -> String {
         out.push_str(&format!("  {}: {}\n", l("Languages written", "Langues écrites"), list(&c.languages)));
         out.push_str(&format!("  {}: {}\n", l("Tracks", "Pistes"), list(&c.tracks)));
         out.push_str(&format!("  {}: {}\n", l("Text thrown away", "Texte écarté"), list(&c.dropped)));
+        out.push_str(&format!("  {}: {}\n", l("Vocabulary put right", "Vocabulaire corrigé"), c.corrected));
         if !s.events.is_empty() {
             out.push_str(&format!("  {}:\n", l("Changes", "Changements")));
             for e in &s.events {
@@ -439,6 +444,7 @@ mod tests {
             language: lang.into(),
             chars,
             dropped: dropped.iter().map(|d| d.to_string()).collect(),
+            corrected: 0,
         };
         Trace {
             sessions: vec![SessionTrace {

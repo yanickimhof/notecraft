@@ -11,6 +11,7 @@ New features by version. Bug fixes are not itemised.
 - Meetings: a call heard through the room is noticed at any time during the meeting, not only at the start
 - Meetings: in automatic mode the language is checked on every piece, only between French and English, and changes only when the new one clearly wins (no more English or Korean lines in a French meeting)
 - Meetings: fewer invented lines on silence (video subtitle phrases, doubtful short words), the end of the previous sentence and the names written on the page above the meeting are given to the speech engine
+- Meetings: names of your vocabulary are put right after transcription, for both engines, so Parakeet (once downloaded) is used for French and English too
 
 ## 0.7.1 (2026-12-08)
 

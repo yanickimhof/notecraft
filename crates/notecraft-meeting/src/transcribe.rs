@@ -372,18 +372,91 @@ pub enum Engine {
 /// Picks the engine for the next chunk.
 /// - "whisper": always Whisper.
 /// - "parakeet": Parakeet when its files are installed, Whisper otherwise.
-/// - anything else ("auto"): Parakeet only when the language is known to be English, the files are installed and
-///   no custom vocabulary is set (Parakeet cannot use it). Whisper otherwise, and while the language is unknown.
-pub fn choose_engine(preference: &str, language: Option<&str>, vocabulary: &str, parakeet_installed: bool) -> Engine {
+/// - anything else ("auto"): Parakeet when its files are installed and the language is known to be French or
+///   English; Whisper otherwise, and while the language is unknown. The vocabulary no longer keeps Parakeet out:
+///   names are put right after the fact (`correct_vocabulary`), for both engines.
+pub fn choose_engine(preference: &str, language: Option<&str>, _vocabulary: &str, parakeet_installed: bool) -> Engine {
     match preference {
         "whisper" => Engine::Whisper,
         "parakeet" if parakeet_installed => Engine::Parakeet,
         "parakeet" => Engine::Whisper,
-        _ if parakeet_installed && language == Some("en") && vocabulary_terms(vocabulary).is_empty() => {
-            Engine::Parakeet
-        }
+        _ if parakeet_installed && matches!(language, Some("en" | "fr")) => Engine::Parakeet,
         _ => Engine::Whisper,
     }
+}
+
+/// Lower case without accents, letters and digits only: how two spellings are compared.
+fn plain(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
+}
+
+fn edits(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+/// Puts the person's words back where the engine misspelt them ("Kudeleski" -> "Kudelski", "orion" -> "Orion"):
+/// a run of one to three words close to a term (same first letter; one change from 5 letters, two from 12;
+/// a 4-letter term only gets its capitals back) is replaced by the term. Terms under 4 letters are left alone. Returns the text
+/// and the number of corrections.
+pub fn correct_vocabulary(text: &str, terms: &[String]) -> (String, usize) {
+    let mut words: Vec<String> = text.split_whitespace().map(str::to_string).collect();
+    let mut sorted: Vec<&String> = terms.iter().filter(|t| plain(t).chars().count() >= 4).collect();
+    sorted.sort_by_key(|t| std::cmp::Reverse(t.split_whitespace().count()));
+    let mut fixed = 0;
+    let mut i = 0;
+    while i < words.len() {
+        for term in &sorted {
+            let n = term.split_whitespace().count().max(1);
+            if i + n > words.len() {
+                continue;
+            }
+            let window = words[i..i + n].join(" ");
+            let (got, want) = (plain(&window), plain(term));
+            if got.is_empty() || got.chars().next() != want.chars().next() {
+                continue;
+            }
+            let len = want.chars().count();
+            let allowed = if len >= 12 { 2 } else { usize::from(len >= 5) };
+            let core = window.trim_matches(|c: char| !c.is_alphanumeric());
+            if edits(&got, &want) > allowed || core == term.as_str() {
+                continue;
+            }
+            // keep the punctuation around the words
+            let lead: String = window.chars().take_while(|c| !c.is_alphanumeric()).collect();
+            let trail: String = {
+                let t: Vec<char> = window.chars().rev().take_while(|c| !c.is_alphanumeric()).collect();
+                t.into_iter().rev().collect()
+            };
+            words.splice(i..i + n, [format!("{lead}{term}{trail}")]);
+            fixed += 1;
+            break;
+        }
+        i += 1;
+    }
+    (words.join(" "), fixed)
 }
 
 /// The longest hint given to the model, in characters: whisper keeps about 224 tokens of it.
@@ -842,6 +915,17 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                     // context for the next piece of this track; a piece with nothing kept breaks the thread
                     previous.insert(key, text.clone());
                 }
+                // the person's words, put right for both engines
+                if !terms.is_empty() {
+                    for seg in segments.iter_mut() {
+                        let (fixed, n) = correct_vocabulary(&seg.0, &terms);
+                        seg.0 = fixed;
+                        info.corrected += n;
+                    }
+                    if info.corrected > 0 {
+                        text = segments.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(" ");
+                    }
+                }
                 info.chars = text.chars().count();
                 let _ = etx.send(Event::Chunk(info));
                 if text.is_empty() {
@@ -970,6 +1054,18 @@ mod tests {
         let n = names_in(page, 10);
         assert_eq!(n, ["Amélie", "Dupont", "Thomas", "Yanick", "Sabrina", "Kudelski", "SENTINEL"], "{n:?}");
         assert_eq!(names_in(page, 2).len(), 2);
+    }
+
+    #[test]
+    fn misspelt_names_of_the_vocabulary_are_put_right_and_other_words_are_left_alone() {
+        let terms: Vec<String> =
+            ["Kudelski", "Minergie", "Orion", "Alpenda Ventilation", "EKZ"].iter().map(|s| s.to_string()).collect();
+        let (t, n) = correct_vocabulary("On a vu Kudeleski et orion, puis alpenda ventilations.", &terms);
+        assert_eq!(t, "On a vu Kudelski et Orion, puis Alpenda Ventilation.");
+        assert_eq!(n, 3);
+        let (t, n) = correct_vocabulary("Une énergie minérale et des orages.", &terms);
+        assert_eq!((t.as_str(), n), ("Une énergie minérale et des orages.", 0), "close but not the same word");
+        assert_eq!(correct_vocabulary("Kudelski Minergie EKZ ekz", &terms).1, 0, "short terms are left alone");
     }
 
     #[test]
@@ -1178,12 +1274,12 @@ mod tests {
     #[test]
     fn the_engine_is_chosen_from_the_preference_the_language_and_the_vocabulary() {
         use Engine::*;
-        // automatic: Parakeet only for known English, installed, and without a custom vocabulary
+        // automatic: Parakeet for known French or English when installed, vocabulary or not
         assert_eq!(choose_engine("auto", Some("en"), "", true), Parakeet);
-        assert_eq!(choose_engine("auto", Some("fr"), "", true), Whisper);
+        assert_eq!(choose_engine("auto", Some("fr"), "", true), Parakeet);
+        assert_eq!(choose_engine("auto", Some("de"), "", true), Whisper);
         assert_eq!(choose_engine("auto", None, "", true), Whisper, "language not known yet");
-        assert_eq!(choose_engine("auto", Some("en"), "Orion, Minergie", true), Whisper);
-        assert_eq!(choose_engine("auto", Some("en"), " , ;", true), Parakeet, "an empty vocabulary is none");
+        assert_eq!(choose_engine("auto", Some("en"), "Orion, Minergie", true), Parakeet);
         assert_eq!(choose_engine("auto", Some("en"), "", false), Whisper, "not downloaded");
         // forced
         assert_eq!(choose_engine("whisper", Some("en"), "", true), Whisper);

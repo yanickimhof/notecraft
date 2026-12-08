@@ -234,7 +234,7 @@ impl NcApp {
             ];
             cycle(ui, &pal, &mut self.prefs.meeting.language, &opts, false);
         });
-        // the speech engine is chosen by itself: Parakeet for English when it is switched on and no vocabulary is set
+        // the speech engine is chosen by itself: Parakeet for French and English when it is switched on
         if self.prefs.meeting.engine != "auto" {
             self.prefs.meeting.engine = "auto".into();
         }
