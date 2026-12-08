@@ -16,6 +16,9 @@ New features by version. Bug fixes are not itemised.
 - Meetings: the card shows who wrote the notes (on this Mac or cloud) and can rewrite them with the other one
 - Meetings: names heard in the meeting ("I'm Thomas") are suggested for numbered speakers, one click to accept
 - Meetings: notes by the AI can be switched off (transcript only, no AI at all)
+- Meetings: train your voice by reading a few sentences aloud (Settings, Meetings, Your voice), like "Hey Siri"
+- Meetings: optional voice detection (Silero VAD, under 1 MB): Whisper skips silence and noise
+- Meetings: the microphone and the system audio are recorded by default; macOS asks once, and when the system audio cannot be opened the meeting records the microphone only
 
 ## 0.7.1 (2026-12-08)
 

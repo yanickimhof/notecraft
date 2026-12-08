@@ -255,6 +255,35 @@ pub fn speaker_download(mut progress: impl FnMut(u64, u64) -> bool) -> Result<()
     fetch(SPEAKER_URL, &speaker_path(), SPEAKER_BYTES, &mut progress)
 }
 
+// ---- Voice activity model (Silero VAD v5.1.2, MIT), used by Whisper to skip silence and noise.
+
+/// Fixed revision of the repository, so what is downloaded is what was reviewed.
+pub const VAD_URL: &str = "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin";
+pub const VAD_FILE: &str = "ggml-silero-v5.1.2.bin";
+pub const VAD_BYTES: u64 = 885_098;
+
+/// Where the voice activity model is kept; a file copied there by hand is used too.
+pub fn vad_path() -> PathBuf {
+    app_data().join("vad").join(VAD_FILE)
+}
+
+pub fn vad_installed() -> bool {
+    std::fs::metadata(vad_path()).is_ok_and(|m| m.len() == VAD_BYTES)
+}
+
+pub fn vad_delete() -> std::io::Result<()> {
+    match fs::remove_dir_all(app_data().join("vad")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Downloads the voice activity model. `progress(done, total)` returns false to cancel.
+pub fn vad_download(mut progress: impl FnMut(u64, u64) -> bool) -> Result<(), String> {
+    fs::create_dir_all(app_data().join("vad")).map_err(|e| e.to_string())?;
+    fetch(VAD_URL, &vad_path(), VAD_BYTES, &mut progress)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,6 +301,7 @@ mod tests {
     #[test]
     fn parakeet_files_are_listed_with_their_sizes() {
         assert!(PARAKEET_URL.starts_with("https://huggingface.co/"));
+        assert!(VAD_URL.starts_with("https://huggingface.co/") && VAD_URL.ends_with(VAD_FILE));
         let mb = PARAKEET_FILES.iter().map(|(_, n)| n).sum::<u64>() / 1_000_000;
         assert_eq!(mb, u64::from(PARAKEET_MB), "the size shown to the person must match the files");
         assert!(PARAKEET_FILES.iter().any(|(n, _)| n.starts_with("encoder")));

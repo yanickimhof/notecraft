@@ -295,6 +295,7 @@ impl NcApp {
         if args.dark {
             prefs.theme = ThemeChoice::Dark;
         }
+        prefs.meeting.upgrade();
         // folders that are gone, or too broad to be a workspace (the home folder), were never shown and could never be removed
         prefs.recent.retain(|p| p.is_dir() && !is_too_broad(p));
         if prefs.last_workspace.as_ref().is_some_and(|p| is_too_broad(p)) {
@@ -1052,6 +1053,7 @@ impl eframe::App for NcApp {
         self.trash_ui(&ctx);
         self.history_ui(&ctx);
         self.diagnostic_ui(&ctx);
+        self.enroll_ui(&ctx);
         self.vault_ui(&ctx);
         self.toast_ui(&ctx);
 

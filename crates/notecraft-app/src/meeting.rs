@@ -54,6 +54,25 @@ pub struct MeetingPrefs {
     pub keep_audio: bool,
     /// Notes written by the AI engine; off: the transcript alone, no AI at all for meetings.
     pub notes_ai: bool,
+    /// Let Whisper skip silence and noise with the voice activity model, once it is downloaded.
+    pub vad: bool,
+    /// Version of these settings; missing in files written before 0.8.0 (then 0), see `upgrade`.
+    #[serde(default)]
+    pub rev: u32,
+}
+
+/// Current version of the meeting settings.
+const PREFS_REV: u32 = 1;
+
+impl MeetingPrefs {
+    /// Brings settings saved by an older version up to date: from 0.8.0, meetings record the microphone and
+    /// the system audio by default (macOS asks once for the system audio, then remembers).
+    pub fn upgrade(&mut self) {
+        if self.rev < 1 && self.source == "mic" {
+            self.source = "both".into();
+        }
+        self.rev = PREFS_REV;
+    }
 }
 
 /// How long the audio of a meeting is kept on this Mac.
@@ -66,7 +85,7 @@ impl Default for MeetingPrefs {
             language: "auto".into(),
             template: "summary".into(),
             microphone: String::new(),
-            source: "mic".into(),
+            source: "both".into(),
             custom: String::new(),
             auto_notes: true,
             vocabulary: String::new(),
@@ -74,6 +93,8 @@ impl Default for MeetingPrefs {
             room_voices: false,
             keep_audio: true,
             notes_ai: true,
+            vad: true,
+            rev: PREFS_REV,
             notes_seeded: false,
             seed_failed: false,
         }
@@ -88,6 +109,10 @@ pub enum MeetingAction {
     DownloadModel,
     /// Download the Parakeet engine (several files, about 670 MB).
     DownloadParakeet,
+    /// Download the voice activity model (Silero, under 1 MB).
+    DownloadVad,
+    /// Open the window where the person reads sentences so the app learns their voice.
+    EnrollVoice,
     /// Download the speaker model (about 27 MB).
     DownloadSpeaker,
     CancelDownload,
@@ -317,7 +342,22 @@ pub struct MeetingState {
     tpl_cache: std::cell::RefCell<Option<TemplateCache>>,
     /// The Diagnostic window of a meeting, with its new transcription when one was asked for.
     pub diagnostic: Option<Diagnostic>,
+    /// The window where the person reads sentences aloud so the app learns their voice.
+    pub enroll: Option<Enroll>,
 }
+
+/// Learning the voice of the person recording from sentences they read aloud (like "Hey Siri").
+pub struct Enroll {
+    recorder: Option<Recorder>,
+    heard: Vec<f32>,
+    started: Instant,
+    job: Option<std::sync::mpsc::Receiver<Result<notecraft_meeting::voice::MyVoice, String>>>,
+    error: Option<String>,
+    done: bool,
+}
+
+/// Seconds of reading before the voice can be learnt (the speech itself must reach `ENROLL_SECS`).
+const ENROLL_MIN_SECS: u64 = 25;
 
 // ------------------------------------------------------------ pure helpers
 
@@ -658,6 +698,8 @@ impl NcApp {
             }
             MeetingAction::DownloadModel => self.start_model_download(),
             MeetingAction::DownloadParakeet => self.start_parakeet_download(),
+            MeetingAction::DownloadVad => self.start_vad_download(),
+            MeetingAction::EnrollVoice => self.start_enroll(),
             MeetingAction::DownloadSpeaker => self.start_speaker_download(),
             MeetingAction::CancelDownload => {
                 self.meeting.start_after = None;
@@ -736,6 +778,25 @@ impl NcApp {
         self.meeting.download = Some(DownloadJob { label: "Speakers".to_string(), done, total, cancel, rx });
     }
 
+    fn start_vad_download(&mut self) {
+        if self.meeting.download.is_some() {
+            return;
+        }
+        let (done, total, cancel) =
+            (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+        let (d2, t2, c2) = (done.clone(), total.clone(), cancel.clone());
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let r = models::vad_download(|d, t| {
+                d2.store(d, Ordering::Relaxed);
+                t2.store(t, Ordering::Relaxed);
+                !c2.load(Ordering::Relaxed)
+            });
+            let _ = tx.send(r);
+        });
+        self.meeting.download = Some(DownloadJob { label: "VAD".to_string(), done, total, cancel, rx });
+    }
+
     fn start_parakeet_download(&mut self) {
         if self.meeting.download.is_some() {
             return;
@@ -787,7 +848,17 @@ impl NcApp {
             }
         }
         let mic = self.prefs.meeting.microphone.clone();
-        let recorder = match Recorder::start_with(Some(&mic), source) {
+        // when the system audio cannot be opened, the meeting is still recorded from the microphone
+        let started = Recorder::start_with(Some(&mic), source).or_else(|e| {
+            if source != notecraft_meeting::Source::Both {
+                return Err(e);
+            }
+            notecraft_core::log::error(&format!("meeting: system audio unavailable, microphone only: {e}"));
+            self.toast = Some((self.t("meeting_system_unavailable").to_string(), Instant::now()));
+            Recorder::start_with(Some(&mic), notecraft_meeting::Source::Microphone)
+        });
+        let source = started.as_ref().map_or(source, |r| r.source());
+        let recorder = match started {
             Ok(r) => r,
             Err(e) => {
                 self.meeting.error = Some(format!("{}: {e}", self.t("meeting_mic_error")));
@@ -796,11 +867,12 @@ impl NcApp {
         };
         let device = recorder.device_name().to_string();
         let vocabulary = self.meeting_vocabulary(&target, block);
-        let transcriber = Transcriber::start_engine(
+        let transcriber = Transcriber::start_full(
             &model.path(),
             &self.prefs.meeting.language,
             &vocabulary,
             &self.prefs.meeting.engine,
+            self.prefs.meeting.vad,
         );
         let title = format!("{} {}", self.t("meeting_default_title"), now_label());
         let mut key = String::new();
@@ -1309,6 +1381,124 @@ impl NcApp {
 impl NcApp {
     /// The Diagnostic window of a meeting: what really happened, to copy and send, or to open its folder;
     /// and a new transcription of the kept audio with other settings, compared with the first one.
+    fn start_enroll(&mut self) {
+        if self.meeting.session.is_some() || self.meeting.enroll.is_some() {
+            self.meeting.error = Some(self.t("meeting_busy").into());
+            return;
+        }
+        let mut e =
+            Enroll { recorder: None, heard: Vec::new(), started: Instant::now(), job: None, error: None, done: false };
+        match permission::status() {
+            MicAccess::Authorized => {
+                match Recorder::start_with(Some(&self.prefs.meeting.microphone), notecraft_meeting::Source::Microphone)
+                {
+                    Ok(r) => e.recorder = Some(r),
+                    Err(err) => e.error = Some(format!("{}: {err}", self.t("meeting_mic_error"))),
+                }
+            }
+            MicAccess::NotDetermined => {
+                permission::request();
+                e.error = Some(self.t("meeting_allow_mic").into());
+            }
+            MicAccess::Denied => e.error = Some(self.t("meeting_silent").into()),
+        }
+        self.meeting.enroll = Some(e);
+    }
+
+    /// The window where the person reads the sentences; the voice is learnt on another thread at the end.
+    pub fn enroll_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut e) = self.meeting.enroll.take() else { return };
+        let (pal, lang) = (self.pal, self.prefs.lang);
+        if let Some(r) = &e.recorder {
+            e.heard.extend(r.take());
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if let Some(rx) = &e.job {
+            match rx.try_recv() {
+                Ok(Ok(v)) => {
+                    e.job = None;
+                    match notecraft_meeting::voice::save(&v) {
+                        Ok(()) => e.done = true,
+                        Err(err) => e.error = Some(err.to_string()),
+                    }
+                }
+                Ok(Err(err)) => {
+                    e.job = None;
+                    e.error = Some(format!("{} ({err})", self.t("my_voice_enroll_failed")));
+                }
+                Err(_) => ctx.request_repaint_after(Duration::from_millis(200)),
+            }
+        }
+        let secs = e.started.elapsed().as_secs();
+        let (mut close, mut finish, mut again) = (false, false, false);
+        egui::Modal::new(egui::Id::unique("voice-enroll")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            ui.heading(tr(lang, "my_voice_enroll_title"));
+            ui.label(egui::RichText::new(tr(lang, "my_voice_enroll_hint")).size(12.5).color(pal.text_secondary));
+            ui.add_space(8.0);
+            if e.done {
+                ui.label(egui::RichText::new(tr(lang, "my_voice_enroll_done")).size(14.0).color(pal.accent));
+            } else if let Some(err) = &e.error {
+                ui.label(egui::RichText::new(err).size(12.5).color(pal.danger));
+            } else if e.job.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(tr(lang, "my_voice_enroll_working"));
+                });
+            } else {
+                for s in notecraft_meeting::voice::sentences(lang == crate::i18n::Lang::Fr) {
+                    ui.label(egui::RichText::new(*s).size(16.0).color(pal.text));
+                    ui.add_space(4.0);
+                }
+                ui.add_space(6.0);
+                let level = e.recorder.as_ref().map_or(0.0, |r| r.level());
+                ui.add(
+                    egui::ProgressBar::new((level * 8.0).clamp(0.0, 1.0))
+                        .desired_width(300.0)
+                        .text(format!("{secs} s")),
+                );
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if e.done || e.error.is_some() {
+                    if ui.button(tr(lang, "close")).clicked() {
+                        close = true;
+                    }
+                    if e.error.is_some() && ui.button(tr(lang, "my_voice_enroll_again")).clicked() {
+                        again = true;
+                    }
+                } else if e.job.is_none() {
+                    let ready = secs >= ENROLL_MIN_SECS;
+                    if ui
+                        .add_enabled(ready, egui::Button::new(tr(lang, "my_voice_enroll_finish")))
+                        .on_disabled_hover_text(tr(lang, "my_voice_enroll_keep_reading"))
+                        .clicked()
+                    {
+                        finish = true;
+                    }
+                    if ui.button(tr(lang, "cancel")).clicked() {
+                        close = true;
+                    }
+                }
+            });
+        });
+        if finish {
+            e.recorder = None;
+            let heard = std::mem::take(&mut e.heard);
+            let (tx, rx) = channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(notecraft_meeting::voice::enroll(&heard));
+            });
+            e.job = Some(rx);
+        }
+        if again {
+            self.meeting.enroll = None;
+            self.start_enroll();
+        } else if !close {
+            self.meeting.enroll = Some(e);
+        }
+    }
+
     pub fn diagnostic_ui(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.meeting.diagnostic.take() else { return };
         let (pal, lang) = (self.pal, self.prefs.lang);
@@ -1455,6 +1645,7 @@ impl NcApp {
             engine: d.engine.clone(),
             me: self.t("speaker_me").to_string(),
             others: self.t("speaker_others").to_string(),
+            vad: self.prefs.meeting.vad,
         };
         let (dir, recordings) = (trace::meeting_dir(&d.key), d.recordings.clone());
         let progress = Arc::new(replay::Progress::default());

@@ -22,6 +22,8 @@ pub struct Options {
     /// Names of the speakers: the person recording, and the others.
     pub me: String,
     pub others: String,
+    /// Skip the parts without speech with the Silero model (when downloaded).
+    pub vad: bool,
 }
 
 /// Shared with the app while it runs: seconds of audio done and to do, and a way to stop.
@@ -104,7 +106,7 @@ pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress
     progress.done.store(0, Ordering::Relaxed);
 
     let started = Instant::now();
-    let t = Transcriber::start_engine(&opts.model, &opts.language, &opts.vocabulary, &opts.engine);
+    let t = Transcriber::start_full(&opts.model, &opts.language, &opts.vocabulary, &opts.engine, opts.vad);
     let mut queue: VecDeque<_> = pieces.into();
     let mut tracks: VecDeque<&'static str> = VecDeque::new();
     let mut out = Outcome {

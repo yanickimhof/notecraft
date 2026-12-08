@@ -67,13 +67,20 @@ impl Transcriber {
     /// Like `start_with`, and `engine` says which speech engine to use: "whisper", "parakeet" (when its files
     /// are installed) or "auto" (see `choose_engine`).
     pub fn start_engine(model: &Path, language: &str, vocabulary: &str, engine: &str) -> Transcriber {
+        Transcriber::start_full(model, language, vocabulary, engine, crate::models::vad_installed())
+    }
+
+    /// Like `start_engine`; `vad` lets Whisper skip the parts without speech with the Silero model, when it
+    /// is downloaded (fewer invented lines on silence and noise).
+    pub fn start_full(model: &Path, language: &str, vocabulary: &str, engine: &str, vad: bool) -> Transcriber {
         let (tx, rx) = channel::<Job>();
+        let vad = vad.then(crate::models::vad_path).filter(|p| p.is_file());
         let (etx, events) = channel::<Event>();
         let model = model.to_path_buf();
         let language = language.to_string();
         let vocabulary = vocabulary.to_string();
         let engine = engine.to_string();
-        std::thread::spawn(move || worker(&model, &language, &vocabulary, &engine, &rx, &etx));
+        std::thread::spawn(move || worker(&model, &language, &vocabulary, &engine, vad.as_deref(), &rx, &etx));
         Transcriber { tx, clock: Mutex::new(HashMap::new()), events }
     }
 
@@ -703,8 +710,23 @@ fn damaged_model(path: &Path) -> Option<String> {
     }
 }
 
+/// Voice activity (Silero): a part counts as speech above this probability.
+const VAD_THRESHOLD: f32 = 0.5;
+/// A pause this long (ms) ends a stretch of speech.
+const VAD_SILENCE_MS: i32 = 300;
+/// Kept around each stretch of speech (ms), so first and last syllables are not cut.
+const VAD_PAD_MS: i32 = 200;
+
 #[cfg(target_os = "macos")]
-fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Receiver<Job>, etx: &Sender<Event>) {
+fn worker(
+    model: &Path,
+    language: &str,
+    vocabulary: &str,
+    engine: &str,
+    vad: Option<&Path>,
+    rx: &Receiver<Job>,
+    etx: &Sender<Event>,
+) {
     use parakeet_rs::Transcriber as _;
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
     // Keeps whisper.cpp from writing its progress and timing lines to the terminal.
@@ -885,10 +907,22 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                     if !hint.is_empty() {
                         params.set_initial_prompt(&hint);
                     }
+                    // the Silero model finds where people speak; Whisper then reads only those parts
+                    let vad_path = vad.and_then(Path::to_str);
+                    if let Some(v) = vad_path {
+                        let mut vp = whisper_rs::WhisperVadParams::new();
+                        vp.set_threshold(VAD_THRESHOLD);
+                        vp.set_min_silence_duration(VAD_SILENCE_MS);
+                        vp.set_speech_pad(VAD_PAD_MS);
+                        // the path first: whisper-rs refuses VAD without a model
+                        params.set_vad_model_path(Some(v));
+                        params.enable_vad(true);
+                        params.set_vad_params(vp);
+                    }
                     if let Err(e) = state.full(params, &samples) {
                         return fail(e.to_string());
                     }
-                    info.engine = "whisper".into();
+                    info.engine = if vad_path.is_some() { "whisper+vad" } else { "whisper" }.into();
                     for seg in state.as_iter() {
                         let s = seg.to_string();
                         let silent = is_silence(&s, seg.no_speech_probability());
@@ -969,7 +1003,15 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
 }
 
 #[cfg(not(target_os = "macos"))]
-fn worker(_model: &Path, _language: &str, _vocabulary: &str, _engine: &str, _rx: &Receiver<Job>, etx: &Sender<Event>) {
+fn worker(
+    _model: &Path,
+    _language: &str,
+    _vocabulary: &str,
+    _engine: &str,
+    _vad: Option<&Path>,
+    _rx: &Receiver<Job>,
+    etx: &Sender<Event>,
+) {
     let _ = etx.send(Event::Failed("transcription is only available on macOS".into()));
 }
 

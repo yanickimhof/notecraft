@@ -116,6 +116,31 @@ impl NcApp {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            // the voice activity model: Whisper then reads only the parts where someone speaks
+            use notecraft_meeting::models::{vad_delete, vad_installed, VAD_URL};
+            let fetching = fetching_name.as_deref() == Some("VAD");
+            let on = vad_installed() || fetching;
+            let (sub, _) = describe(false, tr(lang, "vad_short"), "1 MB".to_string(), 0);
+            let tip = format!("{}\n\n{VAD_URL}", tr(lang, "vad_tip"));
+            if let Some(now) = model_row(ui, &pal, tr(lang, "vad_title"), &sub, None, &tip, on) {
+                if now {
+                    if !downloading {
+                        self.meeting_action(crate::meeting::MeetingAction::DownloadVad);
+                    }
+                } else if fetching {
+                    self.meeting_action(crate::meeting::MeetingAction::CancelDownload);
+                } else {
+                    let _ = vad_delete();
+                }
+            }
+            if vad_installed() {
+                srow_tip(ui, &pal, tr(lang, "vad_use"), "", None, tr(lang, "vad_use_hint"), |ui| {
+                    toggle(ui, &pal, &mut self.prefs.meeting.vad);
+                });
+            }
+        }
         {
             use notecraft_meeting::models::{parakeet_delete, parakeet_installed, PARAKEET_MB};
             let fetching = fetching_name.as_deref() == Some("Parakeet");
@@ -157,12 +182,18 @@ impl NcApp {
             if speaker_installed() {
                 let known = notecraft_meeting::voice::load();
                 let state = match &known {
+                    Some(v) if v.enrolled => tr(lang, "my_voice_enrolled").to_string(),
                     Some(v) => format!("{} ({:.0} min)", tr(lang, "my_voice_known"), v.secs / 60.0),
                     None => tr(lang, "my_voice_unknown").to_string(),
                 };
                 srow_tip(ui, &pal, tr(lang, "my_voice"), &state, None, tr(lang, "my_voice_hint"), |ui| {
                     if known.is_some() && crate::widgets::text_link(ui, &pal, tr(lang, "my_voice_forget")).clicked() {
                         let _ = notecraft_meeting::voice::forget();
+                    }
+                    let train =
+                        if known.as_ref().is_some_and(|v| v.enrolled) { "my_voice_retrain" } else { "my_voice_train" };
+                    if crate::widgets::text_link(ui, &pal, tr(lang, train)).clicked() {
+                        self.meeting_action(crate::meeting::MeetingAction::EnrollVoice);
                     }
                 });
             }
