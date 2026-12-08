@@ -441,11 +441,141 @@ pub fn is_noise(text: &str) -> bool {
     }
     let bracketed = (t.starts_with('[') && t.ends_with(']')) || (t.starts_with('(') && t.ends_with(')'));
     let lower = t.to_lowercase();
-    bracketed
-        || is_looping(t)
-        || ["thanks for watching", "thank you for watching", "sous-titrage", "sous-titres réalisés", "amara.org"]
-            .iter()
-            .any(|p| lower.contains(p))
+    bracketed || is_looping(t) || HALLUCINATIONS.iter().any(|p| lower.contains(p))
+}
+
+/// Phrases Whisper learnt from subtitled videos and writes on silence or noise; never said in a meeting.
+const HALLUCINATIONS: &[&str] = &[
+    "thanks for watching",
+    "thank you for watching",
+    "please subscribe",
+    "like and subscribe",
+    "subscribe to my channel",
+    "subtitles by",
+    "transcribed by",
+    "transcription by",
+    "sous-titrage",
+    "sous-titres réalisés",
+    "sous-titres par",
+    "sous-titres fait par",
+    "amara.org",
+    "merci d'avoir regardé",
+    "merci de votre attention et à bientôt",
+    "abonnez-vous",
+    "n'oubliez pas de vous abonner",
+    "la communauté d'amara",
+];
+
+/// Short phrases that are real speech in a meeting but that Whisper also writes on silence: kept only when
+/// the model is fairly sure something was said.
+const SILENCE_WORDS: &[&str] = &["merci", "merci beaucoup", "thank you", "thanks", "bye", "au revoir", "you", "okay"];
+
+/// Above this "no speech" probability a segment is thrown away whatever it says; above `DOUBT` a short
+/// phrase that Whisper also writes on silence is.
+const NO_SPEECH: f32 = 0.8;
+const DOUBT: f32 = 0.4;
+
+/// Whether a segment of Whisper text, with the probability Whisper gives that nothing was said, is silence.
+pub fn is_silence(text: &str, no_speech: f32) -> bool {
+    if no_speech > NO_SPEECH {
+        return true;
+    }
+    let bare: String =
+        text.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().replace(['.', '!', ',', '?'], "");
+    no_speech > DOUBT && SILENCE_WORDS.contains(&bare.trim())
+}
+
+/// The longest stretch of the previous text given to Whisper as context, in characters (part of its ~224
+/// tokens; the person's words come first).
+const MAX_CONTEXT_CHARS: usize = 200;
+
+/// The hint for the next piece: the person's words, then the end of what was just said on the same track, so
+/// names and sentences cut by a piece boundary carry over. Cut at whole words.
+pub fn context_prompt(vocabulary: &str, previous: &str) -> String {
+    let tail: String = {
+        let chars: Vec<char> = previous.trim().chars().collect();
+        let start = chars.len().saturating_sub(MAX_CONTEXT_CHARS);
+        let tail: String = chars[start..].iter().collect();
+        if start > 0 {
+            tail.split_once(' ').map_or(tail.clone(), |(_, rest)| rest.to_string())
+        } else {
+            tail
+        }
+    };
+    match (vocabulary.is_empty(), tail.is_empty()) {
+        (_, true) => vocabulary.to_string(),
+        (true, false) => tail,
+        (false, false) => format!("{vocabulary}. {tail}"),
+    }
+}
+
+/// Words of a page that look like names (capitalised, not starting a sentence), to add to the vocabulary:
+/// who attends, the client, the project. At most `max`, without duplicates.
+pub fn names_in(text: &str, max: usize) -> Vec<String> {
+    const COMMON: &[&str] = &[
+        "The",
+        "This",
+        "That",
+        "We",
+        "You",
+        "They",
+        "Les",
+        "Le",
+        "La",
+        "Des",
+        "Une",
+        "Un",
+        "Nous",
+        "Vous",
+        "Ils",
+        "Elles",
+        "Pour",
+        "Avec",
+        "Dans",
+        "Sur",
+        "Par",
+        "Mais",
+        "Donc",
+        "Notes",
+        "Note",
+        "Agenda",
+        "Ordre",
+        "Points",
+        "Meeting",
+        "Réunion",
+        "Transcript",
+        "Transcription",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Lundi",
+        "Mardi",
+        "Mercredi",
+        "Jeudi",
+        "Vendredi",
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let mut sentence_start = true;
+        for raw in line.split_whitespace() {
+            let w = raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
+            let starts = sentence_start;
+            sentence_start = raw.ends_with(['.', '!', '?']);
+            let upper = w.chars().next().is_some_and(char::is_uppercase);
+            if starts || !upper || w.chars().count() < 3 || COMMON.contains(&w) {
+                continue;
+            }
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(w)) {
+                out.push(w.to_string());
+                if out.len() >= max {
+                    return out;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Why a piece of text was thrown away, for the trace: "loop" (the same words over and over) or "noise".
@@ -547,6 +677,8 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
     let mut parakeet: Option<parakeet_rs::ParakeetTDT> = None;
     let mut parakeet_failed = false;
     let prompt = vocabulary_prompt(vocabulary);
+    // the end of what was last said on each track, given as context to the next piece of that track
+    let mut previous: HashMap<String, String> = HashMap::new();
     let terms = vocabulary_terms(vocabulary);
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
     while let Ok(job) = rx.recv() {
@@ -670,8 +802,15 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                     params.set_suppress_blank(true);
                     params.set_no_speech_thold(0.6);
                     params.set_language(locked.as_deref());
-                    if !prompt.is_empty() {
-                        params.set_initial_prompt(&prompt);
+                    let key = match &who {
+                        Speaker::Unknown => String::new(),
+                        Speaker::Named(l) => format!("n:{l}"),
+                        Speaker::Remote(p) => format!("r:{p}"),
+                        Speaker::Mic(..) => "m:".to_string(),
+                    };
+                    let hint = context_prompt(&prompt, previous.get(&key).map_or("", String::as_str));
+                    if !hint.is_empty() {
+                        params.set_initial_prompt(&hint);
                     }
                     if let Err(e) = state.full(params, &samples) {
                         return fail(e.to_string());
@@ -679,12 +818,15 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                     info.engine = "whisper".into();
                     for seg in state.as_iter() {
                         let s = seg.to_string();
+                        let silent = is_silence(&s, seg.no_speech_probability());
                         if is_noise(&s) && !s.trim().is_empty() {
                             info.dropped.push(drop_reason(&s).into());
+                        } else if silent {
+                            info.dropped.push("silence".into());
                         } else if echoes_vocabulary(&s, &terms) {
                             info.dropped.push("vocabulary".into());
                         }
-                        if !is_noise(&s) && !echoes_vocabulary(&s, &terms) {
+                        if !is_noise(&s) && !silent && !echoes_vocabulary(&s, &terms) {
                             if !text.is_empty() {
                                 text.push(' ');
                             }
@@ -697,6 +839,8 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                     // the language this piece was written in: the one chosen, or what Whisper found by itself
                     let detected = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_string);
                     info.language = locked.clone().or(detected).unwrap_or_default();
+                    // context for the next piece of this track; a piece with nothing kept breaks the thread
+                    previous.insert(key, text.clone());
                 }
                 info.chars = text.chars().count();
                 let _ = etx.send(Event::Chunk(info));
@@ -795,6 +939,37 @@ mod tests {
         assert_eq!(LanguagePick::new("fr").current.as_deref(), Some("fr"));
         assert_eq!(LanguagePick::new("auto:fr, en ,de").allowed, ["fr", "en", "de"]);
         assert_eq!(LanguagePick::new("auto:").allowed, ["fr", "en"]);
+    }
+
+    #[test]
+    fn video_subtitles_and_doubtful_short_words_are_silence_but_real_speech_is_kept() {
+        assert!(is_noise("Sous-titres réalisés par la communauté d'Amara.org"));
+        assert!(is_noise("Merci d'avoir regardé cette vidéo !"));
+        assert!(is_noise("N'oubliez pas de vous abonner"));
+        assert!(!is_noise("Merci pour le point sur le budget."));
+        assert!(is_silence("Merci.", 0.5), "a lone thanks the model doubts");
+        assert!(!is_silence("Merci.", 0.1), "a lone thanks really said");
+        assert!(!is_silence("On valide le budget.", 0.5));
+        assert!(is_silence("On valide le budget.", 0.9));
+    }
+
+    #[test]
+    fn the_context_carries_the_end_of_the_last_piece_after_the_words() {
+        assert_eq!(context_prompt("", ""), "");
+        assert_eq!(context_prompt("Kudelski", ""), "Kudelski");
+        assert_eq!(context_prompt("", "on parle du budget"), "on parle du budget");
+        assert_eq!(context_prompt("Kudelski", "on parle du budget"), "Kudelski. on parle du budget");
+        let long = "mot ".repeat(100);
+        let c = context_prompt("", &long);
+        assert!(c.chars().count() <= MAX_CONTEXT_CHARS && c.starts_with("mot"), "{c}");
+    }
+
+    #[test]
+    fn names_are_taken_from_the_page_but_not_sentence_starts_or_common_words() {
+        let page = "Réunion avec Amélie Dupont et Thomas.\nParticipants: Yanick, Sabrina\nOn parle de Kudelski et du SENTINEL.";
+        let n = names_in(page, 10);
+        assert_eq!(n, ["Amélie", "Dupont", "Thomas", "Yanick", "Sabrina", "Kudelski", "SENTINEL"], "{n:?}");
+        assert_eq!(names_in(page, 2).len(), 2);
     }
 
     #[test]

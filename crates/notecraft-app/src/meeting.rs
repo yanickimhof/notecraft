@@ -776,10 +776,11 @@ impl NcApp {
             }
         };
         let device = recorder.device_name().to_string();
+        let vocabulary = self.meeting_vocabulary(&target, block);
         let transcriber = Transcriber::start_engine(
             &model.path(),
             &self.prefs.meeting.language,
-            &self.prefs.meeting.vocabulary,
+            &vocabulary,
             &self.prefs.meeting.engine,
         );
         let title = format!("{} {}", self.t("meeting_default_title"), now_label());
@@ -806,7 +807,7 @@ impl NcApp {
             language: p.language.clone(),
             engine: p.engine.clone(),
             model: model.id.to_string(),
-            vocabulary: notecraft_meeting::transcribe::vocabulary_terms(&p.vocabulary).len(),
+            vocabulary: notecraft_meeting::transcribe::vocabulary_terms(&vocabulary).len(),
             ..Default::default()
         };
         let (mut wav_mic, mut wav_sys) = (None, None);
@@ -1384,11 +1385,12 @@ impl NcApp {
             return;
         }
         let Some(model) = WhisperModel::by_id(&d.model).filter(|m| m.installed()) else { return };
+        let vocabulary = self.meeting_vocabulary(&d.target, d.block);
         let opts = replay::Options {
             model: model.path(),
             model_id: model.id.to_string(),
             language: d.language.clone(),
-            vocabulary: self.prefs.meeting.vocabulary.clone(),
+            vocabulary,
             engine: d.engine.clone(),
             me: self.t("speaker_me").to_string(),
             others: self.t("speaker_others").to_string(),
@@ -1453,6 +1455,35 @@ impl NcApp {
         let after = trace::metrics(&lines, &after_chunks, &vocabulary);
         d.report = trace::report(&t, fr);
         d.result = Some(ReplayResult { table: trace::compare(&before, &after, fr), lines });
+    }
+
+    /// The words given to the speech engine: the person's vocabulary, then the names found in the page above
+    /// the meeting (its title, agenda, attendees).
+    fn meeting_vocabulary(&mut self, target: &Target, block: u64) -> String {
+        let page = self
+            .ws
+            .as_mut()
+            .and_then(|ws| {
+                NcApp::blocks_mut(ws, target).map(|b| {
+                    b.iter().take_while(|x| x.id != block).map(|x| x.text.as_str()).collect::<Vec<_>>().join("\n")
+                })
+            })
+            .unwrap_or_default();
+        let title = match (self.ws.as_ref(), target) {
+            (Some(ws), Target::Doc(notecraft_core::DocId::Page(id))) => {
+                ws.pages.get(id).map(|p| p.meta.title.clone()).unwrap_or_default()
+            }
+            _ => String::new(),
+        };
+        let names = notecraft_meeting::transcribe::names_in(&format!("{title}\n{page}"), 30);
+        let mut v = self.prefs.meeting.vocabulary.trim().to_string();
+        for n in names {
+            if !v.is_empty() {
+                v.push('\n');
+            }
+            v.push_str(&n);
+        }
+        v
     }
 
     /// The lines of the meeting's transcript, as written in the page.
