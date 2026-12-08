@@ -424,7 +424,7 @@ fn edits(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// Puts the person's words back where the engine misspelt them ("Kudeleski" -> "Kudelski", "orion" -> "Orion"):
+/// Puts the person's words back where the engine misspelt them ("Contosso" -> "Contoso", "orion" -> "Orion"):
 /// a run of one to three words close to a term (same first letter; one change from 5 letters, two from 12;
 /// a 4-letter term only gets its capitals back) is replaced by the term. Terms under 4 letters are left alone. Returns the text
 /// and the number of corrections.
@@ -1082,9 +1082,9 @@ mod tests {
     #[test]
     fn the_context_carries_the_end_of_the_last_piece_after_the_words() {
         assert_eq!(context_prompt("", ""), "");
-        assert_eq!(context_prompt("Kudelski", ""), "Kudelski");
+        assert_eq!(context_prompt("Contoso", ""), "Contoso");
         assert_eq!(context_prompt("", "on parle du budget"), "on parle du budget");
-        assert_eq!(context_prompt("Kudelski", "on parle du budget"), "Kudelski. on parle du budget");
+        assert_eq!(context_prompt("Contoso", "on parle du budget"), "Contoso. on parle du budget");
         let long = "mot ".repeat(100);
         let c = context_prompt("", &long);
         assert!(c.chars().count() <= MAX_CONTEXT_CHARS && c.starts_with("mot"), "{c}");
@@ -1092,22 +1092,23 @@ mod tests {
 
     #[test]
     fn names_are_taken_from_the_page_but_not_sentence_starts_or_common_words() {
-        let page = "Réunion avec Amélie Dupont et Thomas.\nParticipants: Yanick, Sabrina\nOn parle de Kudelski et du SENTINEL.";
+        let page =
+            "Réunion avec Amélie Dupont et Thomas.\nParticipants: Julie, Sabrina\nOn parle de Contoso et du ORION.";
         let n = names_in(page, 10);
-        assert_eq!(n, ["Amélie", "Dupont", "Thomas", "Yanick", "Sabrina", "Kudelski", "SENTINEL"], "{n:?}");
+        assert_eq!(n, ["Amélie", "Dupont", "Thomas", "Julie", "Sabrina", "Contoso", "ORION"], "{n:?}");
         assert_eq!(names_in(page, 2).len(), 2);
     }
 
     #[test]
     fn misspelt_names_of_the_vocabulary_are_put_right_and_other_words_are_left_alone() {
         let terms: Vec<String> =
-            ["Kudelski", "Minergie", "Orion", "Alpenda Ventilation", "EKZ"].iter().map(|s| s.to_string()).collect();
-        let (t, n) = correct_vocabulary("On a vu Kudeleski et orion, puis alpenda ventilations.", &terms);
-        assert_eq!(t, "On a vu Kudelski et Orion, puis Alpenda Ventilation.");
+            ["Contoso", "Minergie", "Orion", "Alpha Ventilation", "ABC"].iter().map(|s| s.to_string()).collect();
+        let (t, n) = correct_vocabulary("On a vu Contosso et orion, puis alpha ventilations.", &terms);
+        assert_eq!(t, "On a vu Contoso et Orion, puis Alpha Ventilation.");
         assert_eq!(n, 3);
         let (t, n) = correct_vocabulary("Une énergie minérale et des orages.", &terms);
         assert_eq!((t.as_str(), n), ("Une énergie minérale et des orages.", 0), "close but not the same word");
-        assert_eq!(correct_vocabulary("Kudelski Minergie EKZ ekz", &terms).1, 0, "short terms are left alone");
+        assert_eq!(correct_vocabulary("Contoso Minergie ABC ekz", &terms).1, 0, "short terms are left alone");
     }
 
     #[test]

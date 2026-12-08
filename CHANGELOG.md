@@ -4,17 +4,12 @@ New features by version. Bug fixes are not itemised.
 
 ## 0.8.0 (2026-12-08)
 
-- Meetings: Diagnostic window per meeting, audio kept 30 days, transcribe again with another engine and compare
-- Meetings: microphone and system audio recorded by default; your voice is told apart from the room (train it by reading a few sentences), the call echo is left out
-- Meetings: language checked on every piece between French and English, fewer invented lines on silence, optional voice detection (Silero VAD)
-- Meetings: Parakeet used for French and English, names of your vocabulary and of the page put right after transcription
-- Meetings: the same checks for local and cloud notes, doubtful lines marked "(uncertain)", rewrite with the other AI, names suggested for speakers
-- Meetings: notes by the AI can be switched off
-- Local AI: any model of the Ollama library can be downloaded by its name, besides the list suited to this Mac
-
-## 0.7.1 (2026-12-08)
-
-- Bug fixes
+- Meetings: Diagnostic per meeting, audio kept 30 days, transcribe again and compare
+- Meetings: microphone and call recorded together; your voice is told apart from the room (train it by reading a few sentences), the call echo is removed
+- Meetings: French or English checked on every piece, fewer invented lines on silence, optional voice detection
+- Meetings: Parakeet for French and English, names from your vocabulary and from the page spelled right
+- Meeting notes: the same checks for local and cloud AI, doubtful lines marked "(uncertain)", rewrite with the other AI, speaker names suggested, AI can be switched off
+- Local AI: any Ollama model by its name
 
 ## 0.7.0 (2026-12-04)
 

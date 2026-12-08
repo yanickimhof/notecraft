@@ -1183,9 +1183,9 @@ mod tests {
 
     #[test]
     fn spellings_of_the_template_reach_every_step() {
-        let tpl = "- Glossary: prefer these spellings: Atlantis, Shield\n- Known recognition errors (heard → correct): Sayan → SCION\n- Write short notes";
+        let tpl = "- Glossary: prefer these spellings: Atlantis, Falcon\n- Known recognition errors (heard → correct): Orian → Orion\n- Write short notes";
         let g = glossary_lines(tpl);
-        assert!(g.contains("Atlantis") && g.contains("SCION") && !g.contains("short notes"));
+        assert!(g.contains("Atlantis") && g.contains("Orion") && !g.contains("short notes"));
         assert!(glossary_lines("## Summary").is_empty());
     }
 

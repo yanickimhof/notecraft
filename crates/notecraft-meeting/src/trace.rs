@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn the_metrics_read_the_transcript_without_a_reference() {
         let lines: Vec<String> = [
-            "[00:00] Me : bonjour à tous, on parle du budget Kudelski",
+            "[00:00] Me : bonjour à tous, on parle du budget Contoso",
             "[00:10] Speaker 1 : oui le budget le budget le budget le budget",
             "plain line without speaker",
         ]
@@ -514,7 +514,7 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         let s = &sample().sessions[0];
-        let m = metrics(&lines, &s.chunks, "Kudelski, Echallens");
+        let m = metrics(&lines, &s.chunks, "Contoso, Lyon");
         assert_eq!(m.speakers, 2);
         assert_eq!((m.vocabulary_found, m.vocabulary_total), (1, 2));
         assert_eq!(m.switches, 2); // en, ko, fr
