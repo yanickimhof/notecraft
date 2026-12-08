@@ -42,7 +42,7 @@ pub struct Outcome {
 /// How a track is handed to the transcriber.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Role {
-    /// The person recording, named "Me".
+    /// The microphone next to the other people's track: the person recording, or voices of the room.
     Me,
     /// Voices told apart ("Speaker 1"...).
     Voices,
@@ -50,16 +50,13 @@ enum Role {
     Plain,
 }
 
-/// Below this the Mac played nothing: the call was heard through the room by the microphone.
-const SYSTEM_SOUND: f32 = 0.002;
 /// Pieces handed to the transcriber ahead of what it has done, so that Stop is quick.
 const AHEAD: usize = 3;
 
 /// How the tracks of a recording are labelled: `mic` and `system` are what was kept; `room` says the
-/// microphone was recorded with the voices told apart.
+/// microphone alone was recorded with the voices told apart.
 fn roles(mic: Option<&[f32]>, system: Option<&[f32]>, room: bool) -> (Option<Role>, Option<Role>) {
     match (mic, system) {
-        (Some(_), Some(s)) if crate::chunker::rms(s) < SYSTEM_SOUND => (Some(Role::Voices), None),
         (Some(_), Some(_)) => (Some(Role::Me), Some(Role::Voices)),
         (Some(_), None) => (Some(if room { Role::Voices } else { Role::Plain }), None),
         (None, Some(_)) => (None, Some(Role::Voices)),
@@ -129,13 +126,13 @@ pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress
             let Some((_, track, role, p)) = queue.pop_front() else { break };
             tracks.push_back(track);
             match role {
-                Role::Me => t.push_labeled(p, &opts.me),
+                Role::Me => t.push_mic(p, &opts.me, &opts.others),
                 Role::Voices => t.push_remote(p, &opts.others),
                 Role::Plain => t.push(p),
             }
         }
         if queue.is_empty() && !finished {
-            t.finish();
+            t.finish_without_learning();
             finished = true;
         }
         if progress.cancel.load(Ordering::Relaxed) {
@@ -150,6 +147,7 @@ pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress
             }
             Ok(Event::Text(x)) => out.lines.push(x),
             Ok(Event::Ready) => {}
+            Ok(Event::Note(what)) => out.trace.events.push(crate::trace::EventTrace { at: done_samples, what }),
             Ok(Event::Done) => break,
             Ok(Event::Failed(e)) => return Err(e),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -166,10 +164,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_silent_system_track_means_the_call_was_heard_in_the_room() {
+    fn each_track_is_handed_over_the_way_it_was_recorded() {
         let loud = vec![0.1f32; 10];
         let quiet = vec![0.0f32; 10];
-        assert_eq!(roles(Some(&loud), Some(&quiet), false), (Some(Role::Voices), None));
+        // the microphone is told apart by voice in both cases: a silent system track just adds nothing
+        assert_eq!(roles(Some(&loud), Some(&quiet), false), (Some(Role::Me), Some(Role::Voices)));
         assert_eq!(roles(Some(&loud), Some(&loud), false), (Some(Role::Me), Some(Role::Voices)));
         assert_eq!(roles(Some(&loud), None, true), (Some(Role::Voices), None));
         assert_eq!(roles(Some(&loud), None, false), (Some(Role::Plain), None));

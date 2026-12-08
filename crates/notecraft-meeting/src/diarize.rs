@@ -211,7 +211,30 @@ pub struct Diarizer {
     /// One vector of length 1 per speaker, with the seconds of speech behind it.
     #[cfg(target_os = "macos")]
     centres: Vec<(Vec<f32>, f32)>,
+    /// The voice of the person recording: learnt in earlier meetings or in this one, and the seconds behind it.
+    #[cfg(target_os = "macos")]
+    me: Option<(Vec<f32>, f32)>,
+    /// Seconds of this meeting recognised as the person recording.
+    #[cfg(target_os = "macos")]
+    me_secs: f32,
+    /// Who spoke last on the microphone.
+    mic_last: Option<MicVoice>,
+    /// True once a voice was heard on the other people's track.
+    pub remote_seen: bool,
 }
+
+/// Who is speaking on the microphone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicVoice {
+    /// The person recording.
+    Me,
+    /// Someone else in the room, or the call heard through the speakers: numbered with the other voices.
+    Other(usize),
+}
+
+/// Cosine similarity from which a stretch is the person recording.
+#[cfg(target_os = "macos")]
+pub const ME_COSINE: f32 = 0.5;
 
 /// Cosine similarity from which two stretches are the same speaker (neural model).
 #[cfg(target_os = "macos")]
@@ -249,6 +272,17 @@ impl Diarizer {
             // too short to tell (a "yes", a "hm"): whoever spoke before
             let Some(v) = net.embed(samples) else { return self.last };
             let secs = samples.len() as f32 / SAMPLE_RATE as f32;
+            let id = self.place(v, secs);
+            self.last = id;
+            return id;
+        }
+        self.assign(voice_print(samples))
+    }
+
+    /// Gives a voice vector a speaker number: the nearest speaker if close enough, a new one otherwise.
+    #[cfg(target_os = "macos")]
+    fn place(&mut self, v: Vec<f32>, secs: f32) -> usize {
+        {
             let best = self
                 .centres
                 .iter()
@@ -270,13 +304,56 @@ impl Diarizer {
                     self.centres.len() - 1
                 }
             };
-            self.last = id;
-            return id;
+            id
         }
-        self.assign(voice_print(samples))
+    }
+
+    /// The voice of the person recording, learnt in earlier meetings (neural model only).
+    #[cfg(target_os = "macos")]
+    pub fn set_me(&mut self, voice: Option<(Vec<f32>, f32)>) {
+        self.me = voice.filter(|(v, _)| !v.is_empty());
+    }
+
+    /// The voice of the person recording as known at the end of the meeting, with the seconds heard in it.
+    #[cfg(target_os = "macos")]
+    pub fn me(&self) -> Option<(&[f32], f32, f32)> {
+        self.me.as_ref().map(|(v, w)| (v.as_slice(), *w, self.me_secs))
+    }
+
+    /// Who speaks in a stretch of the microphone track. Without the neural model every stretch is the person
+    /// recording, as before. With it: the person recording when the voice matches theirs; otherwise the voice is
+    /// numbered with the others (the call heard through the speakers gets the number it has on the other track).
+    /// With no voice known yet, the first clear voice on the microphone that is not one of the others is taken
+    /// as the person recording.
+    pub fn assign_mic(&mut self, samples: &[f32]) -> MicVoice {
+        #[cfg(target_os = "macos")]
+        if let Some(net) = self.net.as_mut() {
+            let secs = samples.len() as f32 / SAMPLE_RATE as f32;
+            let Some(v) = net.embed(samples) else { return self.mic_last.unwrap_or(MicVoice::Me) };
+            let close_to_me = self.me.as_ref().map(|(c, _)| crate::speaker_net::cosine(c, &v));
+            let close_to_other =
+                self.centres.iter().map(|(c, _)| crate::speaker_net::cosine(c, &v)).fold(f32::MIN, f32::max);
+            let who = match close_to_me {
+                Some(m) if m >= ME_COSINE && m >= close_to_other => MicVoice::Me,
+                None if secs >= 1.5 && close_to_other < SAME_SPEAKER_COSINE => MicVoice::Me,
+                _ => MicVoice::Other(self.place(v.clone(), secs)),
+            };
+            if who == MicVoice::Me {
+                self.me = Some(match self.me.take() {
+                    Some((c, w)) => (merge(&c, w, &v, secs), w + secs),
+                    None => (v, secs),
+                });
+                self.me_secs += secs;
+            }
+            self.mic_last = Some(who);
+            return who;
+        }
+        let _ = samples;
+        MicVoice::Me
     }
 
     /// The speaker of a stretch of speech. A stretch too short to tell goes to whoever spoke last.
+    /// (Built-in voice print, used when the neural model is not installed.)
     pub fn assign(&mut self, print: Option<VoicePrint>) -> usize {
         let Some(p) = print else { return self.last };
         let nearest =
@@ -304,6 +381,15 @@ impl Diarizer {
         self.last = id;
         id
     }
+}
+
+/// The weighted mean of two voice vectors, brought back to length 1.
+#[cfg(target_os = "macos")]
+pub fn merge(a: &[f32], wa: f32, b: &[f32], wb: f32) -> Vec<f32> {
+    let mut m: Vec<f32> = a.iter().zip(b).map(|(x, y)| x * wa + y * wb).collect();
+    let n = m.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+    m.iter_mut().for_each(|x| *x /= n);
+    m
 }
 
 #[cfg(test)]

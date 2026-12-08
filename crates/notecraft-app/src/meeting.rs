@@ -159,8 +159,6 @@ struct Session {
     started: Instant,
     loudest: f32,
     /// Loudest the microphone and the system audio have been (both sources recorded).
-    mic_loudest: f32,
-    sys_loudest: f32,
     /// The user was told that the system audio is silent.
     sys_warned: bool,
     /// The Mac plays nothing, so the voices of the room are told apart on the microphone.
@@ -181,12 +179,9 @@ struct Session {
 impl Session {
     /// Sends a piece of microphone audio (or the only track) to the transcriber, labelled the way it should be.
     fn push_main(&mut self, chunk: Vec<f32>) {
-        if self.split && self.room_mode {
-            self.tracks.push_back("room");
-            self.transcriber.push_remote(chunk, &self.others);
-        } else if self.split {
+        if self.split {
             self.tracks.push_back("mic");
-            self.transcriber.push_labeled(chunk, &self.me);
+            self.transcriber.push_mic(chunk, &self.me, &self.others);
         } else if self.remote_only {
             self.tracks.push_back(if self.trace.source == "system" { "system" } else { "room" });
             self.transcriber.push_remote(chunk, &self.others);
@@ -434,10 +429,17 @@ pub fn rename_speaker(blocks: &mut [Block], j: usize, old: &str, new: &str) -> u
 /// Loudness above which the system audio counts as playing something.
 const SYSTEM_SOUND: f32 = 0.002;
 
-/// Whether a recording of both sources should treat the microphone as a room: after half a minute the
-/// microphone has heard people and the Mac has played nothing.
-fn room_fallback(elapsed_secs: u64, mic_loudest: f32, sys_loudest: f32) -> bool {
-    elapsed_secs >= 30 && mic_loudest > 0.02 && sys_loudest < SYSTEM_SOUND
+/// Whether, in a recording of both sources, the meeting is heard through the room right now: over the last
+/// 30 seconds (three ten-second windows) the Mac played nothing while the microphone heard people. Some(false)
+/// when the Mac plays sound again; None while it cannot be told yet. Looked at again all along the meeting.
+fn room_heard(levels: &[Levels]) -> Option<bool> {
+    let last = levels.last()?;
+    if last.system >= SYSTEM_SOUND {
+        return Some(false);
+    }
+    let recent = &levels[levels.len().saturating_sub(3)..];
+    (recent.len() == 3 && recent.iter().all(|l| l.system < SYSTEM_SOUND) && recent.iter().any(|l| l.mic > 0.01))
+        .then_some(true)
 }
 
 /// "22 Nov 2026 23:40", local time.
@@ -844,8 +846,6 @@ impl NcApp {
             finishing: false,
             started: Instant::now(),
             loudest: 0.0,
-            mic_loudest: 0.0,
-            sys_loudest: 0.0,
             sys_warned: false,
             room_mode: false,
             device,
@@ -1101,25 +1101,26 @@ impl NcApp {
                 s.keep(&mic, &sys);
                 let r = s.recorder.as_ref().expect("checked above");
                 s.loudest = s.loudest.max(r.level());
-                if s.split {
-                    s.mic_loudest = s.mic_loudest.max(r.mic_level());
-                    s.sys_loudest = s.sys_loudest.max(r.system_level());
-                }
             }
             // The microphone hears people but the Mac plays nothing: the call is heard through the room, so
             // the voices are told apart on the microphone. If the Mac starts playing, the sources are kept apart again.
+            // The microphone track is always told apart by voice, so nothing changes in how it is transcribed;
+            // this only notes it and tells the person once.
             if s.split && !s.finishing {
-                if !s.room_mode
-                    && !s.sys_warned
-                    && room_fallback(s.started.elapsed().as_secs(), s.mic_loudest, s.sys_loudest)
-                {
-                    s.room_mode = true;
-                    s.sys_warned = true;
-                    silent_system = true;
-                    s.note("room voices: the Mac plays nothing");
-                } else if s.room_mode && s.sys_loudest >= SYSTEM_SOUND {
-                    s.room_mode = false;
-                    s.note("sources apart again: the Mac plays sound");
+                match room_heard(&s.trace.levels) {
+                    Some(true) if !s.room_mode => {
+                        s.room_mode = true;
+                        s.note("room: the Mac plays nothing, voices told apart on the microphone");
+                        if !s.sys_warned {
+                            s.sys_warned = true;
+                            silent_system = true;
+                        }
+                    }
+                    Some(false) if s.room_mode => {
+                        s.room_mode = false;
+                        s.note("call: the Mac plays sound again");
+                    }
+                    _ => {}
                 }
             }
             if !s.finishing {
@@ -1143,6 +1144,7 @@ impl NcApp {
                         c.track = s.tracks.pop_front().unwrap_or("mixed").to_string();
                         s.trace.chunks.push(c);
                     }
+                    Event::Note(n) => s.note(&n),
                     Event::Done => done = true,
                     Event::Failed(e) => failed = Some(e),
                 }
@@ -1570,11 +1572,15 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_mac_with_a_heard_room_switches_to_voices_on_the_microphone() {
-        assert!(room_fallback(30, 0.05, 0.0));
-        assert!(!room_fallback(10, 0.05, 0.0), "too early");
-        assert!(!room_fallback(60, 0.005, 0.0), "nobody speaks");
-        assert!(!room_fallback(60, 0.05, 0.05), "the Mac plays the call");
+    fn the_room_is_told_from_the_last_half_minute_not_from_the_start() {
+        let w = |mic: f32, system: f32| Levels { at: 0.0, mic, system };
+        assert_eq!(room_heard(&[]), None);
+        assert_eq!(room_heard(&[w(0.05, 0.0), w(0.05, 0.0)]), None, "too early");
+        assert_eq!(room_heard(&[w(0.05, 0.0), w(0.05, 0.0), w(0.05, 0.0)]), Some(true));
+        assert_eq!(room_heard(&[w(0.005, 0.0), w(0.005, 0.0), w(0.005, 0.0)]), None, "nobody speaks");
+        assert_eq!(room_heard(&[w(0.05, 0.0), w(0.05, 0.0), w(0.05, 0.01)]), Some(false), "the Mac plays");
+        // a call that played at the start and stopped is seen too (the old peak-based check never saw it)
+        assert_eq!(room_heard(&[w(0.05, 0.3), w(0.05, 0.0), w(0.05, 0.0), w(0.05, 0.0)]), Some(true));
     }
 
     #[test]

@@ -15,6 +15,8 @@ pub enum Event {
     /// What happened to one chunk: sent once for every chunk pushed, in order, before its text. The track is
     /// left empty: the caller knows which track it pushed.
     Chunk(crate::trace::ChunkTrace),
+    /// Something worth keeping in the meeting's trace ("echo removed at 12:31", "voice learnt").
+    Note(String),
     /// Every chunk sent before `finish` has been transcribed.
     Done,
     Failed(String),
@@ -29,12 +31,17 @@ enum Speaker {
     Named(String),
     /// The people on the other end: told apart by their voices and numbered, "Speaker 1", "Speaker 2"...
     Remote(String),
+    /// The microphone when the other people have their own track: the person recording (first name) or
+    /// someone else in the room (numbered with the other voices). What the microphone only picks up from the
+    /// speakers (the call itself) is removed.
+    Mic(String, String),
 }
 
 enum Job {
     /// Samples, who they belong to, and where they start in the recording (seconds).
     Chunk(Vec<f32>, Speaker, f32),
-    Finish,
+    /// Report `Done` once the queue is empty; true to keep what was learnt about the voice of the person recording.
+    Finish(bool),
 }
 
 /// Handle to the worker thread. Drop it to stop the worker.
@@ -97,9 +104,23 @@ impl Transcriber {
         let _ = self.tx.send(Job::Chunk(samples, Speaker::Remote(prefix.to_string()), at));
     }
 
-    /// Asks for `Event::Done` once the queue is empty.
+    /// The microphone track when the other people have their own track (`push_remote`): the text comes back
+    /// as "me : text" for the person recording, "others N : text" for someone else in the room, and the call
+    /// heard again through the speakers is left out.
+    pub fn push_mic(&self, samples: Vec<f32>, me: &str, others: &str) {
+        let at = self.stamp("m:", samples.len());
+        let _ = self.tx.send(Job::Chunk(samples, Speaker::Mic(me.to_string(), others.to_string()), at));
+    }
+
+    /// Asks for `Event::Done` once the queue is empty. What the meeting taught about the voice of the person
+    /// recording is kept for the next meetings.
     pub fn finish(&self) {
-        let _ = self.tx.send(Job::Finish);
+        let _ = self.tx.send(Job::Finish(true));
+    }
+
+    /// Like `finish`, without learning the voice (a meeting transcribed again must not count twice).
+    pub fn finish_without_learning(&self) {
+        let _ = self.tx.send(Job::Finish(false));
     }
 }
 
@@ -169,6 +190,103 @@ fn remote_runs_timed(
         }
     }
     runs.into_iter().map(|(id, from, t)| (from, format!("{prefix} {} : {t}", id + 1))).collect()
+}
+
+/// Runs of microphone speech by speaker: (first sample, last sample, line). Uses `assign_mic`.
+fn mic_runs_timed(
+    segments: &[(String, usize, usize)],
+    samples: &[f32],
+    diarizer: &mut crate::diarize::Diarizer,
+    me: &str,
+    others: &str,
+) -> Vec<(usize, usize, String)> {
+    let mut runs: Vec<(crate::diarize::MicVoice, usize, usize, String)> = Vec::new();
+    for (text, from, to) in segments {
+        let who = diarizer.assign_mic(&samples[(*from).min(*to)..*to]);
+        match runs.last_mut() {
+            Some((last, _, end, t)) if *last == who => {
+                t.push(' ');
+                t.push_str(text);
+                *end = *to;
+            }
+            _ => runs.push((who, *from, *to, text.clone())),
+        }
+    }
+    runs.into_iter()
+        .map(|(who, from, to, t)| {
+            let line = match who {
+                crate::diarize::MicVoice::Me => format!("{me} : {t}"),
+                crate::diarize::MicVoice::Other(id) => format!("{others} {} : {t}", id + 1),
+            };
+            (from, to, line)
+        })
+        .collect()
+}
+
+/// The words of a line worth comparing (three letters or more, lower case).
+fn echo_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 3).map(str::to_lowercase).collect()
+}
+
+/// Microphone lines are held back until the other track has been transcribed past them, so that a line
+/// the microphone only heard from the speakers (the call itself, without headphones) can be dropped.
+#[derive(Default)]
+struct Echo {
+    /// Text of the other track: (from, to, words), in seconds of the recording.
+    remote: std::collections::VecDeque<(f32, f32, Vec<String>)>,
+    /// How far the other track has been transcribed.
+    remote_until: f32,
+    /// Microphone lines waiting: (from, to, line).
+    waiting: std::collections::VecDeque<(f32, f32, String)>,
+    /// How far the microphone track has been transcribed.
+    mic_until: f32,
+}
+
+/// Share of a microphone line's words said on the other track at the same time, from which it is an echo.
+const ECHO_SHARE: f32 = 0.6;
+/// Seconds of leeway between the two tracks.
+const ECHO_SLACK: f32 = 3.0;
+/// A microphone line is not held back longer than this behind the microphone track.
+const ECHO_WAIT: f32 = 60.0;
+
+impl Echo {
+    /// True when `line` (from..to seconds) repeats what the other track said at the same time.
+    fn is_echo(&self, from: f32, to: f32, line: &str) -> bool {
+        let words = echo_words(split_time(line).1.split_once(" : ").map_or(line, |x| x.1));
+        if words.len() < 3 {
+            return false;
+        }
+        let heard: std::collections::HashSet<&str> = self
+            .remote
+            .iter()
+            .filter(|(f, t, _)| *f <= to + ECHO_SLACK && *t >= from - ECHO_SLACK)
+            .flat_map(|(_, _, w)| w.iter().map(String::as_str))
+            .collect();
+        let same = words.iter().filter(|w| heard.contains(w.as_str())).count();
+        same as f32 / words.len() as f32 >= ECHO_SHARE
+    }
+
+    /// Lines that can go out now (all of them when `all`), echoes left out and reported as notes.
+    fn release(&mut self, all: bool) -> Vec<Event> {
+        let mut out = Vec::new();
+        while let Some((from, to, _)) = self.waiting.front() {
+            let (from, to) = (*from, *to);
+            if !all && to + 0.5 > self.remote_until && to + ECHO_WAIT > self.mic_until {
+                break;
+            }
+            let (_, _, line) = self.waiting.pop_front().expect("front exists");
+            if self.is_echo(from, to, &line) {
+                out.push(Event::Note(format!("echo removed {}", time_tag(from))));
+            } else {
+                out.push(Event::Text(line));
+            }
+        }
+        let keep_from = self.waiting.front().map_or(self.mic_until, |w| w.0) - 2.0 * ECHO_SLACK;
+        while self.remote.front().is_some_and(|r| r.1 < keep_from) {
+            self.remote.pop_front();
+        }
+        out
+    }
 }
 
 /// Which program turns speech into text.
@@ -348,6 +466,9 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
     // In auto mode the language is detected on the first clear speech, then kept for the whole meeting,
     // so a short or noisy chunk cannot flip a French meeting into English.
     let mut diarizer = crate::diarize::Diarizer::new();
+    let known_voice = crate::voice::load();
+    diarizer.set_me(known_voice.as_ref().map(|v| (v.vector.clone(), v.secs)));
+    let mut echo = Echo::default();
     let mut locked: Option<String> = (language != "auto").then(|| language.to_string());
     // Parakeet is loaded only when it is first needed (loading takes a couple of seconds and a lot of memory).
     let mut parakeet: Option<parakeet_rs::ParakeetTDT> = None;
@@ -357,7 +478,21 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
     while let Ok(job) = rx.recv() {
         match job {
-            Job::Finish => {
+            Job::Finish(learn) => {
+                for e in echo.release(true) {
+                    let _ = etx.send(e);
+                }
+                // what this meeting taught about the voice of the person recording, kept for the next ones;
+                // only from a call, where the other people have their own track and cannot be taken for them
+                if learn && diarizer.remote_seen {
+                    if let Some((v, _, secs)) = diarizer.me() {
+                        if let Some(new) = crate::voice::learn(known_voice.as_ref(), v, secs) {
+                            if crate::voice::save(&new).is_ok() {
+                                let _ = etx.send(Event::Note(format!("voice learnt ({secs:.0} s)")));
+                            }
+                        }
+                    }
+                }
                 let _ = etx.send(Event::Done);
             }
             Job::Chunk(mut samples, who, start) => {
@@ -366,12 +501,25 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                     secs: samples.len() as f32 / crate::SAMPLE_RATE as f32,
                     ..Default::default()
                 };
+                let end = start + info.secs;
+                // how far each track has been transcribed, for the echo check; the text is added below
+                let moved = |echo: &mut Echo| {
+                    match &who {
+                        Speaker::Mic(..) => echo.mic_until = echo.mic_until.max(end),
+                        Speaker::Remote(_) => echo.remote_until = echo.remote_until.max(end),
+                        _ => {}
+                    }
+                    echo.release(false)
+                };
                 // Whisper wants at least one second of audio.
                 if samples.len() < crate::SAMPLE_RATE * 11 / 10 {
                     samples.resize(crate::SAMPLE_RATE * 11 / 10, 0.0);
                 }
                 if crate::chunker::rms(&samples) < 0.0015 {
                     let _ = etx.send(Event::Chunk(info));
+                    for e in moved(&mut echo) {
+                        let _ = etx.send(e);
+                    }
                     continue; // silence: nothing to transcribe
                 }
                 let mut text = String::new();
@@ -462,6 +610,9 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                 info.chars = text.chars().count();
                 let _ = etx.send(Event::Chunk(info));
                 if text.is_empty() {
+                    for e in moved(&mut echo) {
+                        let _ = etx.send(e);
+                    }
                     continue;
                 }
                 // when the first words of the chunk are said, in the recording
@@ -477,10 +628,21 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                         let _ = etx.send(Event::Text(format!("{} {}", tag(first), labeled(Some(l), text))));
                     }
                     Speaker::Remote(prefix) => {
+                        diarizer.remote_seen = true;
+                        echo.remote.push_back((start, end, echo_words(&text)));
                         for (first, run) in remote_runs_timed(&segments, &samples, &mut diarizer, prefix) {
                             let _ = etx.send(Event::Text(format!("{} {run}", tag(first))));
                         }
                     }
+                    Speaker::Mic(me, others) => {
+                        for (first, last, run) in mic_runs_timed(&segments, &samples, &mut diarizer, me, others) {
+                            let (from, to) = (start + first as f32 / sr, start + last as f32 / sr);
+                            echo.waiting.push_back((from, to, format!("{} {run}", tag(first))));
+                        }
+                    }
+                }
+                for e in moved(&mut echo) {
+                    let _ = etx.send(e);
                 }
             }
         }
@@ -495,6 +657,33 @@ fn worker(_model: &Path, _language: &str, _vocabulary: &str, _engine: &str, _rx:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_call_heard_again_on_the_microphone_is_left_out_and_real_lines_go_out_in_time() {
+        let mut e = Echo::default();
+        e.waiting.push_back((10.0, 14.0, "[00:10] Me : bonjour tout le monde, on commence le budget".into()));
+        e.waiting.push_back((20.0, 23.0, "[00:20] Me : je pense que c'est une excellente idée".into()));
+        e.mic_until = 25.0;
+        assert!(e.release(false).is_empty(), "held until the other track is done");
+        e.remote.push_back((9.0, 15.0, echo_words("Bonjour tout le monde, on commence le budget")));
+        e.remote_until = 30.0;
+        let out = e.release(false);
+        assert_eq!(out.len(), 2);
+        assert!(matches!(&out[0], Event::Note(n) if n.contains("echo")), "{out:?}");
+        assert!(matches!(&out[1], Event::Text(t) if t.contains("excellente")), "{out:?}");
+    }
+
+    #[test]
+    fn a_line_is_not_held_back_forever_when_the_other_track_lags() {
+        let mut e = Echo::default();
+        e.waiting.push_back((10.0, 14.0, "[00:10] Me : une phrase assez longue pour compter".into()));
+        e.mic_until = 30.0;
+        assert!(e.release(false).is_empty());
+        e.mic_until = 80.0;
+        assert_eq!(e.release(false).len(), 1);
+        e.waiting.push_back((90.0, 92.0, "[01:30] Me : oui".into()));
+        assert!(matches!(&e.release(true)[0], Event::Text(_)), "short lines are never echoes");
+    }
 
     #[test]
     fn a_time_tag_is_written_and_read_back() {
@@ -583,7 +772,7 @@ mod tests {
                 Ok(Event::Text(x)) => texts.push(x),
                 Ok(Event::Done) => break,
                 Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                Ok(Event::Ready | Event::Chunk(_)) => {}
+                Ok(Event::Ready | Event::Chunk(_) | Event::Note(_)) => {}
                 Err(_) => panic!("no answer after {:?}", start.elapsed()),
             }
         }
@@ -641,7 +830,7 @@ mod tests {
                     }
                     Ok(Event::Done) => break,
                     Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                    Ok(Event::Ready | Event::Chunk(_)) => {}
+                    Ok(Event::Ready | Event::Chunk(_) | Event::Note(_)) => {}
                     Err(_) => panic!("no answer"),
                 }
             }
@@ -771,7 +960,7 @@ mod tests {
                 Ok(Event::Text(x)) => texts.push(x),
                 Ok(Event::Done) => break,
                 Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                Ok(Event::Ready | Event::Chunk(_)) => {}
+                Ok(Event::Ready | Event::Chunk(_) | Event::Note(_)) => {}
                 Err(_) => panic!("no answer"),
             }
         }

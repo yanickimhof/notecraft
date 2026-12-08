@@ -11,6 +11,7 @@ pub mod replay;
 pub mod speaker_net;
 pub mod trace;
 pub mod transcribe;
+pub mod voice;
 pub mod wav;
 
 pub use audio::{input_devices, Recorder, Source};

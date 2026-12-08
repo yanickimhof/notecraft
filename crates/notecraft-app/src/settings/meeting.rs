@@ -153,6 +153,19 @@ impl NcApp {
                     let _ = speaker_delete();
                 }
             }
+            // the voice of the person recording, learnt from calls, so the microphone tells them from the room
+            if speaker_installed() {
+                let known = notecraft_meeting::voice::load();
+                let state = match &known {
+                    Some(v) => format!("{} ({:.0} min)", tr(lang, "my_voice_known"), v.secs / 60.0),
+                    None => tr(lang, "my_voice_unknown").to_string(),
+                };
+                srow_tip(ui, &pal, tr(lang, "my_voice"), &state, None, tr(lang, "my_voice_hint"), |ui| {
+                    if known.is_some() && crate::widgets::text_link(ui, &pal, tr(lang, "my_voice_forget")).clicked() {
+                        let _ = notecraft_meeting::voice::forget();
+                    }
+                });
+            }
         }
         if let Some((name, frac)) = self.meeting_view().download {
             ui.add_space(4.0);

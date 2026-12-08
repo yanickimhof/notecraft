@@ -90,6 +90,7 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 
 **Speakers**
 - They are told apart by their voices (**Speaker 1**, **Speaker 2**, and **Me** for your microphone), on your Mac. Similar voices or very short replies can be mixed up.
+- When you record the microphone and system audio together, the microphone is told apart too: your own words are marked **Me**, people next to you get their own number, and what the microphone only heard from your speakers is left out. With the **Speaker model**, your voice is learnt from your calls (Settings, Meetings, **Your voice**, where you can also forget it).
 - Meetings in a room are handled too: see the **Tell the voices apart** setting.
 - With the optional **Speaker model** (27 MB) downloaded in the settings, voices are told apart by a neural model, which is much more reliable than the built-in method.
 - Click a speaker under the card to type the real name. Giving two speakers the same name merges them.

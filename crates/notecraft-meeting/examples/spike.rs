@@ -27,6 +27,7 @@ fn main() {
     loop {
         match tr.events.recv().unwrap() {
             Event::Ready => eprintln!("ready after {:?}", t0.elapsed()),
+            Event::Note(n) => eprintln!("note: {n}"),
             Event::Chunk(c) => eprintln!("chunk {:.1}s {} {} {} chars", c.at, c.engine, c.language, c.chars),
             Event::Text(t) => println!("TEXT: {t}"),
             Event::Done => break,
