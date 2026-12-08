@@ -2,6 +2,10 @@
 
 New features by version. Bug fixes are not itemised.
 
+## 0.7.1 (2026-12-08)
+
+- Bug fixes
+
 ## 0.7.0 (2026-12-04)
 
 - Meeting notes for long recordings and meetings in a room, with speakers and times
