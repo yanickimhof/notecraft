@@ -543,7 +543,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("choose", "Use", "Utiliser"),
     ("meeting_installed", "Installed", "Installé"),
     ("meeting_spoken_language", "Language spoken", "Langue parlée"),
-    ("meeting_lang_auto", "Detect automatically", "Détection automatique"),
+    ("meeting_lang_auto", "French or English, detected on each sentence", "Français ou anglais, détecté à chaque phrase"),
     ("meeting_lang_en", "English", "Anglais"),
     ("meeting_lang_fr", "French", "Français"),
     ("meeting_template", "Transcription template", "Modèle de transcription"),

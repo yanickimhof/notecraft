@@ -9,6 +9,7 @@ New features by version. Bug fixes are not itemised.
 - Meetings: transcribe a meeting again from its kept audio with another engine, language or model, compare it with the first transcript and replace it if better
 - Meetings: when the microphone and system audio are recorded together, the microphone is told apart by voice too: your words are yours (your voice is learnt from your calls, on this Mac), people next to you get their own names, and the call heard again through the speakers is left out
 - Meetings: a call heard through the room is noticed at any time during the meeting, not only at the start
+- Meetings: in automatic mode the language is checked on every piece, only between French and English, and changes only when the new one clearly wins (no more English or Korean lines in a French meeting)
 
 ## 0.7.1 (2026-12-08)
 

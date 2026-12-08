@@ -84,7 +84,7 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 ## Meeting notes
 
 1. Type `/meeting` and press **Start recording**. The speech model downloads once (60 MB to 3.1 GB; the two full precision models give the most faithful transcripts).
-2. Choose the language, and what to record: **microphone**, **system audio** (video calls, macOS 14.6 or later), or both.
+2. Choose the language (by default French or English, checked on every sentence, so a meeting can change language), and what to record: **microphone**, **system audio** (video calls, macOS 14.6 or later), or both.
 3. The transcript appears live, with the time of each line.
 4. When you stop, your AI engine writes the notes from the transcript, following the selected template.
 

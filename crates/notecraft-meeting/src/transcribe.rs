@@ -289,6 +289,79 @@ impl Echo {
     }
 }
 
+/// The languages looked for in auto mode when none are named.
+pub const AUTO_LANGUAGES: &[&str] = &["fr", "en"];
+/// How much more likely a new language must be to win at once (out of 1, among the allowed languages).
+const SWITCH_NOW: f32 = 0.6;
+/// How much more likely it must be on two pieces in a row.
+const SWITCH_TWICE: f32 = 0.2;
+
+/// The language of each piece in auto mode: chosen among a few languages only, and changed only when the new
+/// one clearly wins (at once by `SWITCH_NOW`, or on two pieces in a row by `SWITCH_TWICE`), so one noisy or
+/// short piece cannot turn a French meeting into English (or Korean). The setting is "auto" (French and
+/// English), "auto:fr,en,de" (those), or one language ("fr"), which is then never looked at.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LanguagePick {
+    pub allowed: Vec<String>,
+    pub current: Option<String>,
+    leaning: Option<String>,
+}
+
+impl LanguagePick {
+    pub fn new(setting: &str) -> LanguagePick {
+        let s = setting.trim();
+        if s.is_empty() || s == "auto" {
+            return LanguagePick {
+                allowed: AUTO_LANGUAGES.iter().map(|l| l.to_string()).collect(),
+                ..Default::default()
+            };
+        }
+        if let Some(list) = s.strip_prefix("auto:") {
+            let allowed: Vec<String> =
+                list.split(',').map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect();
+            if !allowed.is_empty() {
+                return LanguagePick { allowed, ..Default::default() };
+            }
+            return LanguagePick::new("auto");
+        }
+        LanguagePick { current: Some(s.to_string()), ..Default::default() }
+    }
+
+    /// True when the language is looked at on each piece.
+    pub fn detects(&self) -> bool {
+        !self.allowed.is_empty()
+    }
+
+    /// Takes the scores of the allowed languages for one piece and returns the language to write it in.
+    pub fn next(&mut self, scores: &[(String, f32)]) -> Option<&str> {
+        let total: f32 = scores.iter().map(|s| s.1.max(0.0)).sum();
+        let share = |l: &str| {
+            if total <= 0.0 {
+                return 0.0;
+            }
+            scores.iter().find(|s| s.0 == l).map_or(0.0, |s| s.1.max(0.0) / total)
+        };
+        let best = scores.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|s| s.0.clone());
+        let Some(best) = best.filter(|_| total > 0.0) else { return self.current.as_deref() };
+        match self.current.clone() {
+            None => self.current = Some(best),
+            Some(cur) if cur == best => self.leaning = None,
+            Some(cur) => {
+                let margin = share(&best) - share(&cur);
+                if margin >= SWITCH_NOW || (margin >= SWITCH_TWICE && self.leaning.as_deref() == Some(&best)) {
+                    self.current = Some(best);
+                    self.leaning = None;
+                } else if margin >= SWITCH_TWICE {
+                    self.leaning = Some(best);
+                } else {
+                    self.leaning = None;
+                }
+            }
+        }
+        self.current.as_deref()
+    }
+}
+
 /// Which program turns speech into text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
@@ -463,13 +536,13 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
         Err(e) => return fail(e.to_string()),
     };
     let _ = etx.send(Event::Ready);
-    // In auto mode the language is detected on the first clear speech, then kept for the whole meeting,
-    // so a short or noisy chunk cannot flip a French meeting into English.
     let mut diarizer = crate::diarize::Diarizer::new();
     let known_voice = crate::voice::load();
     diarizer.set_me(known_voice.as_ref().map(|v| (v.vector.clone(), v.secs)));
     let mut echo = Echo::default();
-    let mut locked: Option<String> = (language != "auto").then(|| language.to_string());
+    // In auto mode the language is looked at on every piece, among a few languages only (French and English by
+    // default), and changed only when the new one clearly wins: see `LanguagePick`.
+    let mut pick = LanguagePick::new(language);
     // Parakeet is loaded only when it is first needed (loading takes a couple of seconds and a lot of memory).
     let mut parakeet: Option<parakeet_rs::ParakeetTDT> = None;
     let mut parakeet_failed = false;
@@ -522,6 +595,27 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                     }
                     continue; // silence: nothing to transcribe
                 }
+                if pick.detects() && (samples.len() >= 2 * crate::SAMPLE_RATE || pick.current.is_none()) {
+                    let n = threads as usize;
+                    if let Ok((_, probs)) = state.pcm_to_mel(&samples, n).and_then(|()| state.lang_detect(0, n)) {
+                        let scores: Vec<(String, f32)> = pick
+                            .allowed
+                            .iter()
+                            .filter_map(|l| {
+                                let id = whisper_rs::get_lang_id(l)?;
+                                Some((l.clone(), probs.get(id as usize).copied().unwrap_or(0.0)))
+                            })
+                            .collect();
+                        let before = pick.current.clone();
+                        pick.next(&scores);
+                        if let (Some(a), Some(b)) = (before, pick.current.as_deref()) {
+                            if a != b {
+                                let _ = etx.send(Event::Note(format!("language {a} -> {b} {}", time_tag(start))));
+                            }
+                        }
+                    }
+                }
+                let locked = pick.current.clone();
                 let mut text = String::new();
                 let mut segments: Vec<(String, usize, usize)> = Vec::new();
                 let want_parakeet = choose_engine(
@@ -600,12 +694,9 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                             segments.push((s.trim().to_string(), at(seg.start_timestamp()), at(seg.end_timestamp())));
                         }
                     }
-                    // the language this piece was written in: the one kept for the meeting, or what was detected
+                    // the language this piece was written in: the one chosen, or what Whisper found by itself
                     let detected = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_string);
-                    info.language = locked.clone().or_else(|| detected.clone()).unwrap_or_default();
-                    if locked.is_none() && text.chars().count() >= 25 {
-                        locked = detected;
-                    }
+                    info.language = locked.clone().or(detected).unwrap_or_default();
                 }
                 info.chars = text.chars().count();
                 let _ = etx.send(Event::Chunk(info));
@@ -683,6 +774,27 @@ mod tests {
         assert_eq!(e.release(false).len(), 1);
         e.waiting.push_back((90.0, 92.0, "[01:30] Me : oui".into()));
         assert!(matches!(&e.release(true)[0], Event::Text(_)), "short lines are never echoes");
+    }
+
+    #[test]
+    fn the_language_changes_only_when_the_new_one_clearly_wins() {
+        let sc = |fr: f32, en: f32| vec![("fr".to_string(), fr), ("en".to_string(), en)];
+        let mut p = LanguagePick::new("auto");
+        assert_eq!(p.allowed, ["fr", "en"]);
+        assert_eq!(p.next(&sc(0.3, 0.2)), Some("fr"), "the first piece decides");
+        assert_eq!(p.next(&sc(0.25, 0.3)), Some("fr"), "a small lead does nothing");
+        assert_eq!(p.next(&sc(0.3, 0.6)), Some("fr"), "a clear lead once: leaning only");
+        assert_eq!(p.next(&sc(0.3, 0.6)), Some("en"), "twice in a row: changed");
+        assert_eq!(p.next(&sc(0.9, 0.05)), Some("fr"), "an overwhelming lead changes at once");
+        assert_eq!(p.next(&sc(0.0, 0.0)), Some("fr"), "no scores: kept");
+    }
+
+    #[test]
+    fn the_language_setting_is_read() {
+        assert!(!LanguagePick::new("fr").detects());
+        assert_eq!(LanguagePick::new("fr").current.as_deref(), Some("fr"));
+        assert_eq!(LanguagePick::new("auto:fr, en ,de").allowed, ["fr", "en", "de"]);
+        assert_eq!(LanguagePick::new("auto:").allowed, ["fr", "en"]);
     }
 
     #[test]
