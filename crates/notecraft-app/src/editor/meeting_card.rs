@@ -18,6 +18,8 @@ pub(super) fn meeting_card(
     let v = env.meeting;
     let loc = crate::meeting::locate(blocks, i);
     let (has_transcript, has_notes) = (loc.transcript.is_some(), !loc.notes.is_empty());
+    // the block was recorded with a version that keeps a trace
+    let has_trace = !blocks[i].key.is_empty();
     let recording_here = v.recording.filter(|r| r.0 == bid);
     let finishing_here = v.finishing == Some(bid);
     let writing_here = v.writing.as_ref().filter(|w| w.0 == bid).map(|w| w.1.clone());
@@ -213,6 +215,12 @@ pub(super) fn meeting_card(
                             };
                             if text_link(ui, pal, l).clicked() {
                                 act = Some(crate::meeting::MeetingAction::Notes(bid));
+                            }
+                        }
+                        if has_trace {
+                            ui.add_space(6.0);
+                            if text_link(ui, pal, tr(lang, "meeting_diagnostic")).clicked() {
+                                act = Some(crate::meeting::MeetingAction::Diagnostic(bid));
                             }
                         }
                         // a small icon in the corner: back to the default settings

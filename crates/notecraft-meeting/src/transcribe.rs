@@ -12,6 +12,9 @@ pub enum Event {
     Ready,
     /// Text for one chunk, in order.
     Text(String),
+    /// What happened to one chunk: sent once for every chunk pushed, in order, before its text. The track is
+    /// left empty: the caller knows which track it pushed.
+    Chunk(crate::trace::ChunkTrace),
     /// Every chunk sent before `finish` has been transcribed.
     Done,
     Failed(String),
@@ -254,6 +257,15 @@ pub fn is_noise(text: &str) -> bool {
             .any(|p| lower.contains(p))
 }
 
+/// Why a piece of text was thrown away, for the trace: "loop" (the same words over and over) or "noise".
+fn drop_reason(text: &str) -> &'static str {
+    if is_looping(text) {
+        "loop"
+    } else {
+        "noise"
+    }
+}
+
 /// Whisper sometimes gets stuck and repeats the same words; such text is never real speech.
 pub fn is_looping(text: &str) -> bool {
     let words: Vec<String> = text
@@ -349,11 +361,17 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                 let _ = etx.send(Event::Done);
             }
             Job::Chunk(mut samples, who, start) => {
+                let mut info = crate::trace::ChunkTrace {
+                    at: start,
+                    secs: samples.len() as f32 / crate::SAMPLE_RATE as f32,
+                    ..Default::default()
+                };
                 // Whisper wants at least one second of audio.
                 if samples.len() < crate::SAMPLE_RATE * 11 / 10 {
                     samples.resize(crate::SAMPLE_RATE * 11 / 10, 0.0);
                 }
                 if crate::chunker::rms(&samples) < 0.0015 {
+                    let _ = etx.send(Event::Chunk(info));
                     continue; // silence: nothing to transcribe
                 }
                 let mut text = String::new();
@@ -383,9 +401,14 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                         Err(e) => return fail(e.to_string()),
                     };
                     let at = |t: f32| ((t.max(0.0) * crate::SAMPLE_RATE as f32) as usize).min(samples.len());
+                    info.engine = "parakeet".into();
+                    info.language = locked.clone().unwrap_or_default();
                     for tok in result.tokens {
                         let s = tok.text.trim().to_string();
                         if is_noise(&s) {
+                            if !s.is_empty() {
+                                info.dropped.push(drop_reason(&s).into());
+                            }
                             continue;
                         }
                         if !text.is_empty() {
@@ -411,8 +434,14 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                     if let Err(e) = state.full(params, &samples) {
                         return fail(e.to_string());
                     }
+                    info.engine = "whisper".into();
                     for seg in state.as_iter() {
                         let s = seg.to_string();
+                        if is_noise(&s) && !s.trim().is_empty() {
+                            info.dropped.push(drop_reason(&s).into());
+                        } else if echoes_vocabulary(&s, &terms) {
+                            info.dropped.push("vocabulary".into());
+                        }
                         if !is_noise(&s) && !echoes_vocabulary(&s, &terms) {
                             if !text.is_empty() {
                                 text.push(' ');
@@ -423,10 +452,15 @@ fn worker(model: &Path, language: &str, vocabulary: &str, engine: &str, rx: &Rec
                             segments.push((s.trim().to_string(), at(seg.start_timestamp()), at(seg.end_timestamp())));
                         }
                     }
+                    // the language this piece was written in: the one kept for the meeting, or what was detected
+                    let detected = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_string);
+                    info.language = locked.clone().or_else(|| detected.clone()).unwrap_or_default();
                     if locked.is_none() && text.chars().count() >= 25 {
-                        locked = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_string);
+                        locked = detected;
                     }
                 }
+                info.chars = text.chars().count();
+                let _ = etx.send(Event::Chunk(info));
                 if text.is_empty() {
                     continue;
                 }
@@ -549,7 +583,7 @@ mod tests {
                 Ok(Event::Text(x)) => texts.push(x),
                 Ok(Event::Done) => break,
                 Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                Ok(Event::Ready) => {}
+                Ok(Event::Ready | Event::Chunk(_)) => {}
                 Err(_) => panic!("no answer after {:?}", start.elapsed()),
             }
         }
@@ -607,7 +641,7 @@ mod tests {
                     }
                     Ok(Event::Done) => break,
                     Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                    Ok(Event::Ready) => {}
+                    Ok(Event::Ready | Event::Chunk(_)) => {}
                     Err(_) => panic!("no answer"),
                 }
             }
@@ -737,7 +771,7 @@ mod tests {
                 Ok(Event::Text(x)) => texts.push(x),
                 Ok(Event::Done) => break,
                 Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                Ok(Event::Ready) => {}
+                Ok(Event::Ready | Event::Chunk(_)) => {}
                 Err(_) => panic!("no answer"),
             }
         }

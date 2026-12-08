@@ -72,6 +72,25 @@ fn meeting_block_round_trips() {
     tricky.depth = 0;
     let back = from_markdown(&to_markdown(&[tricky]));
     assert_eq!(back[0].kind, BlockKind::Meeting);
+    // three dashes in a row could close the comment once two of them are merged
+    let back = from_markdown(&to_markdown(&[Block::new(BlockKind::Meeting, "a ---> b")]));
+    assert_eq!((back.len(), back[0].kind.clone()), (1, BlockKind::Meeting));
+    assert!(back[0].key.is_empty());
+}
+
+#[test]
+fn a_meeting_keeps_its_id_and_old_meetings_have_none() {
+    let mut m = Block::new(BlockKind::Meeting, "Weekly sync");
+    m.key = "abc123".into();
+    let md = to_markdown(std::slice::from_ref(&m));
+    assert!(md.contains("<!--meeting:Weekly sync--><!--mid:abc123-->"), "{md}");
+    let back = from_markdown(&md);
+    assert_eq!((back[0].text.as_str(), back[0].key.as_str()), ("Weekly sync", "abc123"));
+    let old = from_markdown("<!--meeting:Old one-->\n");
+    assert_eq!((old[0].kind.clone(), old[0].text.as_str(), old[0].key.as_str()), (BlockKind::Meeting, "Old one", ""));
+    // an id that is not letters and digits is never written as such
+    m.key = "a-->b".into();
+    assert!(to_markdown(&[m]).contains("<!--mid:ab-->"));
 }
 
 #[test]

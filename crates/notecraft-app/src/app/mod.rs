@@ -1051,6 +1051,7 @@ impl eframe::App for NcApp {
         self.move_dialog(&ctx);
         self.trash_ui(&ctx);
         self.history_ui(&ctx);
+        self.diagnostic_ui(&ctx);
         self.vault_ui(&ctx);
         self.toast_ui(&ctx);
 

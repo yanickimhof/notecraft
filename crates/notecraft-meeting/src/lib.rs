@@ -8,7 +8,9 @@ pub mod models;
 pub mod permission;
 #[cfg(target_os = "macos")]
 pub mod speaker_net;
+pub mod trace;
 pub mod transcribe;
+pub mod wav;
 
 pub use audio::{input_devices, Recorder, Source};
 pub use models::{WhisperModel, MODELS};

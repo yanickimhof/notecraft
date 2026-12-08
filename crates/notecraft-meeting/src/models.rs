@@ -75,7 +75,7 @@ pub fn models_dir() -> PathBuf {
     app_data().join("whisper")
 }
 
-fn app_data() -> PathBuf {
+pub(crate) fn app_data() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     home.join("Library/Application Support/NoteCraft")
 }

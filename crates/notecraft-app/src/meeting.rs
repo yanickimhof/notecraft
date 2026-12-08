@@ -9,8 +9,11 @@ use notecraft_ai::{AiError, Engine, Timeouts};
 use notecraft_core::blocks::{self, Block};
 use notecraft_core::BlockKind;
 use notecraft_meeting::permission::{self, MicAccess};
+use notecraft_meeting::trace::{self, EventTrace, Levels, NotesTrace, SessionTrace, Trace};
+use notecraft_meeting::wav::WavWriter;
 use notecraft_meeting::{chunker, models, transcribe::Event, Recorder, Transcriber, WhisperModel, MODELS};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
@@ -46,7 +49,12 @@ pub struct MeetingPrefs {
     pub engine: String,
     /// One microphone in a room: tell the voices apart ("Speaker 1", "Speaker 2"...) instead of one "Me".
     pub room_voices: bool,
+    /// Keep the audio of each meeting on this Mac for `AUDIO_DAYS` days, to check it or transcribe it again.
+    pub keep_audio: bool,
 }
+
+/// How long the audio of a meeting is kept on this Mac.
+pub const AUDIO_DAYS: u64 = 30;
 
 impl Default for MeetingPrefs {
     fn default() -> Self {
@@ -61,6 +69,7 @@ impl Default for MeetingPrefs {
             vocabulary: String::new(),
             engine: "auto".into(),
             room_voices: false,
+            keep_audio: true,
             notes_seeded: false,
             seed_failed: false,
         }
@@ -94,6 +103,8 @@ pub enum MeetingAction {
     UseMicrophone(String, u64),
     /// Give a speaker of the transcript another name: (meeting block, old name, new name).
     RenameSpeaker(u64, String, String),
+    /// Show what really happened in this meeting: settings, engines, languages, levels, notes.
+    Diagnostic(u64),
 }
 
 /// What the editor shows on the card, copied each frame.
@@ -154,15 +165,94 @@ struct Session {
     /// The Mac plays nothing, so the voices of the room are told apart on the microphone.
     room_mode: bool,
     device: String,
+    /// Id of the meeting block, its trace for this recording, and the track of each piece sent to the
+    /// transcriber that has not been reported back yet (in order).
+    key: String,
+    trace: SessionTrace,
+    tracks: VecDeque<&'static str>,
+    /// The audio kept on this Mac, one file per track (none when switched off).
+    wav_mic: Option<WavWriter>,
+    wav_sys: Option<WavWriter>,
+    /// Sums of squares and sample counts of the current ten-second window (microphone, system), and its start.
+    window: (f64, usize, f64, usize, f32),
+}
+
+impl Session {
+    /// Sends a piece of microphone audio (or the only track) to the transcriber, labelled the way it should be.
+    fn push_main(&mut self, chunk: Vec<f32>) {
+        if self.split && self.room_mode {
+            self.tracks.push_back("room");
+            self.transcriber.push_remote(chunk, &self.others);
+        } else if self.split {
+            self.tracks.push_back("mic");
+            self.transcriber.push_labeled(chunk, &self.me);
+        } else if self.remote_only {
+            self.tracks.push_back(if self.trace.source == "system" { "system" } else { "room" });
+            self.transcriber.push_remote(chunk, &self.others);
+        } else {
+            self.tracks.push_back("mic");
+            self.transcriber.push(chunk);
+        }
+    }
+
+    /// Sends a piece of system audio (both sources recorded) to the transcriber.
+    fn push_system(&mut self, chunk: Vec<f32>) {
+        self.tracks.push_back("system");
+        self.transcriber.push_remote(chunk, &self.others);
+    }
+
+    /// Keeps the new audio of each track (file and levels). `main` is the microphone, or the only track.
+    fn keep(&mut self, main: &[f32], system: &[f32]) {
+        let main_is_system = !self.split && self.trace.source == "system";
+        let (mic, sys) = if main_is_system { (&[][..], main) } else { (main, system) };
+        for (w, a) in [(&mut self.wav_mic, mic), (&mut self.wav_sys, sys)] {
+            if let Some(file) = w {
+                if !a.is_empty() && file.write(a).is_err() {
+                    *w = None; // the disk is full or the folder is gone: stop keeping, never stop the meeting
+                }
+            }
+        }
+        let sq = |a: &[f32]| a.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>();
+        self.window.0 += sq(mic);
+        self.window.1 += mic.len();
+        self.window.2 += sq(sys);
+        self.window.3 += sys.len();
+        let secs = self.window.1.max(self.window.3) as f32 / notecraft_meeting::SAMPLE_RATE as f32;
+        if secs >= 10.0 {
+            let (ms, mn, ss, sn, at) = self.window;
+            let rms = |sum: f64, n: usize| if n == 0 { 0.0 } else { (sum / n as f64).sqrt() as f32 };
+            self.trace.levels.push(Levels { at, mic: rms(ms, mn), system: rms(ss, sn) });
+            self.window = (0.0, 0, 0.0, 0, at + secs);
+        }
+    }
+
+    fn note(&mut self, what: &str) {
+        self.trace.events.push(EventTrace { at: self.started.elapsed().as_secs_f32(), what: what.to_string() });
+    }
+
+    /// Adds this recording to the meeting's trace on disk.
+    fn save_trace(&mut self) {
+        self.trace.seconds = self.started.elapsed().as_secs();
+        let mut t = Trace::load(&self.key).unwrap_or_default();
+        t.sessions.push(self.trace.clone());
+        if let Err(e) = t.save(&self.key) {
+            notecraft_core::log::error(&format!("meeting: could not save the trace: {e}"));
+        }
+    }
 }
 
 struct NotesJob {
     target: Target,
     block: u64,
     engine_label: String,
+    /// For the trace: the meeting's id, where the notes were written ("local" or "cloud"), when it began.
+    key: String,
+    mode: &'static str,
+    started: (String, Instant),
     /// Which step a long meeting is at (reading part 3 of 9...).
     progress: Arc<notecraft_ai::pipeline::Progress>,
-    rx: Receiver<Result<String, AiError>>,
+    /// The notes, the number of parts read and of items flagged as not found in the transcript.
+    rx: Receiver<Result<(String, usize, usize), AiError>>,
 }
 
 struct DownloadJob {
@@ -194,6 +284,8 @@ pub struct MeetingState {
     mics_checked: Option<Instant>,
     /// The note templates, re-read from the workspace at most once a second.
     tpl_cache: std::cell::RefCell<Option<TemplateCache>>,
+    /// The Diagnostic window: the meeting's id and the report shown.
+    pub diagnostic: Option<(String, String)>,
 }
 
 // ------------------------------------------------------------ pure helpers
@@ -455,6 +547,20 @@ impl NcApp {
                     }
                 });
             }
+            MeetingAction::Diagnostic(block) => {
+                let Some(target) = self.current.clone() else { return };
+                let key = self
+                    .ws
+                    .as_mut()
+                    .and_then(|ws| {
+                        NcApp::blocks_mut(ws, &target)
+                            .and_then(|b| b.iter().find(|x| x.id == block).map(|m| m.key.clone()))
+                    })
+                    .unwrap_or_default();
+                let fr = self.prefs.lang == crate::i18n::Lang::Fr;
+                let report = trace::report(&Trace::load(&key).unwrap_or_default(), fr);
+                self.meeting.diagnostic = Some((key, report));
+            }
             MeetingAction::SetTemplate(t) => self.prefs.meeting.template = t,
             MeetingAction::ManageTemplates => {
                 self.ensure_transcription_group();
@@ -620,13 +726,52 @@ impl NcApp {
             &self.prefs.meeting.engine,
         );
         let title = format!("{} {}", self.t("meeting_default_title"), now_label());
+        let mut key = String::new();
         self.edit_page(&target, |b| {
             if let Some(m) = b.iter_mut().find(|x| x.id == block) {
                 if m.text.trim().is_empty() {
                     m.text = title;
                 }
+                // a stable id ties the block to its trace and audio; old meetings get one on their next recording
+                if m.key.is_empty() {
+                    m.key = notecraft_core::ids::new_id();
+                }
+                key.clone_from(&m.key);
             }
         });
+        let split = source == notecraft_meeting::Source::Both;
+        let p = &self.prefs.meeting;
+        let mut trace = SessionTrace {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            started: now_label(),
+            source: p.source.clone(),
+            device: device.clone(),
+            language: p.language.clone(),
+            engine: p.engine.clone(),
+            model: model.id.to_string(),
+            vocabulary: p.vocabulary.split([',', '\n']).filter(|w| !w.trim().is_empty()).count(),
+            ..Default::default()
+        };
+        let (mut wav_mic, mut wav_sys) = (None, None);
+        if p.keep_audio && !key.is_empty() {
+            trace::prune_audio(AUDIO_DAYS);
+            let n = Trace::load(&key).map_or(0, |t| t.sessions.len()) + 1;
+            let dir = trace::meeting_dir(&key);
+            let open = |name: String| WavWriter::create(&dir.join(&name)).ok().map(|w| (name, w));
+            let main_is_system = source == notecraft_meeting::Source::System;
+            if source.uses_mic() {
+                if let Some((name, w)) = open(format!("{n}-mic.wav")) {
+                    trace.audio.push(name);
+                    wav_mic = Some(w);
+                }
+            }
+            if split || main_is_system {
+                if let Some((name, w)) = open(format!("{n}-system.wav")) {
+                    trace.audio.push(name);
+                    wav_sys = Some(w);
+                }
+            }
+        }
         self.meeting.session = Some(Session {
             target,
             block,
@@ -634,7 +779,7 @@ impl NcApp {
             transcriber,
             pending: Vec::new(),
             pending_sys: Vec::new(),
-            split: source == notecraft_meeting::Source::Both,
+            split,
             remote_only: source == notecraft_meeting::Source::System
                 || (source == notecraft_meeting::Source::Microphone && self.prefs.meeting.room_voices),
             me: self.t("speaker_me").to_string(),
@@ -649,6 +794,12 @@ impl NcApp {
             sys_warned: false,
             room_mode: false,
             device,
+            key,
+            trace,
+            tracks: VecDeque::new(),
+            wav_mic,
+            wav_sys,
+            window: (0.0, 0, 0.0, 0, 0.0),
         });
     }
 
@@ -658,29 +809,19 @@ impl NcApp {
             return;
         }
         if let Some(r) = s.recorder.take() {
-            if s.split {
-                let (mic, sys) = r.take_all_split();
-                s.pending.extend(mic);
-                s.pending_sys.extend(sys);
-            } else {
-                s.pending.extend(r.take_all());
-            }
+            let (mic, sys) = if s.split { r.take_all_split() } else { (r.take_all(), Vec::new()) };
+            s.keep(&mic, &sys);
+            s.pending.extend(mic);
+            s.pending_sys.extend(sys);
         }
+        s.note("stop");
         if !s.pending.is_empty() {
             let rest = std::mem::take(&mut s.pending);
-            if s.split && s.room_mode {
-                s.transcriber.push_remote(rest, &s.others);
-            } else if s.split {
-                s.transcriber.push_labeled(rest, &s.me);
-            } else if s.remote_only {
-                s.transcriber.push_remote(rest, &s.others);
-            } else {
-                s.transcriber.push(rest);
-            }
+            s.push_main(rest);
         }
         if !s.pending_sys.is_empty() {
             let rest = std::mem::take(&mut s.pending_sys);
-            s.transcriber.push_remote(rest, &s.others);
+            s.push_system(rest);
         }
         s.transcriber.finish();
         s.finishing = true;
@@ -765,6 +906,14 @@ impl NcApp {
             }
         }
         let engine_label = engine.label();
+        let mode = if matches!(engine, Engine::Ollama { .. }) { "local" } else { "cloud" };
+        let key = self
+            .ws
+            .as_mut()
+            .and_then(|ws| {
+                NcApp::blocks_mut(ws, &target).and_then(|b| b.iter().find(|x| x.id == block).map(|m| m.key.clone()))
+            })
+            .unwrap_or_default();
         let (tx, rx) = channel();
         let progress = Arc::new(notecraft_ai::pipeline::Progress::default());
         let shared = progress.clone();
@@ -782,15 +931,24 @@ impl NcApp {
                     page_notes: &page_notes,
                     vocabulary: &vocabulary,
                 };
-                notecraft_ai::pipeline::write_notes(&llm, &req, &shared).map(|o| o.markdown)
+                notecraft_ai::pipeline::write_notes(&llm, &req, &shared).map(|o| (o.markdown, o.parts, o.flagged))
             } else {
                 // cloud models take the whole transcript
                 let prompt = notecraft_ai::build_notes_prompt(&tpl, &custom, &title, &date, &transcript);
-                notecraft_ai::complete_with_retry(&engine, &prompt, t)
+                notecraft_ai::complete_with_retry(&engine, &prompt, t).map(|m| (m, 1, 0))
             };
             let _ = tx.send(result);
         });
-        self.meeting.notes = Some(NotesJob { target, block, engine_label, progress, rx });
+        self.meeting.notes = Some(NotesJob {
+            target,
+            block,
+            engine_label,
+            key,
+            mode,
+            started: (now_label(), Instant::now()),
+            progress,
+            rx,
+        });
     }
 
     /// Put the notes after the meeting block, replacing the previous notes.
@@ -882,13 +1040,11 @@ impl NcApp {
             let Some(s) = self.meeting.session.as_mut() else { return };
             device.clone_from(&s.device);
             if let Some(r) = &s.recorder {
-                if s.split {
-                    let (mic, sys) = r.take_split();
-                    s.pending.extend(mic);
-                    s.pending_sys.extend(sys);
-                } else {
-                    s.pending.extend(r.take());
-                }
+                let (mic, sys) = if s.split { r.take_split() } else { (r.take(), Vec::new()) };
+                s.pending.extend_from_slice(&mic);
+                s.pending_sys.extend_from_slice(&sys);
+                s.keep(&mic, &sys);
+                let r = s.recorder.as_ref().expect("checked above");
                 s.loudest = s.loudest.max(r.level());
                 if s.split {
                     s.mic_loudest = s.mic_loudest.max(r.mic_level());
@@ -905,25 +1061,19 @@ impl NcApp {
                     s.room_mode = true;
                     s.sys_warned = true;
                     silent_system = true;
+                    s.note("room voices: the Mac plays nothing");
                 } else if s.room_mode && s.sys_loudest >= SYSTEM_SOUND {
                     s.room_mode = false;
+                    s.note("sources apart again: the Mac plays sound");
                 }
             }
             if !s.finishing {
                 for chunk in due_chunks(&mut s.pending) {
-                    if s.split && s.room_mode {
-                        s.transcriber.push_remote(chunk, &s.others);
-                    } else if s.split {
-                        s.transcriber.push_labeled(chunk, &s.me);
-                    } else if s.remote_only {
-                        s.transcriber.push_remote(chunk, &s.others);
-                    } else {
-                        s.transcriber.push(chunk);
-                    }
+                    s.push_main(chunk);
                 }
                 if s.split {
                     for chunk in due_chunks(&mut s.pending_sys) {
-                        s.transcriber.push_remote(chunk, &s.others);
+                        s.push_system(chunk);
                     }
                 }
             }
@@ -933,6 +1083,10 @@ impl NcApp {
                     Event::Text(t) => {
                         s.parts.push(t.clone());
                         texts.push(t);
+                    }
+                    Event::Chunk(mut c) => {
+                        c.track = s.tracks.pop_front().unwrap_or("mixed").to_string();
+                        s.trace.chunks.push(c);
                     }
                     Event::Done => done = true,
                     Event::Failed(e) => failed = Some(e),
@@ -978,11 +1132,15 @@ impl NcApp {
                 format!("{}: {e}", self.t("meeting_failed"))
             };
             self.meeting.error = Some(msg);
-            self.meeting.session = None;
+            if let Some(mut s) = self.meeting.session.take() {
+                s.note(&format!("failed: {e}"));
+                s.save_trace();
+            }
             return;
         }
         if done {
-            let Some(s) = self.meeting.session.take() else { return };
+            let Some(mut s) = self.meeting.session.take() else { return };
+            s.save_trace();
             if s.parts.is_empty() {
                 self.meeting.error = Some(self.t("meeting_nothing_heard").into());
                 return;
@@ -1002,10 +1160,66 @@ impl NcApp {
             Err(_) => Err(AiError::BadResponse("the AI request stopped unexpectedly".into())),
         };
         let (target, block) = (n.target.clone(), n.block);
+        let mut nt = NotesTrace {
+            started: n.started.0.clone(),
+            mode: n.mode.to_string(),
+            engine: n.engine_label.clone(),
+            seconds: n.started.1.elapsed().as_secs(),
+            ..Default::default()
+        };
+        let key = n.key.clone();
         self.meeting.notes = None;
         match r {
-            Ok(text) => self.insert_notes(&target, block, &text),
-            Err(e) => self.meeting.error = Some(e.to_string()),
+            Ok((text, parts, flagged)) => {
+                (nt.parts, nt.flagged) = (parts, flagged);
+                self.insert_notes(&target, block, &text);
+            }
+            Err(e) => {
+                nt.error = e.to_string();
+                self.meeting.error = Some(e.to_string());
+            }
+        }
+        if !key.is_empty() {
+            let mut t = Trace::load(&key).unwrap_or_default();
+            t.notes.push(nt);
+            let _ = t.save(&key);
+        }
+    }
+}
+
+impl NcApp {
+    /// The Diagnostic window of a meeting: what really happened, to copy and send, or to open its folder.
+    pub fn diagnostic_ui(&mut self, ctx: &egui::Context) {
+        let Some((key, report)) = self.meeting.diagnostic.take() else { return };
+        let (pal, lang) = (self.pal, self.prefs.lang);
+        let mut close = false;
+        let h = (ctx.content_rect().height() * 0.6).clamp(220.0, 520.0);
+        let modal = egui::Modal::new(egui::Id::unique("meeting-diagnostic")).show(ctx, |ui| {
+            ui.set_width(760.0);
+            ui.heading(tr(lang, "meeting_diagnostic"));
+            ui.label(egui::RichText::new(tr(lang, "meeting_diagnostic_hint")).size(12.0).color(pal.text_secondary));
+            ui.add_space(6.0);
+            egui::ScrollArea::both().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.label(egui::RichText::new(&report).monospace().size(11.5).color(pal.text));
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr(lang, "meeting_diagnostic_copy")).clicked() {
+                    ui.ctx().copy_text(report.clone());
+                }
+                let dir = trace::meeting_dir(&key);
+                if dir.exists() && ui.button(tr(lang, "meeting_diagnostic_folder")).clicked() {
+                    crate::app::reveal(&dir.join("trace.json"));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(tr(lang, "close")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        });
+        if !(close || modal.should_close()) {
+            self.meeting.diagnostic = Some((key, report));
         }
     }
 }

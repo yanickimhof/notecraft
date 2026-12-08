@@ -256,6 +256,9 @@ impl NcApp {
         srow(ui, &pal, tr(lang, "meeting_auto_notes"), "", None, |ui| {
             toggle(ui, &pal, &mut self.prefs.meeting.auto_notes);
         });
+        srow_tip(ui, &pal, tr(lang, "meeting_keep_audio"), "", None, tr(lang, "meeting_keep_audio_hint"), |ui| {
+            toggle(ui, &pal, &mut self.prefs.meeting.keep_audio);
+        });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add_space(10.0);

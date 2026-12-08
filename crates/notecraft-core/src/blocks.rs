@@ -149,6 +149,9 @@ pub struct Block {
     pub width: u16,
     /// Where an image sits in its column: 0 centre, 1 left, 2 right. Saved in the same comment as the width.
     pub align: u8,
+    /// Stable id of a meeting block, which ties it to its trace and its kept audio on this Mac; empty for
+    /// every other block and for meetings recorded before 0.8. Saved as `<!--mid:...-->` after the block.
+    pub key: String,
 }
 
 /// Colour names a block can take; each also exists with a `bg-` prefix for the background.
@@ -187,7 +190,16 @@ pub fn merge_color(current: &str, pick: &str, bg: bool) -> String {
 
 impl Block {
     pub fn new(kind: BlockKind, text: impl Into<String>) -> Self {
-        Block { id: next_block_id(), kind, text: text.into(), depth: 0, color: String::new(), width: 0, align: 0 }
+        Block {
+            id: next_block_id(),
+            kind,
+            text: text.into(),
+            depth: 0,
+            color: String::new(),
+            width: 0,
+            align: 0,
+            key: String::new(),
+        }
     }
     pub fn paragraph(text: impl Into<String>) -> Self {
         Self::new(BlockKind::Paragraph, text)
@@ -196,6 +208,18 @@ impl Block {
         self.depth = depth;
         self
     }
+}
+
+/// A meeting line, `<!--meeting:Title-->` with an optional `<!--mid:id-->` after it: its title and its id
+/// (empty when there is none).
+fn meeting_line(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("<!--meeting:")?;
+    let (title, after) = rest.split_once("-->")?;
+    if after.is_empty() {
+        return Some((title, ""));
+    }
+    let key = after.strip_prefix("<!--mid:")?.strip_suffix("-->")?;
+    key.chars().all(|c| c.is_ascii_alphanumeric()).then_some((title, key))
 }
 
 /// For a `ColumnsStart` at `start`: the index of its matching `ColumnsEnd` and the
@@ -710,8 +734,10 @@ pub fn parse_markdown(body: &str) -> Vec<Block> {
             Some(Block::new(BlockKind::ColumnsEnd, ""))
         } else if matches!(trimmed, "<!--toc-->" | "<!-- toc -->") {
             Some(Block::new(BlockKind::Toc, ""))
-        } else if let Some(title) = trimmed.strip_prefix("<!--meeting:").and_then(|t| t.strip_suffix("-->")) {
-            Some(Block::new(BlockKind::Meeting, title.trim()))
+        } else if let Some((title, key)) = meeting_line(trimmed) {
+            let mut m = Block::new(BlockKind::Meeting, title.trim());
+            m.key = key.to_string();
+            Some(m)
         } else if let Some(rest) = trimmed.strip_prefix("<!--bookmark:").and_then(|t| t.strip_suffix("-->")) {
             let rest = rest.trim();
             let (url, title) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
@@ -972,9 +998,15 @@ pub fn to_markdown(blocks: &[Block]) -> String {
             BlockKind::Divider => out.push_str(&format!("{indent}---\n")),
             BlockKind::Toc => out.push_str(&format!("{indent}<!--toc-->\n")),
             BlockKind::Meeting => {
-                // A title can never close the comment early.
-                let title = b.text.replace("--", "-").replace(['\n', '\r'], " ");
-                out.push_str(&format!("{indent}<!--meeting:{}-->\n", title.trim()));
+                // A title can never close the comment early, not even "--->" once two dashes are merged.
+                let mut title = b.text.replace(['\n', '\r'], " ");
+                while title.contains("--") {
+                    title = title.replace("--", "-");
+                }
+                // the id is made of letters and digits only (see `meeting_line`)
+                let key: String = b.key.chars().filter(char::is_ascii_alphanumeric).collect();
+                let mid = if key.is_empty() { String::new() } else { format!("<!--mid:{key}-->") };
+                out.push_str(&format!("{indent}<!--meeting:{}-->{mid}\n", title.trim()));
             }
             BlockKind::Equation => {
                 out.push_str(&format!("{indent}$$\n"));

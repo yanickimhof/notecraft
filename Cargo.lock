@@ -3525,6 +3525,8 @@ dependencies = [
  "objc2-av-foundation",
  "ort",
  "parakeet-rs",
+ "serde",
+ "serde_json",
  "ureq",
  "whisper-rs",
 ]

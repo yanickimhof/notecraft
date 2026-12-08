@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 notecraft-net = { path = "../notecraft-net" }
+serde.workspace = true
+serde_json.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
