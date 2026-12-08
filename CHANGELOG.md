@@ -2,23 +2,14 @@
 
 New features by version. Bug fixes are not itemised.
 
-## Unreleased
+## 0.8.0 (2026-12-08)
 
-- Meetings: a Diagnostic window shows what really happened in a meeting (settings, engine and language of each piece, text thrown away, sound levels, who wrote the notes)
-- Meetings: the audio is kept on this Mac for 30 days to check a meeting (can be switched off)
-- Meetings: transcribe a meeting again from its kept audio with another engine, language or model, compare it with the first transcript and replace it if better
-- Meetings: when the microphone and system audio are recorded together, the microphone is told apart by voice too: your words are yours (your voice is learnt from your calls, on this Mac), people next to you get their own names, and the call heard again through the speakers is left out
-- Meetings: a call heard through the room is noticed at any time during the meeting, not only at the start
-- Meetings: in automatic mode the language is checked on every piece, only between French and English, and changes only when the new one clearly wins (no more English or Korean lines in a French meeting)
-- Meetings: fewer invented lines on silence (video subtitle phrases, doubtful short words), the end of the previous sentence and the names written on the page above the meeting are given to the speech engine
-- Meetings: names of your vocabulary are put right after transcription, for both engines, so Parakeet (once downloaded) is used for French and English too
-- Meetings: the notes go through the same steps and checks with a cloud AI as with a local one; times that do not exist in the transcript and doubtful lines are marked "(uncertain)"
-- Meetings: the card shows who wrote the notes (on this Mac or cloud) and can rewrite them with the other one
-- Meetings: names heard in the meeting ("I'm Thomas") are suggested for numbered speakers, one click to accept
-- Meetings: notes by the AI can be switched off (transcript only, no AI at all)
-- Meetings: train your voice by reading a few sentences aloud (Settings, Meetings, Your voice), like "Hey Siri"
-- Meetings: optional voice detection (Silero VAD, under 1 MB): Whisper skips silence and noise
-- Meetings: the microphone and the system audio are recorded by default; macOS asks once, and when the system audio cannot be opened the meeting records the microphone only
+- Meetings: Diagnostic window per meeting, audio kept 30 days, transcribe again with another engine and compare
+- Meetings: microphone and system audio recorded by default; your voice is told apart from the room (train it by reading a few sentences), the call echo is left out
+- Meetings: language checked on every piece between French and English, fewer invented lines on silence, optional voice detection (Silero VAD)
+- Meetings: Parakeet used for French and English, names of your vocabulary and of the page put right after transcription
+- Meetings: the same checks for local and cloud notes, doubtful lines marked "(uncertain)", rewrite with the other AI, names suggested for speakers
+- Meetings: notes by the AI can be switched off
 
 ## 0.7.1 (2026-12-08)
 
