@@ -101,7 +101,7 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 
 **Search by meaning** (optional, settings next to the meeting options): the quick finder also offers the notes closest in meaning to what you type, even when the words differ. It needs Ollama and an embedding model (0.6 to 1.2 GB), downloaded when you click. The vectors stay in the search index on your Mac.
 
-**Diagnostic**: the link on the meeting card shows what really happened: settings, the speech engine and language of each piece, text thrown away, sound levels, and who wrote the notes. **Copy** it to send it, or **Show the audio and trace** to open the folder. The audio of each meeting is kept on your Mac for 30 days, outside your notes, to check it or transcribe it again; switch **Keep the audio of meetings** off in Settings, Meetings to stop this.
+**Diagnostic**: the link on the meeting card shows what really happened: settings, the speech engine and language of each piece, text thrown away, sound levels, and who wrote the notes. **Copy** it to send it, or **Show the audio and trace** to open the folder. The audio of each meeting is kept on your Mac for 30 days, outside your notes, to check it or transcribe it again; switch **Keep the audio of meetings** off in Settings, Meetings to stop this. **Transcribe again**, in the same window, runs the kept audio through another engine, language or model, shows both transcripts side by side with simple measures (words per minute, language changes, repeated words, vocabulary found), and lets you replace the transcript if the new one is better; then write the notes again.
 
 **Templates**: pages of the **Transcription templates** section. Their text is the instruction given to the AI. Add or edit them freely.
 

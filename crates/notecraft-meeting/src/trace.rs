@@ -13,6 +13,8 @@ use std::path::PathBuf;
 pub struct Trace {
     pub sessions: Vec<SessionTrace>,
     pub notes: Vec<NotesTrace>,
+    /// New transcriptions of kept audio ("seconds" is the time they took).
+    pub replays: Vec<SessionTrace>,
 }
 
 /// One recording, from Start to Stop.
@@ -178,7 +180,7 @@ fn mmss(secs: f32) -> String {
 pub fn report(t: &Trace, fr: bool) -> String {
     let l = |en: &'static str, f: &'static str| if fr { f } else { en };
     let mut out = String::new();
-    if t.sessions.is_empty() && t.notes.is_empty() {
+    if t.sessions.is_empty() && t.notes.is_empty() && t.replays.is_empty() {
         return l("Nothing recorded for this meeting yet.", "Rien d'enregistré pour cette réunion.").into();
     }
     for (i, s) in t.sessions.iter().enumerate() {
@@ -266,6 +268,22 @@ pub fn report(t: &Trace, fr: bool) -> String {
         }
         out.push('\n');
     }
+    for (i, r) in t.replays.iter().enumerate() {
+        out.push_str(&format!(
+            "{} {} · {} · {} {} · {} {} · {} {} · {} {} s\n",
+            l("New transcription", "Retranscription"),
+            i + 1,
+            r.started,
+            l("engine", "moteur"),
+            r.engine,
+            l("language", "langue"),
+            r.language,
+            l("model", "modèle"),
+            r.model,
+            l("took", "durée"),
+            r.seconds
+        ));
+    }
     for n in &t.notes {
         out.push_str(&format!(
             "{} · {} · {} ({}) · {} s · {} {} · {} {}\n",
@@ -282,6 +300,111 @@ pub fn report(t: &Trace, fr: bool) -> String {
         if !n.error.is_empty() {
             out.push_str(&format!("  {}: {}\n", l("Error", "Erreur"), n.error));
         }
+    }
+    out
+}
+
+/// Signs of quality that need no reference text: what a person would check by reading the transcript.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Metrics {
+    /// Seconds of audio that held sound (pieces not skipped as silent), when known.
+    pub speech_secs: f32,
+    pub words: usize,
+    /// Words per minute of sound: people say 120 to 160; far less means speech was missed.
+    pub words_per_min: f32,
+    /// Pieces written in each language, and how often it changed from one piece to the next.
+    pub languages: Vec<(String, usize)>,
+    pub switches: usize,
+    /// Pieces of text thrown away (noise, loops, vocabulary echoes).
+    pub dropped: usize,
+    /// Share of word triples seen before: high when the engine repeats itself.
+    pub repeated: f32,
+    /// Words of the vocabulary found in the text, out of all of them.
+    pub vocabulary_found: usize,
+    pub vocabulary_total: usize,
+    /// Different speaker names in the text.
+    pub speakers: usize,
+}
+
+/// Measures a transcript (`lines` as written in the page, "[mm:ss] Name : text") and the pieces that
+/// wrote it (empty for meetings recorded before traces were kept).
+pub fn metrics(lines: &[String], chunks: &[ChunkTrace], vocabulary: &str) -> Metrics {
+    let mut m = Metrics::default();
+    let mut speakers: Vec<&str> = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    for line in lines {
+        let body = crate::transcribe::split_time(line).1;
+        let text = match body.split_once(" : ") {
+            Some((who, rest)) if who.chars().count() <= 40 => {
+                if !speakers.contains(&who) {
+                    speakers.push(who);
+                }
+                rest
+            }
+            _ => body,
+        };
+        words.extend(
+            text.split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
+                .filter(|w| !w.is_empty())
+                .map(str::to_lowercase),
+        );
+    }
+    m.words = words.len();
+    m.speakers = speakers.len();
+    let triples: Vec<_> = words.windows(3).collect();
+    if !triples.is_empty() {
+        let unique: std::collections::HashSet<_> = triples.iter().collect();
+        m.repeated = 1.0 - unique.len() as f32 / triples.len() as f32;
+    }
+    let mut last: Option<&str> = None;
+    for c in chunks {
+        if !c.engine.is_empty() {
+            m.speech_secs += c.secs;
+        }
+        m.dropped += c.dropped.len();
+        if c.chars > 0 && !c.language.is_empty() {
+            bump(&mut m.languages, &c.language);
+            if last.is_some_and(|l| l != c.language) {
+                m.switches += 1;
+            }
+            last = Some(&c.language);
+        }
+    }
+    if m.speech_secs > 0.0 {
+        m.words_per_min = m.words as f32 / (m.speech_secs / 60.0);
+    }
+    let text = words.join(" ");
+    let terms = crate::transcribe::vocabulary_terms(vocabulary);
+    m.vocabulary_total = terms.len();
+    m.vocabulary_found = terms.iter().filter(|t| text.contains(&t.to_lowercase())).count();
+    m
+}
+
+/// Two transcripts side by side, as plain text: before (what was written live) and after.
+pub fn compare(before: &Metrics, after: &Metrics, fr: bool) -> String {
+    let l = |en: &'static str, f: &'static str| if fr { f } else { en };
+    let wpm = |m: &Metrics| if m.speech_secs > 0.0 { format!("{:.0}", m.words_per_min) } else { "-".into() };
+    let rows: Vec<(&str, String, String)> = vec![
+        (l("Words", "Mots"), before.words.to_string(), after.words.to_string()),
+        (l("Words per minute of sound", "Mots par minute de son"), wpm(before), wpm(after)),
+        (l("Languages", "Langues"), list(&before.languages), list(&after.languages)),
+        (l("Language changes", "Changements de langue"), before.switches.to_string(), after.switches.to_string()),
+        (l("Text thrown away", "Texte écarté"), before.dropped.to_string(), after.dropped.to_string()),
+        (
+            l("Repeated words", "Mots répétés"),
+            format!("{:.0} %", before.repeated * 100.0),
+            format!("{:.0} %", after.repeated * 100.0),
+        ),
+        (
+            l("Vocabulary found", "Vocabulaire retrouvé"),
+            format!("{}/{}", before.vocabulary_found, before.vocabulary_total),
+            format!("{}/{}", after.vocabulary_found, after.vocabulary_total),
+        ),
+        (l("Speakers", "Intervenants"), before.speakers.to_string(), after.speakers.to_string()),
+    ];
+    let mut out = format!("{:<28} {:<22} {}\n", "", l("Before", "Avant"), l("After", "Après"));
+    for (k, a, b) in rows {
+        out.push_str(&format!("{k:<28} {a:<22} {b}\n"));
     }
     out
 }
@@ -342,6 +465,7 @@ mod tests {
                 parts: 4,
                 ..Default::default()
             }],
+            replays: Vec::new(),
         }
     }
 
@@ -371,6 +495,28 @@ mod tests {
         assert!(t.notes.is_empty());
         let back: Trace = serde_json::from_str(&serde_json::to_string(&sample()).unwrap()).unwrap();
         assert_eq!(back, sample());
+    }
+
+    #[test]
+    fn the_metrics_read_the_transcript_without_a_reference() {
+        let lines: Vec<String> = [
+            "[00:00] Me : bonjour à tous, on parle du budget Kudelski",
+            "[00:10] Speaker 1 : oui le budget le budget le budget le budget",
+            "plain line without speaker",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let s = &sample().sessions[0];
+        let m = metrics(&lines, &s.chunks, "Kudelski, Echallens");
+        assert_eq!(m.speakers, 2);
+        assert_eq!((m.vocabulary_found, m.vocabulary_total), (1, 2));
+        assert_eq!(m.switches, 2); // en, ko, fr
+        assert_eq!(m.speech_secs, 30.0);
+        assert!(m.repeated > 0.2, "{m:?}");
+        assert!((m.words_per_min - m.words as f32 * 2.0).abs() < 0.01);
+        let table = compare(&Metrics::default(), &m, true);
+        assert!(table.contains("Avant") && table.contains("Vocabulaire retrouvé") && table.contains("1/2"), "{table}");
     }
 
     #[test]

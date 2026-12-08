@@ -6,6 +6,7 @@ pub mod chunker;
 pub mod diarize;
 pub mod models;
 pub mod permission;
+pub mod replay;
 #[cfg(target_os = "macos")]
 pub mod speaker_net;
 pub mod trace;

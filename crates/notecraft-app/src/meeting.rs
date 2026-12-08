@@ -9,7 +9,8 @@ use notecraft_ai::{AiError, Engine, Timeouts};
 use notecraft_core::blocks::{self, Block};
 use notecraft_core::BlockKind;
 use notecraft_meeting::permission::{self, MicAccess};
-use notecraft_meeting::trace::{self, EventTrace, Levels, NotesTrace, SessionTrace, Trace};
+use notecraft_meeting::replay;
+use notecraft_meeting::trace::{self, ChunkTrace, EventTrace, Levels, NotesTrace, SessionTrace, Trace};
 use notecraft_meeting::wav::WavWriter;
 use notecraft_meeting::{chunker, models, transcribe::Event, Recorder, Transcriber, WhisperModel, MODELS};
 use serde::{Deserialize, Serialize};
@@ -241,6 +242,36 @@ impl Session {
     }
 }
 
+/// What the Diagnostic window shows and the new transcription it can run.
+pub struct Diagnostic {
+    key: String,
+    target: Target,
+    block: u64,
+    report: String,
+    /// Recordings to transcribe again (1 for the first), and whether each was a room heard on the microphone.
+    recordings: Vec<(usize, bool)>,
+    /// Recordings whose audio was not kept.
+    missing: usize,
+    engine: String,
+    language: String,
+    model: String,
+    job: Option<ReplayJob>,
+    result: Option<ReplayResult>,
+    error: Option<String>,
+}
+
+struct ReplayJob {
+    progress: Arc<replay::Progress>,
+    /// Recording being done, out of how many.
+    part: Arc<std::sync::atomic::AtomicUsize>,
+    rx: Receiver<Result<Vec<replay::Outcome>, String>>,
+}
+
+struct ReplayResult {
+    lines: Vec<String>,
+    table: String,
+}
+
 struct NotesJob {
     target: Target,
     block: u64,
@@ -284,8 +315,8 @@ pub struct MeetingState {
     mics_checked: Option<Instant>,
     /// The note templates, re-read from the workspace at most once a second.
     tpl_cache: std::cell::RefCell<Option<TemplateCache>>,
-    /// The Diagnostic window: the meeting's id and the report shown.
-    pub diagnostic: Option<(String, String)>,
+    /// The Diagnostic window of a meeting, with its new transcription when one was asked for.
+    pub diagnostic: Option<Diagnostic>,
 }
 
 // ------------------------------------------------------------ pure helpers
@@ -558,8 +589,32 @@ impl NcApp {
                     })
                     .unwrap_or_default();
                 let fr = self.prefs.lang == crate::i18n::Lang::Fr;
-                let report = trace::report(&Trace::load(&key).unwrap_or_default(), fr);
-                self.meeting.diagnostic = Some((key, report));
+                let t = Trace::load(&key).unwrap_or_default();
+                let dir = trace::meeting_dir(&key);
+                let mut recordings = Vec::new();
+                let mut missing = 0;
+                for (i, s) in t.sessions.iter().enumerate() {
+                    if s.audio.iter().any(|a| dir.join(a).exists()) {
+                        recordings.push((i + 1, s.chunks.iter().any(|c| c.track == "room")));
+                    } else {
+                        missing += 1;
+                    }
+                }
+                let p = &self.prefs.meeting;
+                self.meeting.diagnostic = Some(Diagnostic {
+                    report: trace::report(&t, fr),
+                    key,
+                    target,
+                    block,
+                    recordings,
+                    missing,
+                    engine: p.engine.clone(),
+                    language: p.language.clone(),
+                    model: self.meeting_model().id.to_string(),
+                    job: None,
+                    result: None,
+                    error: None,
+                });
             }
             MeetingAction::SetTemplate(t) => self.prefs.meeting.template = t,
             MeetingAction::ManageTemplates => {
@@ -749,7 +804,7 @@ impl NcApp {
             language: p.language.clone(),
             engine: p.engine.clone(),
             model: model.id.to_string(),
-            vocabulary: p.vocabulary.split([',', '\n']).filter(|w| !w.trim().is_empty()).count(),
+            vocabulary: notecraft_meeting::transcribe::vocabulary_terms(&p.vocabulary).len(),
             ..Default::default()
         };
         let (mut wav_mic, mut wav_sys) = (None, None);
@@ -1188,26 +1243,110 @@ impl NcApp {
 }
 
 impl NcApp {
-    /// The Diagnostic window of a meeting: what really happened, to copy and send, or to open its folder.
+    /// The Diagnostic window of a meeting: what really happened, to copy and send, or to open its folder;
+    /// and a new transcription of the kept audio with other settings, compared with the first one.
     pub fn diagnostic_ui(&mut self, ctx: &egui::Context) {
-        let Some((key, report)) = self.meeting.diagnostic.take() else { return };
+        let Some(mut d) = self.meeting.diagnostic.take() else { return };
         let (pal, lang) = (self.pal, self.prefs.lang);
+        let fr = lang == crate::i18n::Lang::Fr;
+        self.poll_replay(&mut d, fr);
+        if d.job.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         let mut close = false;
-        let h = (ctx.content_rect().height() * 0.6).clamp(220.0, 520.0);
+        let mut start = false;
+        let mut replace = false;
+        let h = (ctx.content_rect().height() * 0.4).clamp(160.0, 360.0);
         let modal = egui::Modal::new(egui::Id::unique("meeting-diagnostic")).show(ctx, |ui| {
-            ui.set_width(760.0);
+            ui.set_width(780.0);
             ui.heading(tr(lang, "meeting_diagnostic"));
             ui.label(egui::RichText::new(tr(lang, "meeting_diagnostic_hint")).size(12.0).color(pal.text_secondary));
             ui.add_space(6.0);
-            egui::ScrollArea::both().max_height(h).auto_shrink([false, true]).show(ui, |ui| {
-                ui.label(egui::RichText::new(&report).monospace().size(11.5).color(pal.text));
+            egui::ScrollArea::both().id_salt("diag-report").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
+                ui.label(egui::RichText::new(&d.report).monospace().size(11.5).color(pal.text));
             });
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label(egui::RichText::new(tr(lang, "meeting_replay")).strong());
+            if d.recordings.is_empty() {
+                ui.label(egui::RichText::new(tr(lang, "meeting_replay_no_audio")).size(12.0).color(pal.text_secondary));
+            } else {
+                ui.label(egui::RichText::new(tr(lang, "meeting_replay_hint")).size(12.0).color(pal.text_secondary));
+                if d.missing > 0 {
+                    ui.label(
+                        egui::RichText::new(tr(lang, "meeting_replay_partial")).size(12.0).color(pal.text_secondary),
+                    );
+                }
+                ui.add_enabled_ui(d.job.is_none(), |ui| {
+                    ui.horizontal(|ui| {
+                        let engines: Vec<(&str, &str)> = [
+                            ("auto", tr(lang, "meeting_replay_auto")),
+                            ("whisper", "Whisper"),
+                            ("parakeet", "Parakeet"),
+                        ]
+                        .into_iter()
+                        .filter(|(id, _)| *id != "parakeet" || models::parakeet_installed())
+                        .collect();
+                        pick(ui, "diag-engine", &mut d.engine, &engines);
+                        let langs = [("auto", tr(lang, "meeting_replay_auto")), ("fr", "Français"), ("en", "English")];
+                        pick(ui, "diag-lang", &mut d.language, &langs);
+                        let installed: Vec<(&str, &str)> =
+                            MODELS.iter().filter(|m| m.installed()).map(|m| (m.id, m.label)).collect();
+                        pick(ui, "diag-model", &mut d.model, &installed);
+                        if ui.button(tr(lang, "meeting_replay_start")).clicked() {
+                            start = true;
+                        }
+                    });
+                });
+            }
+            if let Some(j) = &d.job {
+                let done = j.progress.done.load(std::sync::atomic::Ordering::Relaxed);
+                let total = j.progress.total.load(std::sync::atomic::Ordering::Relaxed).max(1);
+                let part = j.part.load(std::sync::atomic::Ordering::Relaxed);
+                ui.horizontal(|ui| {
+                    ui.add(egui::ProgressBar::new(done as f32 / total as f32).desired_width(420.0).text(format!(
+                        "{} {part}/{} · {}/{} min",
+                        tr(lang, "meeting_replay_running"),
+                        d.recordings.len(),
+                        done / 60,
+                        total / 60
+                    )));
+                    if ui.button(tr(lang, "cancel")).clicked() {
+                        j.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                });
+            }
+            if let Some(e) = &d.error {
+                ui.label(egui::RichText::new(e).size(12.0).color(pal.danger));
+            }
+            if let Some(r) = &d.result {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(&r.table).monospace().size(11.5).color(pal.text));
+                egui::ScrollArea::vertical().id_salt("diag-new").max_height(h * 0.8).auto_shrink([false, true]).show(
+                    ui,
+                    |ui| {
+                        ui.label(egui::RichText::new(r.lines.join("\n")).size(12.0).color(pal.text));
+                    },
+                );
+                ui.horizontal(|ui| {
+                    if ui.button(tr(lang, "meeting_replay_copy")).clicked() {
+                        ui.ctx().copy_text(r.lines.join("\n"));
+                    }
+                    if ui
+                        .button(tr(lang, "meeting_replay_replace"))
+                        .on_hover_text(tr(lang, "meeting_replay_replace_hint"))
+                        .clicked()
+                    {
+                        replace = true;
+                    }
+                });
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button(tr(lang, "meeting_diagnostic_copy")).clicked() {
-                    ui.ctx().copy_text(report.clone());
+                    ui.ctx().copy_text(d.report.clone());
                 }
-                let dir = trace::meeting_dir(&key);
+                let dir = trace::meeting_dir(&d.key);
                 if dir.exists() && ui.button(tr(lang, "meeting_diagnostic_folder")).clicked() {
                     crate::app::reveal(&dir.join("trace.json"));
                 }
@@ -1218,10 +1357,144 @@ impl NcApp {
                 });
             });
         });
-        if !(close || modal.should_close()) {
-            self.meeting.diagnostic = Some((key, report));
+        if start {
+            self.start_replay(&mut d);
+        }
+        if replace {
+            if let Some(r) = d.result.take() {
+                self.replace_transcript(&d.target, d.block, &r.lines);
+                self.notify(self.t("meeting_replay_replaced").to_string());
+            }
+        }
+        if close || modal.should_close() {
+            if let Some(j) = &d.job {
+                j.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        } else {
+            self.meeting.diagnostic = Some(d);
         }
     }
+
+    /// Transcribes every kept recording of the meeting again, one after the other, on a background thread.
+    fn start_replay(&mut self, d: &mut Diagnostic) {
+        if self.meeting.session.is_some() {
+            d.error = Some(self.t("meeting_busy").into());
+            return;
+        }
+        let Some(model) = WhisperModel::by_id(&d.model).filter(|m| m.installed()) else { return };
+        let opts = replay::Options {
+            model: model.path(),
+            model_id: model.id.to_string(),
+            language: d.language.clone(),
+            vocabulary: self.prefs.meeting.vocabulary.clone(),
+            engine: d.engine.clone(),
+            me: self.t("speaker_me").to_string(),
+            others: self.t("speaker_others").to_string(),
+        };
+        let (dir, recordings) = (trace::meeting_dir(&d.key), d.recordings.clone());
+        let progress = Arc::new(replay::Progress::default());
+        let part = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let (p2, part2) = (progress.clone(), part.clone());
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            for (k, (n, room)) in recordings.into_iter().enumerate() {
+                part2.store(k + 1, std::sync::atomic::Ordering::Relaxed);
+                match replay::run(&dir, n, room, &opts, &p2) {
+                    Ok(o) => out.push(o),
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
+                    }
+                }
+            }
+            let _ = tx.send(Ok(out));
+        });
+        d.error = None;
+        d.result = None;
+        d.job = Some(ReplayJob { progress, part, rx });
+    }
+
+    /// Collects a finished new transcription: saves it next to the meeting and compares it with the first.
+    fn poll_replay(&mut self, d: &mut Diagnostic, fr: bool) {
+        let Some(j) = &d.job else { return };
+        let r = match j.rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => Err("the new transcription stopped unexpectedly".into()),
+        };
+        d.job = None;
+        let outcomes = match r {
+            Ok(o) => o,
+            Err(e) if e == "cancelled" => return,
+            Err(e) => {
+                d.error = Some(format!("{}: {e}", self.t("meeting_failed")));
+                return;
+            }
+        };
+        let mut t = Trace::load(&d.key).unwrap_or_default();
+        let before_chunks: Vec<ChunkTrace> = t.sessions.iter().flat_map(|s| s.chunks.clone()).collect();
+        let mut lines = Vec::new();
+        let mut after_chunks = Vec::new();
+        for mut o in outcomes {
+            o.trace.started = now_label();
+            lines.append(&mut o.lines);
+            after_chunks.extend(o.trace.chunks.iter().cloned());
+            t.replays.push(o.trace);
+        }
+        let n = t.replays.len();
+        let _ = t.save(&d.key);
+        let _ = std::fs::write(trace::meeting_dir(&d.key).join(format!("replay-{n}.txt")), lines.join("\n"));
+        let vocabulary = self.prefs.meeting.vocabulary.clone();
+        let before_lines = self.transcript_lines(&d.target, d.block);
+        let before = trace::metrics(&before_lines, &before_chunks, &vocabulary);
+        let after = trace::metrics(&lines, &after_chunks, &vocabulary);
+        d.report = trace::report(&t, fr);
+        d.result = Some(ReplayResult { table: trace::compare(&before, &after, fr), lines });
+    }
+
+    /// The lines of the meeting's transcript, as written in the page.
+    fn transcript_lines(&mut self, target: &Target, block: u64) -> Vec<String> {
+        let Some(b) = self.ws.as_mut().and_then(|ws| NcApp::blocks_mut(ws, target)) else { return Vec::new() };
+        let Some(i) = b.iter().position(|x| x.id == block) else { return Vec::new() };
+        let Some(j) = locate(b, i).transcript else { return Vec::new() };
+        let end = blocks::subtree_end(b, j);
+        b[j + 1..end].iter().map(|x| x.text.clone()).filter(|t| !t.trim().is_empty()).collect()
+    }
+
+    /// Puts the new transcription in place of the transcript (the page history keeps the old one).
+    fn replace_transcript(&mut self, target: &Target, block: u64, lines: &[String]) {
+        let title = self.t("meeting_transcript").to_string();
+        let lines = lines.to_vec();
+        self.edit_page(target, |b| {
+            let Some(i) = b.iter().position(|x| x.id == block) else { return };
+            let depth = b[i].depth;
+            let j = match locate(b, i).transcript {
+                Some(j) => j,
+                None => {
+                    b.insert(i + 1, Block::new(BlockKind::Toggle { open: false }, title).with_depth(depth));
+                    i + 1
+                }
+            };
+            let end = blocks::subtree_end(b, j);
+            b.drain(j + 1..end);
+            for (k, l) in lines.into_iter().enumerate() {
+                b.insert(j + 1 + k, Block::paragraph(l).with_depth(depth + 1));
+            }
+        });
+    }
+}
+
+/// A small drop-down that picks one of `options` (id, label) into `value`.
+fn pick(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[(&str, &str)]) {
+    let shown = options.iter().find(|o| o.0 == value.as_str()).map_or(value.as_str(), |o| o.1).to_string();
+    egui::ComboBox::from_id_salt(id).selected_text(shown).show_ui(ui, |ui| {
+        for (k, label) in options {
+            if ui.selectable_label(value.as_str() == *k, *label).clicked() {
+                *value = k.to_string();
+            }
+        }
+    });
 }
 
 /// Label of a note template in the current language.

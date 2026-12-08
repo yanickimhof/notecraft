@@ -6,6 +6,7 @@ New features by version. Bug fixes are not itemised.
 
 - Meetings: a Diagnostic window shows what really happened in a meeting (settings, engine and language of each piece, text thrown away, sound levels, who wrote the notes)
 - Meetings: the audio is kept on this Mac for 30 days to check a meeting (can be switched off)
+- Meetings: transcribe a meeting again from its kept audio with another engine, language or model, compare it with the first transcript and replace it if better
 
 ## 0.7.1 (2026-12-08)
 
