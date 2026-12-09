@@ -1065,7 +1065,7 @@ impl NcApp {
                 Some(t) => (
                     "custom".to_string(),
                     format!(
-                        "Write the notes following this template. Keep its headings and structure, fill each part from the transcript and leave out what was not said:\n\n{t}"
+                        "Follow this template exactly: its headings, their order and its instructions. Fill each part from the transcript; if nothing was said for a part, keep its heading and say so in one short line:\n\n{t}"
                     ),
                 ),
                 None => ("summary".to_string(), String::new()),
@@ -1123,8 +1123,13 @@ impl NcApp {
                 page_notes: &page_notes,
                 vocabulary: &vocabulary,
             };
-            let result = notecraft_ai::pipeline::write_notes_with(&llm, &req, &shared, single_pass)
-                .map(|o| (o.markdown, o.parts, o.flagged));
+            let result = notecraft_ai::pipeline::write_notes_with(&llm, &req, &shared, single_pass).map(|o| {
+                // what may be missing from the notes goes to the log, so a cut is never silent
+                for w in &o.warnings {
+                    notecraft_core::log::warn(&format!("meeting notes: {w}"));
+                }
+                (o.markdown, o.parts, o.flagged)
+            });
             let _ = tx.send(result);
         });
         self.meeting.notes = Some(NotesJob {

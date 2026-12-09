@@ -21,7 +21,7 @@ pub const PART_CHARS: usize = 7_000;
 /// How much of the previous part is repeated at the start of the next one.
 pub const PART_OVERLAP: usize = 600;
 /// More extracts than this are thinned out before writing (characters).
-pub const EXTRACT_BUDGET: usize = 16_000;
+pub const EXTRACT_BUDGET: usize = 24_000;
 /// At most this many open questions reach the notes.
 pub const MAX_QUESTIONS: usize = 10;
 /// A part longer than this that yields nothing is asked about again.
@@ -69,6 +69,9 @@ pub struct NotesOutput {
     pub flagged: usize,
     /// Parts read (1 when the transcript was short).
     pub parts: usize,
+    /// What may have gone missing: a part that gave nothing, extracts left out, a prompt that filled the
+    /// model's context window. Empty when everything was read and kept.
+    pub warnings: Vec<String>,
 }
 
 type Llm<'a> = &'a dyn Fn(&Prompt) -> Result<String, AiError>;
@@ -87,21 +90,38 @@ pub fn write_notes_with(
     progress: &Progress,
     single_pass: usize,
 ) -> Result<NotesOutput, AiError> {
-    // the template's own title is not part of the notes
-    let structure: String = req.structure.lines().filter(|l| !l.starts_with("# ")).collect::<Vec<_>>().join("\n");
-    let req = &NotesRequest { structure: &structure, ..*req };
+    let wants_times = structure_wants_times(req.structure);
+    let sections = template_sections(req.structure);
+    let mut warnings: Vec<String> = Vec::new();
+    // with NOTECRAFT_DEBUG_NOTES set, every prompt is printed as it is sent (system, then user)
+    let inner = llm;
+    let llm = |p: &Prompt| -> Result<String, AiError> {
+        if debug_notes() {
+            eprintln!("--- prompt: system ---\n{}\n--- prompt: user ---\n{}\n--- end of prompt ---", p.system, p.user);
+        }
+        inner(p)
+    };
     let segments = clean_segments(req.transcript);
     let cleaned = segments.join("\n");
     let speakers = speaker_names(&segments);
+    let finish = |md: String| -> String {
+        let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
+        if wants_times {
+            md
+        } else {
+            strip_times(&md)
+        }
+    };
 
     if cleaned.chars().count() <= single_pass {
         progress.set_total(1);
-        let md = crate::clean_answer(&llm(&single_pass_prompt(req, &cleaned, &speakers))?);
-        let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
+        let md = finish(crate::clean_answer(&llm(&single_pass_prompt(req, &cleaned, &speakers))?));
+        warnings.extend(crate::take_warnings());
         progress.advance();
         let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
         let (markdown, wrong_times) = flag_times(&markdown, req.transcript);
-        return Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: 1 });
+        warnings.truncate(20);
+        return Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: 1, warnings });
     }
 
     let parts = split_parts(&segments, PART_CHARS, PART_OVERLAP);
@@ -114,12 +134,20 @@ pub fn write_notes_with(
 
     let mut extracts = Vec::new();
     for (i, part) in parts.iter().enumerate() {
-        let raw = llm(&extract_prompt(&context, &glossary, part, i + 1, parts.len(), false))?;
+        let raw = llm(&extract_prompt(&context, &glossary, &sections, part, i + 1, parts.len(), false))?;
         let mut found = parse_extracts(&raw, part);
         // a long part cannot hold nothing: ask again, more firmly
         if found.is_empty() && part.chars().count() > EMPTY_PART_CHARS {
-            let raw = llm(&extract_prompt(&context, &glossary, part, i + 1, parts.len(), true))?;
+            let raw = llm(&extract_prompt(&context, &glossary, &sections, part, i + 1, parts.len(), true))?;
             found = parse_extracts(&raw, part);
+            if found.is_empty() {
+                warnings.push(format!(
+                    "part {} of {} ({} characters) gave nothing, even when asked again: that stretch of the meeting is missing from the notes",
+                    i + 1,
+                    parts.len(),
+                    part.chars().count()
+                ));
+            }
         }
         if debug_notes() {
             eprintln!(
@@ -132,18 +160,28 @@ pub fn write_notes_with(
         extracts.extend(found);
         progress.advance();
     }
+    warnings.extend(crate::take_warnings());
     let extracts = dedupe(extracts);
+    let before_thinning = extracts.len();
     let extracts = thin(extracts, EXTRACT_BUDGET);
+    if extracts.len() < before_thinning {
+        warnings.push(format!(
+            "{} of {} extracts were left out to stay within the {EXTRACT_BUDGET} character budget of the final step",
+            before_thinning - extracts.len(),
+            before_thinning
+        ));
+    }
     if debug_notes() {
         eprintln!("--- briefing ---\n{context}\n--- extracts for the writing ---\n{}", render_extracts(&extracts));
     }
 
-    let md = crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts))?);
-    let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
+    let md = finish(crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts))?));
+    warnings.extend(crate::take_warnings());
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
     let (markdown, wrong_times) = flag_times(&markdown, req.transcript);
-    Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: parts.len() })
+    warnings.truncate(20);
+    Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: parts.len(), warnings })
 }
 
 /// Set NOTECRAFT_DEBUG_NOTES to print what the model answered at each step (to stderr).
@@ -391,12 +429,144 @@ fn page_notes_block(req: &NotesRequest) -> String {
     }
 }
 
+/// Does the template ask for times in the notes ("[mm:ss]", timestamps, "horodatage"...)? Without it the
+/// notes carry none: the times of the transcript are the app's own business, not a part of every summary.
+pub fn structure_wants_times(structure: &str) -> bool {
+    let f = fold(structure);
+    [
+        "mm:ss",
+        "timestamp",
+        "time stamp",
+        "timecode",
+        "horodat",
+        "heure de chaque",
+        "heure entre crochets",
+        "time in brackets",
+        "times in brackets",
+    ]
+    .iter()
+    .any(|k| f.contains(k))
+        || !times_in(structure).is_empty()
+}
+
+fn times_rule(wants: bool) -> &'static str {
+    if wants {
+        "When the lines of the transcript start with a time in brackets, write at the end of each decision, action and open question the time of the line it comes from, for example [12:31], and put no time anywhere else."
+    } else {
+        "The lines of the transcript may start with a time in brackets: never write a time, a timestamp or a [mm:ss] tag in the notes."
+    }
+}
+
+/// "[12:31]", "[1:02:03]": the inside of a time tag.
+fn is_clock(tag: &str) -> bool {
+    let parts: Vec<&str> = tag.split(':').collect();
+    (parts.len() == 2 || parts.len() == 3)
+        && parts.iter().all(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Removes every "[mm:ss]" tag (and the space before it) from the notes.
+pub fn strip_times(notes: &str) -> String {
+    let mut out = String::with_capacity(notes.len());
+    let mut rest = notes;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.find(']') {
+            Some(close) if is_clock(&after[..close]) => {
+                if out.ends_with(' ') {
+                    out.pop();
+                }
+                rest = &after[close + 1..];
+                if out.is_empty() || out.ends_with('\n') {
+                    rest = rest.trim_start_matches(' ');
+                }
+            }
+            _ => {
+                out.push('[');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A template written in French (more French than English function words, or a French section name).
+fn looks_french(text: &str) -> bool {
+    const FR: &[&str] = &[
+        "le",
+        "la",
+        "les",
+        "des",
+        "du",
+        "une",
+        "pour",
+        "avec",
+        "dans",
+        "est",
+        "sont",
+        "qui",
+        "que",
+        "et",
+        "resume",
+        "reunion",
+        "prochaines",
+        "etapes",
+        "ordre",
+        "jour",
+        "cles",
+        "ouvertes",
+        "ressenti",
+    ];
+    const EN: &[&str] = &[
+        "the", "and", "of", "to", "with", "for", "is", "are", "that", "this", "summary", "meeting", "next", "steps",
+        "key", "open",
+    ];
+    let f = fold(text);
+    let (mut fr, mut en) = (0, 0);
+    for w in f.split(|c: char| !c.is_alphabetic()) {
+        if FR.contains(&w) {
+            fr += 1;
+        }
+        if EN.contains(&w) {
+            en += 1;
+        }
+    }
+    fr > en
+}
+
+/// The language of the notes. The template decides: a French template gets French notes, headings copied as
+/// written; any other gets the language of the meeting, with the headings translated, so two languages are
+/// never mixed.
+fn notes_language_rule(structure: &str) -> String {
+    if looks_french(structure) {
+        "Language: the template is in French. Write every word of the notes, headings included, in French, copy the template's headings exactly as written there and never mix in English. Names, products and quoted terms stay as they were said.".into()
+    } else {
+        "Language: write every word of the notes, headings included, in the language the transcript is spoken in, translating the template's headings into it, and never mix two languages. Names, products and quoted terms stay as they were said.".into()
+    }
+}
+
+/// The section names of the template ("## Summary (3 lines), ## Decisions" gives "Summary; Decisions"), so the
+/// reading steps know what the notes are for.
+fn template_sections(structure: &str) -> String {
+    let heads: Vec<String> = structure
+        .split("## ")
+        .skip(1)
+        .map(|p| p.chars().take_while(|c| !matches!(c, '(' | ',' | '.' | ';' | ':' | '\n')).collect::<String>())
+        .map(|h| h.trim().trim_start_matches('#').trim().to_string())
+        .filter(|h| !h.is_empty())
+        .collect();
+    heads.join("; ").chars().take(600).collect()
+}
+
 fn single_pass_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) -> Prompt {
+    let times = times_rule(structure_wants_times(req.structure));
+    let lang = notes_language_rule(req.structure);
     let system = format!(
-        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. If something is unclear, say it is unclear. When the lines of the transcript start with a time in brackets, write at the end of each decision, action and open question the time of the line it comes from, for example [12:31], and put no time anywhere else. Always write the notes in the language of the transcript."
+        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
     );
     let user = format!(
-        "Meeting: {}\nDate: {}\n{}{}{}\n<transcript>\n{}\n</transcript>\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language the transcript is spoken in.",
+        "Meeting: {}\nDate: {}\n{}{}{}\n<transcript>\n{}\n</transcript>\n\nTask: {}\n\n{lang}",
         req.title,
         req.date,
         speakers_line(speakers),
@@ -444,7 +614,15 @@ fn context_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) -> Pro
     Prompt { max_tokens: Some(400), temperature: Some(0.1), ..Prompt::new(system, user) }
 }
 
-fn extract_prompt(context: &str, glossary: &str, part: &str, i: usize, n: usize, forced: bool) -> Prompt {
+fn extract_prompt(
+    context: &str,
+    glossary: &str,
+    sections: &str,
+    part: &str,
+    i: usize,
+    n: usize,
+    forced: bool,
+) -> Prompt {
     let system = format!(
         "You read one part of a meeting transcript and list what it contains. The transcript is automatic speech recognition, so words may be wrong. Output only lines in these forms, nothing else:\n\
 DECISION: what was decided | \"exact words from the part that show it\"\n\
@@ -453,8 +631,13 @@ FACT: subject | what was said, with every figure, name, date and reason\n\
 QUESTION: an open question or a point to validate | who should answer, or -\n\
 Rules: each line of the part may start with its time in brackets; ignore the time in your answer. Use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. Meeting mechanics and small talk are neither decisions nor actions: sharing a screen, showing or going back a slide, asking a question, giving the floor, agreeing to continue, getting coffee, greetings, who joins or leaves, when the meeting itself starts or ends. Never name a person who is not named in the part: if the speaker is not named, write the subject, not a name. Only what concerns the subject of the meeting counts. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. Write NONE only when the part is nothing but greetings, small talk or trouble with the call itself. {LANG}"
     );
+    let wanted = if sections.is_empty() {
+        String::new()
+    } else {
+        format!("\nThe final notes have these sections, so keep a FACT for whatever belongs to them: {sections}\n")
+    };
     let mut user = format!(
-        "Briefing (may be incomplete):\n{context}\n{}\nPart {i} of {n}:\n<part>\n{part}\n</part>",
+        "Briefing (may be incomplete):\n{context}\n{}{wanted}\nPart {i} of {n}:\n<part>\n{part}\n</part>",
         glossary_block(glossary)
     );
     if forced {
@@ -464,11 +647,18 @@ Rules: each line of the part may start with its time in brackets; ignore the tim
 }
 
 fn write_prompt(req: &NotesRequest, context: &str, speakers: &[String], extracts: &[Extract]) -> Prompt {
+    let wants_times = structure_wants_times(req.structure);
+    let times = if wants_times {
+        "A decision, action or open question that starts with a time in brackets keeps it: write the time in brackets at the end of its bullet, for example ... [12:31]; never invent a time and never put a time on anything else."
+    } else {
+        "Never write a time, a timestamp or a [mm:ss] tag in the notes."
+    };
+    let lang = notes_language_rule(req.structure);
     let system = format!(
-        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. A section or topic without any extract is left out. Follow the template exactly: its headings, in its order, and add no section it does not have. Write actions as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only, not in the summary. A decision, action or open question that starts with a time in brackets keeps it: write the time in brackets at the end of its bullet, for example ... [12:31]; never invent a time and never put a time on anything else. Keep it short enough to be read in two minutes: the summary has at most 6 topics of at most 4 bullets each, merge what belongs together and drop what is minor. Participants are only the speakers labelled in the transcript and the attendees written on the page; if there are none, leave the Participants line out. If an owner or a due date is not in an extract, write TBD. Always write the notes in the language of the extracts."
+        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. If a section of the template has nothing in the extracts, keep its heading and say in one short line that nothing was said. Where the template asks for actions, write them as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only. {times} When the template gives no length, stay concise. Participants are only the speakers labelled in the transcript and the attendees written on the page. If an owner or a due date is not in an extract, write TBD."
     );
     let user = format!(
-        "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. They are the only source of the notes.\n\nTask: {}\n\nLanguage: write every word of the notes, headings included, in the language of the extracts.",
+        "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. They are the only source of the notes.\n\nTask: {}\n\n{lang}",
         req.title,
         req.date,
         speakers_line(speakers),
@@ -1179,6 +1369,65 @@ mod tests {
         let notes = "# Plan\n12 Mar 2026 09:30\n\n**Demonstrations and Partnerships**\n- We ship Friday";
         let (out, n) = flag_unsupported(notes, "Alice : we ship Friday", "12 Mar 2026 09:30");
         assert_eq!(n, 0, "{out}");
+    }
+
+    #[test]
+    fn the_template_decides_about_times_language_and_title() {
+        // no times unless the template asks for them
+        let plain = NotesRequest {
+            structure: "# Compte rendu\n## Résumé\n## Décisions\n## Actions",
+            title: "T",
+            date: "d",
+            transcript: "x",
+            page_notes: "",
+            vocabulary: "",
+        };
+        let p = single_pass_prompt(&plain, "[00:05] Alice : bonjour", &[]);
+        assert!(p.system.contains("never write a time"), "{}", p.system);
+        assert!(!p.system.contains("for example [12:31]"));
+        assert!(p.user.contains("# Compte rendu"), "the template's title line is kept");
+        assert!(p.user.contains("the template is in French"), "{}", p.user);
+        assert!(!p.user.contains("the language the transcript is spoken in"));
+        let timed = NotesRequest { structure: "## Decisions, each with its [mm:ss] timestamp", ..plain };
+        assert!(structure_wants_times(timed.structure));
+        let p = single_pass_prompt(&timed, "[00:05] Alice : hello", &[]);
+        assert!(p.system.contains("for example [12:31]"));
+        assert!(!p.user.contains("the template is in French"));
+        assert!(!structure_wants_times("## Summary\n## Decisions"));
+        // the built-in templates ask for none
+        for k in NOTE_TEMPLATES_FOR_TEST {
+            assert!(!structure_wants_times(crate::note_structure_text(k)), "{k}");
+        }
+    }
+
+    const NOTE_TEMPLATES_FOR_TEST: &[&str] =
+        &["summary", "minutes", "actions", "one_on_one", "interview", "lecture", "sales"];
+
+    #[test]
+    fn times_are_removed_from_notes_that_must_not_have_any() {
+        assert_eq!(strip_times("- Bob sends the offer [12:31]."), "- Bob sends the offer.");
+        assert_eq!(strip_times("[1:02:03] Start\n- [ ] Task [00:05]"), "Start\n- [ ] Task");
+        assert_eq!(strip_times("See [[Page]] and [note]"), "See [[Page]] and [note]");
+        assert_eq!(
+            template_sections("Write notes with: ## Summary (3 lines), ## Decisions, ## Action items."),
+            "Summary; Decisions; Action items"
+        );
+    }
+
+    #[test]
+    fn a_prompt_of_the_final_step_holds_the_template_and_no_house_limits() {
+        let req = NotesRequest {
+            structure: "## Context\n## Risks\n## Next steps",
+            title: "T",
+            date: "d",
+            transcript: "x",
+            page_notes: "",
+            vocabulary: "",
+        };
+        let p = write_prompt(&req, "Purpose: x", &[], &[]);
+        assert!(!p.system.contains("two minutes") && !p.system.contains("at most 6 topics"));
+        assert!(!p.system.contains("is left out"));
+        assert!(p.user.contains("## Risks"));
     }
 
     #[test]
