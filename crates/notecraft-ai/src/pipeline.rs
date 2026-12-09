@@ -185,6 +185,8 @@ pub fn write_notes_with(
 
     // the facts, stretch by stretch of about twelve minutes, so that every part of the meeting weighs its share
     let mut stretches: Vec<(String, String)> = Vec::new();
+    let mut titles: Vec<String> = Vec::new();
+    let french = looks_french(req.structure);
     for b in 0..blocks {
         let first = b * BLOCK_PARTS;
         let last = ((b + 1) * BLOCK_PARTS).min(parts.len()) - 1;
@@ -199,9 +201,10 @@ pub fn write_notes_with(
                     warnings.push(format!(
                         "stretch {label} could not be summed up: its raw facts were given to the writing step"
                     ));
-                    render_extracts(&facts)
+                    facts.iter().map(|e| format!("- {}", e.text)).collect::<Vec<_>>().join("\n")
                 }
             };
+            titles.push(stretch_title(&label, b + 1, blocks, french, wants_times));
             stretches.push((label, text));
         }
         progress.advance();
@@ -213,6 +216,8 @@ pub fn write_notes_with(
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
     let (markdown, wrong_times) = flag_times(&markdown, req.transcript);
+    // whatever the model left out of its own summary is still here: the summary of every stretch, as written
+    let markdown = with_detailed_notes(&markdown, &stretches, &titles, french);
     warnings.truncate(20);
     Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: parts.len(), warnings })
 }
@@ -1116,6 +1121,30 @@ fn render_with_stretches(items: &[Extract], stretches: &[(String, String)]) -> S
     s
 }
 
+/// Title of a stretch in the detailed notes: its times when the template wants times, else "Part 2 of 3".
+fn stretch_title(label: &str, n: usize, total: usize, french: bool, wants_times: bool) -> String {
+    if wants_times && label.starts_with('[') {
+        label.replace(" to ", if french { " à " } else { " to " })
+    } else if french {
+        format!("Partie {n} sur {total}")
+    } else {
+        format!("Part {n} of {total}")
+    }
+}
+
+/// The notes followed by the summary of every stretch of the meeting, under a heading of their own.
+fn with_detailed_notes(notes: &str, stretches: &[(String, String)], titles: &[String], french: bool) -> String {
+    if stretches.is_empty() {
+        return notes.to_string();
+    }
+    let mut out = notes.trim_end().to_string();
+    out.push_str(if french { "\n\n## Notes détaillées par tranche\n" } else { "\n\n## Detailed notes by stretch\n" });
+    for ((_, text), title) in stretches.iter().zip(titles) {
+        out.push_str(&format!("\n**{title}**\n\n{}\n", text.trim()));
+    }
+    out
+}
+
 /// "[00:00] to [12:31]" for the stretch made of these parts, or "stretch 2 of 3" when the transcript has no times.
 fn stretch_label(parts: &[String], n: usize, total: usize) -> String {
     let first = parts.iter().flat_map(|p| p.lines()).find_map(|l| split_time(l).0);
@@ -1995,6 +2024,12 @@ Alice : second part",
         // every part repeats the same facts, so only the first stretch keeps any: one summary call
         assert_eq!(calls.borrow().len(), out.parts + 1 + 2);
         assert_eq!(out.flagged, 0, "{}", out.markdown);
+        assert!(out.markdown.contains("## Detailed notes by stretch"), "{}", out.markdown);
+        assert!(
+            out.markdown.contains("**Part 1 of") && out.markdown.contains("- Budget of 41 500 for Lyon"),
+            "{}",
+            out.markdown
+        );
         assert_eq!(progress.label().unwrap(), format!("{0}/{0}", out.parts + blocks + 2));
     }
 
@@ -2085,5 +2120,22 @@ QUESTION: Qui prépare le workshop de fin janvier avec Paul ? | Speaker 4";
             "[00:40] Speaker 3 : tu as d'autres points sur les prototypes ?",
         );
         assert!(tidy_speakers(&once, "Nina").contains("Speaker 2 : je travaille"));
+    }
+
+    #[test]
+    fn the_summary_of_every_stretch_follows_the_notes() {
+        let stretches = vec![
+            ("[00:00] to [12:31]".to_string(), "- budget de 41 500".to_string()),
+            ("[12:40] to [29:45]".to_string(), "- livraison en janvier".to_string()),
+        ];
+        let titles: Vec<String> = (0..2).map(|i| stretch_title(&stretches[i].0, i + 1, 2, true, true)).collect();
+        assert_eq!(titles[0], "[00:00] à [12:31]");
+        let out = with_detailed_notes("## Résumé\n- ok\n", &stretches, &titles, true);
+        assert!(out.starts_with("## Résumé\n- ok\n\n## Notes détaillées par tranche\n"), "{out}");
+        assert!(out.contains("**[12:40] à [29:45]**\n\n- livraison en janvier"), "{out}");
+        // a template without times gets the number of the part, not the times
+        assert_eq!(stretch_title("[00:00] to [12:31]", 1, 3, false, false), "Part 1 of 3");
+        assert_eq!(stretch_title("stretch 2 of 3", 2, 3, true, true), "Partie 2 sur 3");
+        assert_eq!(with_detailed_notes("x", &[], &[], false), "x");
     }
 }
