@@ -9,7 +9,7 @@
 
 use crate::prompts::{Prompt, FORMAT};
 use crate::AiError;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Below this size the transcript is read in one go: parts would only lose context.
@@ -24,6 +24,8 @@ pub const PART_OVERLAP: usize = 600;
 pub const EXTRACT_BUDGET: usize = 24_000;
 /// At most this many open questions reach the notes.
 pub const MAX_QUESTIONS: usize = 10;
+/// Parts read together when the facts of the meeting are summed up stretch by stretch (about 12 minutes).
+pub const BLOCK_PARTS: usize = 2;
 /// A part longer than this that yields nothing is asked about again.
 const EMPTY_PART_CHARS: usize = 2_000;
 
@@ -101,13 +103,16 @@ pub fn write_notes_with(
         }
         inner(p)
     };
-    let segments = clean_segments(req.transcript);
+    // noise voices lose their label and the names called out in the meeting replace "Speaker N"
+    let tidy = tidy_speakers(req.transcript, req.vocabulary);
+    let segments = clean_segments(&tidy);
     let cleaned = segments.join("\n");
     let speakers = speaker_names(&segments);
     let finish = |md: String| -> String {
         let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
         if wants_times {
-            md
+            // the times are the transcript's, not the model's: each one is looked up again from the words of its line
+            fix_times(&md, &tidy)
         } else {
             strip_times(&md)
         }
@@ -125,8 +130,9 @@ pub fn write_notes_with(
     }
 
     let parts = split_parts(&segments, PART_CHARS, PART_OVERLAP);
-    // context sheet + one extraction per part + the final writing
-    progress.set_total(parts.len() + 2);
+    let blocks = parts.len().div_ceil(BLOCK_PARTS);
+    // context sheet + one extraction per part + one summary per stretch + the final writing
+    progress.set_total(parts.len() + blocks + 2);
 
     let glossary = all_glossary(req);
     let context = clean_answer_text(&llm(&context_prompt(req, &cleaned, &speakers))?);
@@ -136,10 +142,12 @@ pub fn write_notes_with(
     for (i, part) in parts.iter().enumerate() {
         let raw = llm(&extract_prompt(&context, &glossary, &sections, part, i + 1, parts.len(), false))?;
         let mut found = parse_extracts(&raw, part);
+        found.iter_mut().for_each(|e| e.part = i);
         // a long part cannot hold nothing: ask again, more firmly
         if found.is_empty() && part.chars().count() > EMPTY_PART_CHARS {
             let raw = llm(&extract_prompt(&context, &glossary, &sections, part, i + 1, parts.len(), true))?;
             found = parse_extracts(&raw, part);
+            found.iter_mut().for_each(|e| e.part = i);
             if found.is_empty() {
                 warnings.push(format!(
                     "part {} of {} ({} characters) gave nothing, even when asked again: that stretch of the meeting is missing from the notes",
@@ -175,7 +183,32 @@ pub fn write_notes_with(
         eprintln!("--- briefing ---\n{context}\n--- extracts for the writing ---\n{}", render_extracts(&extracts));
     }
 
-    let md = finish(crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts))?));
+    // the facts, stretch by stretch of about twelve minutes, so that every part of the meeting weighs its share
+    let mut stretches: Vec<(String, String)> = Vec::new();
+    for b in 0..blocks {
+        let first = b * BLOCK_PARTS;
+        let last = ((b + 1) * BLOCK_PARTS).min(parts.len()) - 1;
+        let facts: Vec<Extract> =
+            extracts.iter().filter(|e| e.kind == Kind::Fact && e.part >= first && e.part <= last).cloned().collect();
+        if !facts.is_empty() {
+            let label = stretch_label(&parts[first..=last], b + 1, blocks);
+            let answer = llm(&block_prompt(&context, &glossary, &label, &facts)).map(|a| crate::clean_answer(&a));
+            let text = match answer {
+                Ok(t) if t.lines().filter(|l| l.trim_start().starts_with('-')).count() >= 1 => t,
+                _ => {
+                    warnings.push(format!(
+                        "stretch {label} could not be summed up: its raw facts were given to the writing step"
+                    ));
+                    render_extracts(&facts)
+                }
+            };
+            stretches.push((label, text));
+        }
+        progress.advance();
+    }
+    warnings.extend(crate::take_warnings());
+
+    let md = finish(crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts, &stretches))?));
     warnings.extend(crate::take_warnings());
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
@@ -563,7 +596,7 @@ fn single_pass_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) ->
     let times = times_rule(structure_wants_times(req.structure));
     let lang = notes_language_rule(req.structure);
     let system = format!(
-        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
+        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. A decision is only what people explicitly agreed, a task only what somebody took on or was asked to do: a joke, a remark or a suggestion is neither. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}{}\n<transcript>\n{}\n</transcript>\n\nTask: {}\n\n{lang}",
@@ -628,8 +661,8 @@ fn extract_prompt(
 DECISION: what was decided | \"exact words from the part that show it\"\n\
 ACTION: who | what must be done | due date, or - if not said | \"exact words from the part that show it\"\n\
 FACT: subject | what was said, with every figure, name, date and reason\n\
-QUESTION: an open question or a point to validate | who should answer, or -\n\
-Rules: each line of the part may start with its time in brackets; ignore the time in your answer. Use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. Meeting mechanics and small talk are neither decisions nor actions: sharing a screen, showing or going back a slide, asking a question, giving the floor, agreeing to continue, getting coffee, greetings, who joins or leaves, when the meeting itself starts or ends. Never name a person who is not named in the part: if the speaker is not named, write the subject, not a name. Only what concerns the subject of the meeting counts. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. Write NONE only when the part is nothing but greetings, small talk or trouble with the call itself. {LANG}"
+QUESTION: an open question or a point still to settle, written as one complete sentence in your own words that names its subject | who should answer, or -\n\
+Rules: each line of the part may start with its time in brackets; ignore the time in your answer. Use only this part. A decision is only what was explicitly agreed, and an action only what somebody committed to or was asked to do; each needs a quote of 4 to 15 words copied word for word from the part. If you cannot quote it, it is not a decision or an action: write it as a FACT. A joke, teasing, a remark about somebody's pay or looks and a figure of speech are never a decision or an action. A decision's quote must show that people agreed or chose; an action's quote must show a commitment or a request (\"I will\", \"we need to\", \"can you\"). A question is never a scrap of the transcript: write it as a complete sentence, and leave it out if you cannot say what it asks. Meeting mechanics and small talk are neither decisions nor actions: sharing a screen, showing or going back a slide, asking a question, giving the floor, agreeing to continue, getting coffee, greetings, who joins or leaves, when the meeting itself starts or ends. Never name a person who is not named in the part: if the speaker is not named, write the subject, not a name. Only what concerns the subject of the meeting counts. A proposal is a QUESTION. Name the organisation, city, product or person each FACT is about, so that facts about different subjects are never mixed. Copy figures exactly as said. Do not add anything that is not in the part. Do not repeat the briefing. At most 30 lines, most important first. Write NONE only when the part is nothing but greetings, small talk or trouble with the call itself. {LANG}"
     );
     let wanted = if sections.is_empty() {
         String::new()
@@ -646,7 +679,13 @@ Rules: each line of the part may start with its time in brackets; ignore the tim
     Prompt { max_tokens: Some(1500), temperature: Some(0.1), ..Prompt::new(system, user) }
 }
 
-fn write_prompt(req: &NotesRequest, context: &str, speakers: &[String], extracts: &[Extract]) -> Prompt {
+fn write_prompt(
+    req: &NotesRequest,
+    context: &str,
+    speakers: &[String],
+    extracts: &[Extract],
+    stretches: &[(String, String)],
+) -> Prompt {
     let wants_times = structure_wants_times(req.structure);
     let times = if wants_times {
         "A decision, action or open question that starts with a time in brackets keeps it: write the time in brackets at the end of its bullet, for example ... [12:31]; never invent a time and never put a time on anything else."
@@ -655,16 +694,16 @@ fn write_prompt(req: &NotesRequest, context: &str, speakers: &[String], extracts
     };
     let lang = notes_language_rule(req.structure);
     let system = format!(
-        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. If a section of the template has nothing in the extracts, keep its heading and say in one short line that nothing was said. Where the template asks for actions, write them as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only. {times} When the template gives no length, stay concise. Participants are only the speakers labelled in the transcript and the attendees written on the page. If an owner or a due date is not in an extract, write TBD."
+        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. If a section of the template has nothing in the extracts, keep its heading and say in one short line that nothing was said. Where the template asks for actions, write them as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only. Write each open point as one complete sentence that can be read alone. A decision needs an explicit agreement in the extracts: when there is none, say that no formal decision was taken. {times} When the template gives no length, stay concise. Participants are only the speakers labelled in the transcript and the attendees written on the page. If an owner or a due date is not in an extract, write TBD."
     );
     let user = format!(
-        "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. They are the only source of the notes.\n\nTask: {}\n\n{lang}",
+        "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. Every stretch of the meeting must appear in the notes, each in proportion to what was said in it: the last stretch must not weigh more than the others. They are the only source of the notes.\n\nTask: {}\n\n{lang}",
         req.title,
         req.date,
         speakers_line(speakers),
         page_notes_block(req),
         context,
-        render_extracts(extracts),
+        render_with_stretches(extracts, stretches),
         req.structure
     );
     Prompt::new(system, user)
@@ -687,6 +726,8 @@ pub struct Extract {
     pub text: String,
     /// When in the meeting it was said, "[12:31]", when the transcript has times.
     pub time: Option<String>,
+    /// The part of the transcript it was found in (counted from 0).
+    pub part: usize,
 }
 
 fn strip_bullet(l: &str) -> &str {
@@ -727,11 +768,19 @@ pub fn parse_extracts(raw: &str, part: &str) -> Vec<Extract> {
             if line.is_none() || body.contains('?') {
                 kind = Kind::Fact;
             }
+            // words that show people agreed, or that somebody took the job: a joke or a remark shows neither
+            let cues = if kind == Kind::Decision { DECISION_CUES } else { ACTION_CUES };
+            if kind != Kind::Fact && !quote.as_deref().is_some_and(|q| has_cue(q, cues)) {
+                kind = Kind::Fact;
+            }
             time = line.and_then(|i| part_times.get(i).copied().flatten()).map(str::to_string);
             text = body;
         }
         if kind == Kind::Action {
             text = ground_owner(&text, &part_words);
+        }
+        if kind == Kind::Question && !is_clear_question(&text) {
+            continue;
         }
         if unsupported_numbers(&text, &part_numbers) {
             text.push_str(" (?)");
@@ -739,9 +788,121 @@ pub fn parse_extracts(raw: &str, part: &str) -> Vec<Extract> {
         if time.is_none() {
             time = best_line(&text, &part_lines).and_then(|i| part_times.get(i).copied().flatten()).map(str::to_string);
         }
-        out.push(Extract { kind, text, time });
+        out.push(Extract { kind, text, time, part: 0 });
     }
     out
+}
+
+/// Words that show a decision was taken ("on part sur", "agreed"), once folded and without apostrophes.
+const DECISION_CUES: &[&str] = &[
+    "decid",
+    "decision",
+    "d accord",
+    "on part sur",
+    "on garde",
+    "on retient",
+    "on valide",
+    "valide",
+    "on choisit",
+    "on prend",
+    "on opte",
+    "c est parti",
+    "entendu",
+    "retenu",
+    "tranch",
+    "on commence",
+    "on lance",
+    "on pousse",
+    "on repousse",
+    "on decale",
+    "repousse",
+    "decale",
+    "on arrete",
+    "on abandonne",
+    "on va ",
+    "agreed",
+    "we agree",
+    "let s go",
+    "go with",
+    "approved",
+    "settled",
+    "we will",
+    "we ll",
+    "we re going",
+    "we are going",
+    "we stop",
+    "we start",
+    "we keep",
+    "we drop",
+    "we postpone",
+];
+
+/// Words that show somebody took a task or was given one.
+const ACTION_CUES: &[&str] = &[
+    "je vais",
+    "j vais",
+    "je m en",
+    "je dois",
+    "je te ",
+    "je vous ",
+    "je relance",
+    "je mets",
+    "je mettrai",
+    "je regarde",
+    "je prends",
+    "je prendrai",
+    "je ferai",
+    "je fais",
+    "je reviens",
+    "je clarifie",
+    "je m occupe",
+    "je reponds",
+    "je repond",
+    "on va",
+    "on doit",
+    "il faut",
+    "faut que",
+    "faudrait",
+    "tu peux",
+    "tu pourrais",
+    "peux tu",
+    "pouvez",
+    "vous pouvez",
+    "a toi",
+    "a vous",
+    "je verifie",
+    "je vais verifier",
+    "je note",
+    "i will",
+    "i ll",
+    "we will",
+    "we ll",
+    "going to",
+    "need to",
+    "needs to",
+    "has to",
+    "have to",
+    "should",
+    "must",
+    "can you",
+    "could you",
+    "will you",
+    "please",
+    "let me",
+    "i can",
+    "i m going",
+    "follow up",
+];
+
+fn has_cue(quote: &str, cues: &[&str]) -> bool {
+    let q = format!(" {} ", fold(quote).replace(['\'', '-', ',', '.'], " "));
+    cues.iter().any(|c| q.contains(c))
+}
+
+/// An open question is a sentence that can be read alone: not cut short, not a scrap of the transcript.
+fn is_clear_question(text: &str) -> bool {
+    let first = text.split('|').next().unwrap_or("").trim();
+    first.split_whitespace().count() >= 5 && !first.contains("...") && !first.contains('…')
 }
 
 /// The line of the part that holds the words of an item the best, when at least two of its longer words are there.
@@ -941,6 +1102,42 @@ pub fn thin(items: Vec<Extract>, budget: usize) -> Vec<Extract> {
     out
 }
 
+/// The decisions, actions and questions as listed, then the facts as one summary per stretch of the meeting.
+fn render_with_stretches(items: &[Extract], stretches: &[(String, String)]) -> String {
+    if stretches.is_empty() {
+        return render_extracts(items);
+    }
+    let rest: Vec<Extract> = items.iter().filter(|e| e.kind != Kind::Fact).cloned().collect();
+    let mut s = render_extracts(&rest);
+    s.push_str("THE MEETING, STRETCH BY STRETCH (in order):\n");
+    for (label, text) in stretches {
+        s.push_str(&format!("{label}\n{}\n\n", text.trim()));
+    }
+    s
+}
+
+/// "[00:00] to [12:31]" for the stretch made of these parts, or "stretch 2 of 3" when the transcript has no times.
+fn stretch_label(parts: &[String], n: usize, total: usize) -> String {
+    let first = parts.iter().flat_map(|p| p.lines()).find_map(|l| split_time(l).0);
+    let last = parts.iter().flat_map(|p| p.lines()).filter_map(|l| split_time(l).0).next_back();
+    match (first, last) {
+        (Some(a), Some(b)) => format!("{a} to {b}"),
+        _ => format!("stretch {n} of {total}"),
+    }
+}
+
+fn block_prompt(context: &str, glossary: &str, label: &str, facts: &[Extract]) -> Prompt {
+    let system = format!(
+        "{FORMAT} You sum up one stretch of a meeting from verified extracts of an automatic speech recognition transcript. Write 3 to 8 plain bullets (\"- \") in the order of the meeting, one per subject, each with its figures, names, dates and reasons. Use only the extracts: never add a name, number, decision or task that is not in them. Skip small talk. {LANG}"
+    );
+    let user = format!(
+        "Briefing (may be incomplete):\n{context}\n{}Stretch {label}:\n<extracts>\n{}</extracts>",
+        glossary_block(glossary),
+        render_extracts(facts)
+    );
+    Prompt { max_tokens: Some(900), temperature: Some(0.1), ..Prompt::new(system, user) }
+}
+
 fn render_extracts(items: &[Extract]) -> String {
     let mut s = String::new();
     for (title, kind) in [
@@ -1121,6 +1318,193 @@ pub fn drop_echoed_sections(notes: &str, structure: &str) -> String {
         out.extend(body);
     }
     out.join("\n").trim().to_string()
+}
+
+/// Words of four letters or more, folded and cut to their first six letters ("planifier" and "planifie" meet):
+/// what a line is recognised by.
+fn long_words(s: &str) -> HashSet<String> {
+    tokens(s).iter().map(|t| fold(t)).filter(|t| t.chars().count() >= 4).map(|t| t.chars().take(6).collect()).collect()
+}
+
+/// Byte ranges of the "[mm:ss]" tags of a line.
+fn clock_tags(line: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(open) = line[from..].find('[') {
+        let start = from + open;
+        let Some(close) = line[start..].find(']') else { break };
+        let end = start + close + 1;
+        if is_clock(&line[start + 1..end - 1]) {
+            out.push((start, end));
+        }
+        from = start + 1;
+    }
+    out
+}
+
+/// Puts back the real time on every line of the notes that carries one. The model copies times badly (a whole
+/// list ends up at the start of one part), so each time is looked up again: the line of the transcript, or the
+/// line and the next two, that shares the most words with the bullet, rare words counting more. A bullet that
+/// matches nothing keeps the time it has (and `flag_times` marks it when it is far from any line).
+pub fn fix_times(notes: &str, transcript: &str) -> String {
+    let lines: Vec<(Option<&str>, HashSet<String>)> =
+        transcript.lines().map(|l| (split_time(l.trim()).0, long_words(split_speaker(l.trim()).1))).collect();
+    let mut windows: Vec<(&str, HashSet<String>)> = Vec::new();
+    for (i, (time, _)) in lines.iter().enumerate() {
+        if let Some(t) = time {
+            let mut words = HashSet::new();
+            for (_, w) in lines.iter().skip(i).take(3) {
+                words.extend(w.iter().cloned());
+            }
+            windows.push((t, words));
+        }
+    }
+    if windows.is_empty() {
+        return notes.to_string();
+    }
+    let mut df: HashMap<&str, usize> = HashMap::new();
+    for (_, w) in &windows {
+        for x in w {
+            *df.entry(x.as_str()).or_default() += 1;
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for line in notes.lines() {
+        let tags = clock_tags(line);
+        if tags.len() != 1 {
+            out.push(line.to_string());
+            continue;
+        }
+        let (a, b) = tags[0];
+        let words = long_words(&format!("{} {}", &line[..a], &line[b..]));
+        let mut best: Option<(f32, &str)> = None;
+        for (tag, w) in &windows {
+            let hits: Vec<&String> = words.iter().filter(|x| w.contains(*x)).collect();
+            if hits.len() < 2 {
+                continue;
+            }
+            let score: f32 = hits.iter().map(|x| 1.0 / df.get(x.as_str()).copied().unwrap_or(1) as f32).sum();
+            // on a tie the later window wins: it is the one that starts at the line itself
+            if best.is_none_or(|(s, _)| score >= s) {
+                best = Some((score, tag));
+            }
+        }
+        match best {
+            Some((_, tag)) => out.push(format!("{}{}{}", &line[..a], tag, &line[b..])),
+            None => out.push(line.to_string()),
+        }
+    }
+    let mut s = out.join("\n");
+    if notes.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+/// Cleans the voices of a transcript before it is read. A "Speaker N" that says almost nothing (under 120 characters in all) is noise (a cough, a
+/// word from the next room): it loses its label instead of being taken for a participant. A "Speaker N" that
+/// is called by a first name of the user's vocabulary (in the first words of a turn) at least twice just before it answers ("Nina, tu as
+/// d'autres points ?") takes that name. Labels that are real names, and "Me", are left alone.
+pub fn tidy_speakers(transcript: &str, vocabulary: &str) -> String {
+    struct Line<'a> {
+        time: Option<&'a str>,
+        who: Option<String>,
+        text: &'a str,
+        raw: &'a str,
+    }
+    let lines: Vec<Line> = transcript
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (who, text) = split_speaker(l);
+            Line { time: split_time(l).0, who: who.map(str::to_string), text, raw: l }
+        })
+        .collect();
+    let is_numbered = |w: &str| is_generic_speaker(w) && !matches!(fold(w).as_str(), "me" | "moi");
+    let mut size: HashMap<String, (usize, usize)> = HashMap::new();
+    for l in &lines {
+        if let Some(w) = &l.who {
+            let e = size.entry(w.clone()).or_default();
+            e.0 += 1;
+            e.1 += l.text.chars().count();
+        }
+    }
+    let noise: HashSet<String> = size
+        .iter()
+        .filter(|(w, (n, chars))| is_numbered(w) && *n <= 8 && *chars <= 120)
+        .map(|(w, _)| w.clone())
+        .collect();
+    // first names of the vocabulary
+    let names: HashSet<String> = vocabulary
+        .split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|w| {
+            w.chars().count() >= 3
+                && w.chars().next().is_some_and(char::is_uppercase)
+                && w.chars().all(|c| c.is_alphabetic() || c == '-')
+        })
+        .map(fold)
+        .collect();
+    let mut votes: HashMap<(String, String), usize> = HashMap::new();
+    for (i, l) in lines.iter().enumerate() {
+        let Some(me) = &l.who else { continue };
+        // a name is called when it opens the turn (three words at most before it) and is followed by a comma, a question mark or "tu", "vous",
+        // "c'est à toi": "Hugo et Marc, je pense..." talks about them, it does not call them
+        let f = fold(l.text);
+        let call = names
+            .iter()
+            .filter_map(|n| {
+                let pos = f.match_indices(n.as_str()).find_map(|(i, _)| {
+                    let alone = !f[..i].chars().next_back().is_some_and(char::is_alphanumeric)
+                        && !f[i + n.len()..].starts_with(|c: char| c.is_alphanumeric());
+                    (f[..i].split_whitespace().count() <= 3 && alone).then_some(i)
+                })?;
+                let rest = &f[pos + n.len()..];
+                let r = rest.trim_start();
+                let called = rest.starts_with([',', '?'])
+                    || ["tu ", "t'", "c'est a toi", "vous "].iter().any(|k| r.starts_with(k));
+                called.then(|| (pos, n.clone()))
+            })
+            .min_by_key(|(pos, _)| *pos)
+            .map(|(_, n)| n);
+        let Some(name) = call else { continue };
+        let answer = lines.iter().skip(i + 1).take(3).filter_map(|n| n.who.as_ref()).find(|w| *w != me);
+        if let Some(w) = answer {
+            if is_numbered(w) && !noise.contains(w) {
+                *votes.entry((name, w.clone())).or_default() += 1;
+            }
+        }
+    }
+    let mut rename: HashMap<String, String> = HashMap::new();
+    let mut ranked: Vec<(&(String, String), &usize)> = votes.iter().filter(|(_, v)| **v >= 2).collect();
+    ranked.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    for ((name, who), _) in ranked {
+        if !rename.contains_key(who) && !rename.values().any(|n| fold(n) == *name) {
+            let shown: String = vocabulary
+                .split([',', ';', '\n'])
+                .map(str::trim)
+                .find(|w| fold(w) == *name)
+                .unwrap_or(name)
+                .to_string();
+            rename.insert(who.clone(), shown);
+        }
+    }
+    let mut out = Vec::new();
+    for l in &lines {
+        match &l.who {
+            Some(w) if noise.contains(w) => match l.time {
+                Some(t) => out.push(format!("{t} {}", l.text)),
+                None => out.push(l.text.to_string()),
+            },
+            Some(w) if rename.contains_key(w) => match l.time {
+                Some(t) => out.push(format!("{t} {} : {}", rename[w], l.text)),
+                None => out.push(format!("{} : {}", rename[w], l.text)),
+            },
+            _ => out.push(l.raw.to_string()),
+        }
+    }
+    out.join("\n")
 }
 
 /// Marks "(?)" on every line of the notes holding a number or a proper name that neither the transcript nor
@@ -1424,7 +1808,7 @@ mod tests {
             page_notes: "",
             vocabulary: "",
         };
-        let p = write_prompt(&req, "Purpose: x", &[], &[]);
+        let p = write_prompt(&req, "Purpose: x", &[], &[], &[]);
         assert!(!p.system.contains("two minutes") && !p.system.contains("at most 6 topics"));
         assert!(!p.system.contains("is left out"));
         assert!(p.user.contains("## Risks"));
@@ -1502,6 +1886,8 @@ Alice : second part",
                 } else {
                     Ok("NONE".into())
                 }
+            } else if p.system.contains("one stretch of a meeting") {
+                Ok("- every raw file is kept and the cleaned version is rebuilt each week".into())
             } else if p.system.contains("You write meeting notes") {
                 assert!(p.user.contains("every raw file is kept"), "the facts reach the writing step");
                 Ok("## Summary\n- raw files are kept".into())
@@ -1524,8 +1910,9 @@ Alice : second part",
 
     #[test]
     fn only_the_first_questions_are_kept() {
-        let items: Vec<Extract> =
-            (0..30).map(|i| Extract { kind: Kind::Question, text: format!("question {i}"), time: None }).collect();
+        let items: Vec<Extract> = (0..30)
+            .map(|i| Extract { kind: Kind::Question, text: format!("question {i}"), time: None, part: 0 })
+            .collect();
         assert_eq!(thin(items, 100_000).len(), MAX_QUESTIONS);
     }
 
@@ -1550,14 +1937,25 @@ Alice : second part",
 
     #[test]
     fn duplicates_are_dropped_and_facts_thinned() {
-        let a = Extract { kind: Kind::Fact, text: "Lyon | budget of 41,500 for the survey".into(), time: None };
-        let b = Extract { kind: Kind::Fact, text: "Lyon | the budget of 41,500 for the survey".into(), time: None };
+        let a =
+            Extract { kind: Kind::Fact, text: "Lyon | budget of 41,500 for the survey".into(), time: None, part: 0 };
+        let b = Extract {
+            kind: Kind::Fact,
+            text: "Lyon | the budget of 41,500 for the survey".into(),
+            time: None,
+            part: 0,
+        };
         assert_eq!(dedupe(vec![a.clone(), b]).len(), 1);
         let many: Vec<Extract> = (0..100)
-            .map(|i| Extract { kind: Kind::Fact, text: format!("fact number {i} {}", "x".repeat(100)), time: None })
+            .map(|i| Extract {
+                kind: Kind::Fact,
+                text: format!("fact number {i} {}", "x".repeat(100)),
+                time: None,
+                part: 0,
+            })
             .collect();
         let mut with_decision = many.clone();
-        with_decision.push(Extract { kind: Kind::Decision, text: "keep me".into(), time: None });
+        with_decision.push(Extract { kind: Kind::Decision, text: "keep me".into(), time: None, part: 0 });
         let thinned = thin(with_decision, 4000);
         assert!(thinned.iter().any(|e| e.text == "keep me"));
         assert!(thinned.len() < 60);
@@ -1572,8 +1970,11 @@ Alice : second part",
                 Ok("Purpose: plan\nMain subjects: budget".into())
             } else if p.system.contains("list what it contains") {
                 Ok("FACT: Lyon | budget of 41,500\nACTION: Bob | send the offer | 4 Dec | \"I will send the offer on 4 Dec\"".into())
+            } else if p.system.contains("one stretch of a meeting") {
+                Ok("- Budget of 41 500 for Lyon".into())
             } else {
                 assert!(p.user.contains("<extracts>"));
+                assert!(p.user.contains("STRETCH BY STRETCH"), "the facts reach the final step stretch by stretch");
                 assert!(p.user.contains("Bob | send the offer | 4 Dec"));
                 assert!(!p.user.contains("Point 17:"), "the final prompt carries extracts, not the transcript");
                 Ok("# Notes\n- Budget of 41 500 for Lyon\n- Bob sends the offer".into())
@@ -1590,9 +1991,11 @@ Alice : second part",
         let progress = Progress::default();
         let out = write_notes(&llm, &req, &progress).unwrap();
         assert!(out.parts > 3);
-        assert_eq!(calls.borrow().len(), out.parts + 2);
+        let blocks = out.parts.div_ceil(BLOCK_PARTS);
+        // every part repeats the same facts, so only the first stretch keeps any: one summary call
+        assert_eq!(calls.borrow().len(), out.parts + 1 + 2);
         assert_eq!(out.flagged, 0, "{}", out.markdown);
-        assert_eq!(progress.label().unwrap(), format!("{0}/{0}", out.parts + 2));
+        assert_eq!(progress.label().unwrap(), format!("{0}/{0}", out.parts + blocks + 2));
     }
 
     #[test]
@@ -1623,5 +2026,64 @@ Alice : second part",
         assert_eq!(n, 1);
         assert!(out.contains("On valide [12:31]\n") && out.contains("Budget voté [45:00] (?)"), "{out}");
         assert_eq!(flag_times(notes, "no times here").1, 0);
+    }
+
+    #[test]
+    fn times_are_looked_up_again_from_the_words_of_each_bullet() {
+        let t = "[00:10] Speaker 1 : on parle du budget de la maison
+[05:20] Speaker 2 : quand j'ai terminé de travailler sur les filtres
+[05:27] Speaker 2 : il faudrait faire un point avec Yannick
+[12:02] Speaker 1 : la livraison du prototype est prévue en janvier";
+        let notes = "- [ ] Faire un point avec Yannick après les filtres [26:23]
+- Livraison du prototype en janvier [26:23]
+- Sans rapport du tout [03:00]
+- Sans heure
+";
+        let out = fix_times(notes, t);
+        assert!(out.contains("après les filtres [05:20]"), "{out}");
+        assert!(out.contains("Livraison du prototype en janvier [12:02]"), "{out}");
+        assert!(out.contains("Sans rapport du tout [03:00]"), "a bullet that matches nothing keeps its time: {out}");
+        assert!(out.ends_with("- Sans heure\n"));
+        assert_eq!(fix_times(notes, "no times here"), notes);
+    }
+
+    #[test]
+    fn a_joke_is_not_a_decision_and_a_scrap_is_not_a_question() {
+        let part = "[29:23] Speaker 4 : Il y a pas les photos de vacances qui passent ?
+[29:36] Speaker 4 : Qu'est-ce qu'on ne ferait pas, on devrait l'inventer.
+[30:00] Speaker 4 : On part sur un workshop fin janvier.
+[30:10] Speaker 3 : Je vais relancer Antoine demain.
+[30:20] Speaker 3 : Antoine a écrit un mail hier.";
+        let raw = "DECISION: inventer un sujet | \"on devrait l'inventer\"
+DECISION: workshop fin janvier | \"On part sur un workshop fin janvier\"
+ACTION: Speaker 3 | relancer Antoine | demain | \"Je vais relancer Antoine demain\"
+ACTION: Speaker 3 | écrire à Antoine | - | \"Antoine a écrit un mail hier\"
+QUESTION: Est-ce qu'on arrive à streamliner le processus dans... | -
+QUESTION: Qui prépare le workshop de fin janvier avec Paul ? | Speaker 4";
+        let kinds: Vec<Kind> = parse_extracts(raw, part).into_iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, vec![Kind::Fact, Kind::Decision, Kind::Action, Kind::Fact, Kind::Question]);
+    }
+
+    #[test]
+    fn noise_voices_lose_their_label_and_called_names_replace_speaker_numbers() {
+        let t = "[00:00] Me : bonjour tout le monde
+[00:05] Speaker 3 : Nina, c'est à toi pour les icônes et les filtres de la carte
+[00:08] Speaker 2 : je travaille sur les icônes cette semaine et je regarde les filtres de la carte avec le client
+[00:20] Speaker 5 : euh
+[00:25] Speaker 3 : très bien, on continue avec le budget de l'équipe pour l'année prochaine
+[00:40] Speaker 3 : Nina, tu as d'autres points sur les prototypes ?
+[00:45] Speaker 2 : non c'est tout pour moi, je vous envoie les maquettes avant la fin de la semaine";
+        let out = tidy_speakers(t, "Nina, Hugo, Acme");
+        assert!(out.contains("[00:08] Nina : je travaille"), "{out}");
+        assert!(out.contains("[00:20] euh"), "{out}");
+        assert!(!out.contains("Speaker 5") && !out.contains("Speaker 2"), "{out}");
+        assert!(out.contains("Me : bonjour") && out.contains("Speaker 3 : très bien"), "{out}");
+        // without the name in the vocabulary, or called only once, nothing is renamed
+        assert!(tidy_speakers(t, "Hugo").contains("Speaker 2 : je travaille"));
+        let once = t.replace(
+            "[00:40] Speaker 3 : Nina, tu as d'autres points sur les prototypes ?",
+            "[00:40] Speaker 3 : tu as d'autres points sur les prototypes ?",
+        );
+        assert!(tidy_speakers(&once, "Nina").contains("Speaker 2 : je travaille"));
     }
 }
