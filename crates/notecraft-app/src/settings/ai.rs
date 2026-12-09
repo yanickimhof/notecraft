@@ -149,13 +149,23 @@ impl NcApp {
         let local = provider.is_none();
         let can_pick = ready || (local && matches!(ostate, OllamaState::NoModel));
         let mut pull_start: Option<String> = None;
-        // models that suit this Mac, from the built-in list and the project's catalog
+        // models of the built-in list and the project's catalog, with a note when this Mac is short of memory
+        let mac_ram = crate::semantic::mac_ram_gb();
         let suggestions: Vec<(String, String)> = self
             .semantic
             .catalog
-            .chat_for(crate::semantic::mac_ram_gb())
+            .chat_for(u32::MAX)
             .into_iter()
-            .map(|m| (m.tag.clone(), format!("{:.1} GB", m.size_gb)))
+            .map(|m| {
+                let size = format!("{:.1} GB", m.size_gb);
+                // every model stays on offer; a Mac with too little memory is told so, and may still try
+                let sub = if m.min_ram_gb > mac_ram {
+                    format!("{size} · {}", tr(lang, "chat_needs_ram").replace("{n}", &m.min_ram_gb.to_string()))
+                } else {
+                    size
+                };
+                (m.tag.clone(), sub)
+            })
             .collect();
         let mut delete_model: Option<String> = None;
         let list = local && can_pick;

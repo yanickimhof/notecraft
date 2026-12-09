@@ -251,6 +251,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("use_emb_qwen", "Finds notes by meaning, not by words: a search for budget worries finds a note about costs being too high. Enough for most notes.", "Retrouve les notes par le sens, pas par les mots : chercher « soucis de budget » trouve une note sur des coûts trop élevés. Suffisant pour la plupart des notes."),
     ("use_emb_bge", "The same idea, more precise on long notes and mixed languages, but heavier.", "Le même principe, plus précis sur les notes longues et les langues mélangées, mais plus lourd."),
     ("chat_installed", "Installed", "Installé"),
+    ("chat_needs_ram", "needs {n} GB of memory", "demande {n} Go de mémoire"),
     ("chat_downloading", "Downloading", "Téléchargement"),
     ("chat_model_tip", "Writes your meeting notes and answers in the assistant, on this Mac. On: downloaded and used. Off: deleted from Ollama.", "Écrit vos notes de réunion et répond dans l'assistant, sur ce Mac. Activé : téléchargé et utilisé. Désactivé : supprimé d'Ollama."),
     ("chat_delete_ask", "Delete {m} from Ollama? It is also removed for your other apps.", "Supprimer {m} d'Ollama ? Il disparaît aussi de vos autres applications."),
