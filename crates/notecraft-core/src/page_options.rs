@@ -93,6 +93,25 @@ mod tests {
     }
 
     #[test]
+    fn sub_pages_follow_the_parent_field_not_the_links_of_the_body() {
+        let (mut ws, dir) = temp_ws("subpages");
+        let parent = ws.create_page(None, "Weekly Sync up").unwrap();
+        let kids: Vec<String> = ["20261130 - MM", "20261202 - Call", "20261207 - Review", "20261209 - Sync"]
+            .iter()
+            .map(|t| ws.create_page(Some(&parent), t).unwrap())
+            .collect();
+        // the body only links one of them, and by a line of its own
+        ws.pages.get_mut(&parent).unwrap().blocks = vec![blocks::Block::paragraph("[[20261130 - MM]]")];
+        ws.save_page(&parent).unwrap();
+        let listed: Vec<DocId> = ws.children(Some(&parent)).into_iter().map(|t| t.doc).collect();
+        assert_eq!(listed.len(), 4);
+        for k in &kids {
+            assert!(listed.contains(&DocId::Page(k.clone())), "{k} must be listed");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn words_are_counted_without_markup() {
         let (mut ws, dir) = temp_ws("words");
         let id = ws.create_page(None, "Count").unwrap();

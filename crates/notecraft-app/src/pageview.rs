@@ -138,11 +138,8 @@ impl NcApp {
         let pal = self.pal;
         let lang = self.prefs.lang;
         let Some(ws) = &self.ws else { return };
-        // a sub-page already shown in the body as a page link block is not listed twice; a mention inside a
-        // sentence or a table cell does not count, the sub-page stays in the list
-        let shown = ws.pages.get(id).map(|p| link_blocks(&p.blocks)).unwrap_or_default();
-        let kids: Vec<_> =
-            ws.children(Some(id)).into_iter().filter(|k| !shown.contains(&k.title.trim().to_lowercase())).collect();
+        // the `parent` field of the pages is the only source: every live child is listed, whatever the body links
+        let kids = ws.children(Some(id));
         if kids.is_empty() {
             return;
         }
@@ -652,36 +649,6 @@ impl NcApp {
         }
         if !out.actions.is_empty() {
             self.handle_editor_actions(out.actions);
-        }
-    }
-}
-
-/// Lower-case titles of the pages a body shows as page link blocks (lines that hold only `[[Title]]`).
-fn link_blocks(blocks: &[notecraft_core::Block]) -> std::collections::HashSet<String> {
-    blocks.iter().filter_map(crate::editor::page_link_title).map(|t| t.trim().to_lowercase()).collect()
-}
-
-#[cfg(test)]
-mod subpage_tests {
-    use super::link_blocks;
-    use notecraft_core::blocks::{Block, BlockKind};
-
-    #[test]
-    fn only_lines_holding_just_a_link_hide_a_sub_page() {
-        let mut quote = Block::paragraph("See [[Annex B]] for the copies.");
-        quote.kind = BlockKind::Quote;
-        let blocks = vec![
-            Block::paragraph("[[Annex A]]"),
-            Block::paragraph("  [[annex c]]  "),
-            Block::paragraph("Figures come from [[Annex D]]."),
-            Block::paragraph("| Source | Detail |\n| --- | --- |\n| Portal | [[Annex E]] |"),
-            quote,
-        ];
-        let shown = link_blocks(&blocks);
-        assert!(shown.contains("annex a"));
-        assert!(shown.contains("annex c"), "case and spaces do not matter");
-        for t in ["annex b", "annex d", "annex e"] {
-            assert!(!shown.contains(t), "{t}: a mention in a sentence, a quote or a table keeps the sub-page listed");
         }
     }
 }

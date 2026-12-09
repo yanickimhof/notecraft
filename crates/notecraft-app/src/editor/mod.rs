@@ -909,15 +909,6 @@ mod text_util;
 pub use helpers::human_size;
 use helpers::number_label;
 
-/// Title of the page a block shows as a page link block: a paragraph that holds only `[[Title]]`.
-pub(crate) fn page_link_title(b: &Block) -> Option<&str> {
-    if b.kind == BlockKind::Paragraph {
-        sole_mention(&b.text)
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
