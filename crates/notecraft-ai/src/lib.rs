@@ -731,9 +731,43 @@ pub fn clean_answer(text: &str) -> String {
 
 /// The text of a streamed Ollama answer (one JSON object per line); `progress` holds the number of
 /// characters received so far.
+/// Things that went wrong without an error (a prompt cut by the model's context window, an answer cut by its
+/// length limit), kept until the caller asks for them with [`take_warnings`].
+static WARNINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn note_warning(w: String) {
+    eprintln!("notecraft-ai: warning: {w}");
+    if let Ok(mut v) = WARNINGS.lock() {
+        if v.len() < 50 {
+            v.push(w);
+        }
+    }
+}
+
+/// The warnings collected since the last call.
+pub fn take_warnings() -> Vec<String> {
+    WARNINGS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+}
+
+/// What the last chunk of an Ollama answer says about a cut: a prompt that fills the whole window was cut by
+/// Ollama, which does it silently; an answer that stopped on the length limit is unfinished.
+pub(crate) fn ollama_final_warning(last: &Value, num_ctx: u64) -> Option<String> {
+    let seen = last["prompt_eval_count"].as_u64().unwrap_or(0);
+    if num_ctx > 0 && seen + 16 >= num_ctx {
+        Some(format!(
+            "the prompt filled the whole context window ({seen} of {num_ctx} tokens): Ollama may have cut its beginning, the notes may be incomplete"
+        ))
+    } else if last["done_reason"] == "length" {
+        Some("the answer stopped at its length limit: it is unfinished".to_string())
+    } else {
+        None
+    }
+}
+
 fn read_ollama_stream(
     resp: &mut ureq::http::Response<ureq::Body>,
     progress: &std::sync::atomic::AtomicUsize,
+    num_ctx: u64,
 ) -> Result<String, AiError> {
     use std::io::BufRead;
     let mut out = String::new();
@@ -755,6 +789,9 @@ fn read_ollama_stream(
             progress.store(out.chars().count(), std::sync::atomic::Ordering::Relaxed);
         }
         if v["done"] == true {
+            if let Some(w) = ollama_final_warning(&v, num_ctx) {
+                note_warning(w);
+            }
             break;
         }
     }
@@ -795,13 +832,15 @@ fn complete_raw(
             } else {
                 t
             };
+            let body = ollama_body(model, prompt);
+            let num_ctx = body["options"]["num_ctx"].as_u64().unwrap_or(0);
             let mut resp = local_agent(t)
                 .post(format!("{base}/api/chat"))
-                .send_json(ollama_body(model, prompt))
+                .send_json(&body)
                 .map_err(|e| map_err(e, Some(&base)))?;
             let status = resp.status().as_u16();
             if status == 200 {
-                return read_ollama_stream(&mut resp, progress);
+                return read_ollama_stream(&mut resp, progress, num_ctx);
             }
             let body = resp.body_mut().read_to_string().map_err(|e| map_err(e, Some(&base)))?;
             match status {
@@ -1223,5 +1262,22 @@ mod tests {
         assert!(is_local_url("http://[::1]:11434"));
         assert!(!is_local_url("http://192.168.1.5:11434"));
         assert!(!is_local_url("https://api.anthropic.com"));
+    }
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    #[test]
+    fn a_prompt_that_fills_the_window_or_an_answer_cut_short_is_reported() {
+        let full = json!({"done": true, "prompt_eval_count": 8190, "done_reason": "stop"});
+        assert!(ollama_final_warning(&full, 8192).unwrap().contains("8190 of 8192"));
+        let cut = json!({"done": true, "prompt_eval_count": 3000, "done_reason": "length"});
+        assert!(ollama_final_warning(&cut, 8192).unwrap().contains("length limit"));
+        let fine = json!({"done": true, "prompt_eval_count": 3000, "done_reason": "stop"});
+        assert_eq!(ollama_final_warning(&fine, 8192), None);
+        // a server that reports nothing is not accused of anything
+        assert_eq!(ollama_final_warning(&json!({"done": true}), 8192), None);
     }
 }
