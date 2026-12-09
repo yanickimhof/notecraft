@@ -133,58 +133,6 @@ pub(super) fn meeting_card(
                                 s.to_string()
                             }
                         };
-                        // what is recorded
-                        let sources = [
-                            ("mic".to_string(), tr(lang, "meeting_src_mic").to_string()),
-                            ("system".to_string(), tr(lang, "meeting_src_sys").to_string()),
-                            ("both".to_string(), tr(lang, "meeting_src_both").to_string()),
-                        ];
-                        let cur = sources.iter().find(|(k, _)| *k == v.source).map(|(_, l)| l.clone());
-                        if let Some(k) = quiet_menu(
-                            ui,
-                            pal,
-                            &cur.unwrap_or_default(),
-                            &sources,
-                            &v.source,
-                            tr(lang, "meeting_source"),
-                        ) {
-                            act = Some(crate::meeting::MeetingAction::SetSource(k));
-                        }
-                        // spoken language
-                        let langs = [
-                            ("auto".to_string(), tr(lang, "meeting_lang_auto").to_string()),
-                            ("fr".to_string(), tr(lang, "meeting_lang_fr").to_string()),
-                            ("en".to_string(), tr(lang, "meeting_lang_en").to_string()),
-                        ];
-                        let cur = match v.language.as_str() {
-                            "fr" => "FR",
-                            "en" => "EN",
-                            _ => tr(lang, "meeting_lang_auto_s"),
-                        };
-                        if let Some(k) =
-                            quiet_menu(ui, pal, cur, &langs, &v.language, tr(lang, "meeting_spoken_language"))
-                        {
-                            act = Some(crate::meeting::MeetingAction::SetLanguage(k));
-                        }
-                        // microphone
-                        if v.source != "system" {
-                            let default_label = match &v.default_mic {
-                                Some(d) => format!("{} ({})", tr(lang, "meeting_mic_default"), short(d, 28)),
-                                None => tr(lang, "meeting_mic_default").to_string(),
-                            };
-                            let mut mics = vec![(String::new(), default_label)];
-                            mics.extend(v.mics.iter().map(|m| (m.clone(), m.clone())));
-                            let cur = if v.microphone.is_empty() {
-                                tr(lang, "meeting_mic_default").to_string()
-                            } else {
-                                short(&v.microphone, 20)
-                            };
-                            if let Some(k) =
-                                quiet_menu(ui, pal, &cur, &mics, &v.microphone, tr(lang, "meeting_microphone"))
-                            {
-                                act = Some(crate::meeting::MeetingAction::SetMicrophone(k));
-                            }
-                        }
                         // the kind of meeting: how the notes will be written
                         // the templates are the pages of the Transcription templates group
                         let mut tpls: Vec<(String, String)> = if v.custom_templates.is_empty() {
@@ -216,46 +164,132 @@ pub(super) fn meeting_card(
                             if text_link(ui, pal, l).clicked() {
                                 act = Some(crate::meeting::MeetingAction::Notes(bid));
                             }
-                            // who wrote the notes, and the same notes by the other kind of engine
-                            if let Some((mode, engine)) =
-                                crate::meeting::notes_author(&blocks[i].key).filter(|_| has_notes)
-                            {
-                                let local = mode == "local";
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} {} · {engine}",
-                                        tr(lang, "meeting_notes_by"),
-                                        tr(lang, if local { "meeting_mode_local" } else { "meeting_mode_cloud" })
-                                    ))
-                                    .size(11.5)
-                                    .color(pal.text_faint),
-                                );
-                                let other = if local { "meeting_rewrite_cloud" } else { "meeting_rewrite_local" };
-                                if text_link(ui, pal, tr(lang, other)).clicked() {
-                                    act = Some(crate::meeting::MeetingAction::NotesWith(
-                                        bid,
-                                        if local { "cloud" } else { "local" }.to_string(),
-                                    ));
-                                }
-                            }
                         }
-                        if has_trace {
-                            ui.add_space(6.0);
-                            if text_link(ui, pal, tr(lang, "meeting_diagnostic")).clicked() {
-                                act = Some(crate::meeting::MeetingAction::Diagnostic(bid));
-                            }
-                        }
-                        // a small icon in the corner: back to the default settings
+                        // everything else sits behind one small menu: the defaults suit most meetings
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let r = ui
-                                .add(
-                                    egui::Button::new(RichText::new("\u{21ba}").size(14.0).color(pal.text_faint))
-                                        .frame(false),
-                                )
-                                .on_hover_text(tr(lang, "meeting_reset"));
-                            if r.clicked() {
-                                act = Some(crate::meeting::MeetingAction::ResetSettings);
-                            }
+                            ui.scope(|ui| {
+                                let w = &mut ui.visuals_mut().widgets;
+                                w.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                                w.inactive.bg_stroke = egui::Stroke::NONE;
+                                let more = ui.menu_button(
+                                    RichText::new("\u{22ef}").size(16.0).color(pal.text_secondary),
+                                    |ui| {
+                                        ui.set_min_width(200.0);
+                                        // what is recorded
+                                        let sources = [
+                                            ("mic", tr(lang, "meeting_src_mic")),
+                                            ("system", tr(lang, "meeting_src_sys")),
+                                            ("both", tr(lang, "meeting_src_both")),
+                                        ];
+                                        let cur = sources.iter().find(|(k, _)| *k == v.source).map_or("", |(_, l)| *l);
+                                        ui.menu_button(format!("{}: {cur}", tr(lang, "meeting_source")), |ui| {
+                                            for (k, l) in sources {
+                                                if ui.selectable_label(v.source == k, l).clicked() {
+                                                    act = Some(crate::meeting::MeetingAction::SetSource(k.to_string()));
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                        // spoken language
+                                        let langs = [
+                                            ("auto", tr(lang, "meeting_lang_auto")),
+                                            ("fr", tr(lang, "meeting_lang_fr")),
+                                            ("en", tr(lang, "meeting_lang_en")),
+                                        ];
+                                        let cur = langs.iter().find(|(k, _)| *k == v.language).map_or("", |(_, l)| *l);
+                                        ui.menu_button(
+                                            format!("{}: {cur}", tr(lang, "meeting_spoken_language")),
+                                            |ui| {
+                                                for (k, l) in langs {
+                                                    if ui.selectable_label(v.language == k, l).clicked() {
+                                                        act = Some(crate::meeting::MeetingAction::SetLanguage(
+                                                            k.to_string(),
+                                                        ));
+                                                        ui.close();
+                                                    }
+                                                }
+                                            },
+                                        );
+                                        // microphone
+                                        if v.source != "system" {
+                                            let cur = if v.microphone.is_empty() {
+                                                tr(lang, "meeting_mic_default").to_string()
+                                            } else {
+                                                short(&v.microphone, 20)
+                                            };
+                                            ui.menu_button(
+                                                format!("{}: {cur}", tr(lang, "meeting_microphone")),
+                                                |ui| {
+                                                    let default_label = match &v.default_mic {
+                                                        Some(d) => {
+                                                            format!(
+                                                                "{} ({})",
+                                                                tr(lang, "meeting_mic_default"),
+                                                                short(d, 28)
+                                                            )
+                                                        }
+                                                        None => tr(lang, "meeting_mic_default").to_string(),
+                                                    };
+                                                    if ui
+                                                        .selectable_label(v.microphone.is_empty(), default_label)
+                                                        .clicked()
+                                                    {
+                                                        act = Some(crate::meeting::MeetingAction::SetMicrophone(
+                                                            String::new(),
+                                                        ));
+                                                        ui.close();
+                                                    }
+                                                    for m in &v.mics {
+                                                        if ui.selectable_label(v.microphone == *m, m).clicked() {
+                                                            act = Some(crate::meeting::MeetingAction::SetMicrophone(
+                                                                m.clone(),
+                                                            ));
+                                                            ui.close();
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        }
+                                        ui.separator();
+                                        // who wrote the notes, and the same notes by the other kind of engine
+                                        if let Some((mode, engine)) =
+                                            crate::meeting::notes_author(&blocks[i].key).filter(|_| has_notes)
+                                        {
+                                            let local = mode == "local";
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} {} \u{b7} {engine}",
+                                                    tr(lang, "meeting_notes_by"),
+                                                    tr(
+                                                        lang,
+                                                        if local { "meeting_mode_local" } else { "meeting_mode_cloud" }
+                                                    )
+                                                ))
+                                                .size(11.5)
+                                                .color(pal.text_faint),
+                                            );
+                                            let other =
+                                                if local { "meeting_rewrite_cloud" } else { "meeting_rewrite_local" };
+                                            if ui.button(tr(lang, other)).clicked() {
+                                                act = Some(crate::meeting::MeetingAction::NotesWith(
+                                                    bid,
+                                                    if local { "cloud" } else { "local" }.to_string(),
+                                                ));
+                                                ui.close();
+                                            }
+                                        }
+                                        if has_trace && ui.button(tr(lang, "meeting_diagnostic")).clicked() {
+                                            act = Some(crate::meeting::MeetingAction::Diagnostic(bid));
+                                            ui.close();
+                                        }
+                                        if ui.button(tr(lang, "meeting_reset")).clicked() {
+                                            act = Some(crate::meeting::MeetingAction::ResetSettings);
+                                            ui.close();
+                                        }
+                                    },
+                                );
+                                more.response.on_hover_text(tr(lang, "meeting_more"));
+                            });
                         });
                     });
                 }
