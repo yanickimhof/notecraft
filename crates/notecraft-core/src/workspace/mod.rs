@@ -201,8 +201,30 @@ impl Workspace {
             ws.reindex()?;
             profile("reindex", t0);
         }
+        ws.repair_meeting_markers();
         ws.index.set_meta(INDEX_SIGNATURE, None);
         Ok(ws)
+    }
+
+    /// Rewrites once the pages whose meeting marker was damaged by a version older than 0.8
+    /// (`<!--meeting:Title-><!-mid:abc-->`, see `blocks::meeting_line`): the parser already reads them
+    /// correctly, this puts the right marker back on disk without waiting for the next edit.
+    fn repair_meeting_markers(&mut self) {
+        let damaged: Vec<String> = self
+            .pages
+            .iter()
+            .filter(|(_, p)| !p.meta.encrypted && p.blocks.iter().any(|b| b.kind == blocks::BlockKind::Meeting))
+            .filter(|(_, p)| {
+                p.path.as_ref().and_then(|f| fs::read_to_string(f).ok()).is_some_and(|t| t.contains("<!-mid:"))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in damaged {
+            match self.write_page(&id, false) {
+                Ok(()) => crate::log::warn(&format!("repaired the meeting marker of page {id}")),
+                Err(e) => crate::log::error(&format!("could not repair the meeting marker of page {id}: {e}")),
+            }
+        }
     }
 
     /// Fingerprint of every file (name, size, modification time), independent of their order.

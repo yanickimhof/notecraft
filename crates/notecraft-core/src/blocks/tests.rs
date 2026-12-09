@@ -94,6 +94,26 @@ fn a_meeting_keeps_its_id_and_old_meetings_have_none() {
 }
 
 #[test]
+fn a_meeting_marker_damaged_by_an_older_version_is_repaired() {
+    // what a version older than 0.8 left behind: the id swallowed by the title, the dashes merged
+    let damaged = "<!--meeting:Meeting 09 Dec 2026 10:00-><!-mid:mxfweovppdec-->\n";
+    let back = from_markdown(damaged);
+    assert_eq!(back.len(), 1);
+    assert_eq!(
+        (back[0].kind.clone(), back[0].text.as_str(), back[0].key.as_str()),
+        (BlockKind::Meeting, "Meeting 09 Dec 2026 10:00", "mxfweovppdec")
+    );
+    // saving writes the marker as it should be
+    assert_eq!(to_markdown(&back).trim(), "<!--meeting:Meeting 09 Dec 2026 10:00--><!--mid:mxfweovppdec-->");
+    // the same damage with the dashes intact, and a marker that was never damaged
+    let b = from_markdown("<!--meeting:Weekly sync--><!--mid:abc123-->\n");
+    assert_eq!((b[0].text.as_str(), b[0].key.as_str()), ("Weekly sync", "abc123"));
+    // a title with a dash in it is left alone
+    let c = from_markdown("<!--meeting:Team - Project: sync-->\n");
+    assert_eq!((c[0].text.as_str(), c[0].key.as_str()), ("Team - Project: sync", ""));
+}
+
+#[test]
 fn toc_block_round_trips() {
     let md = "# A\n\n<!--toc-->\n\n## B\n";
     let blocks = from_markdown(md);

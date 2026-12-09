@@ -216,10 +216,28 @@ fn meeting_line(line: &str) -> Option<(&str, &str)> {
     let rest = line.strip_prefix("<!--meeting:")?;
     let (title, after) = rest.split_once("-->")?;
     if after.is_empty() {
-        return Some((title, ""));
+        return Some(repair_meeting_title(title));
     }
     let key = after.strip_prefix("<!--mid:")?.strip_suffix("-->")?;
     key.chars().all(|c| c.is_ascii_alphanumeric()).then_some((title, key))
+}
+
+/// A meeting title that swallowed its own id: `Title-><!-mid:abc123` (or `Title--><!--mid:abc123`).
+///
+/// A version older than 0.8 does not know the `<!--mid:...-->` comment, reads everything up to the last `-->` as
+/// the title, and on saving merges every pair of dashes of it: `<!--meeting:Title--><!--mid:abc-->` came back as
+/// `<!--meeting:Title-><!-mid:abc-->`. This gives the title and the id back, so the next save writes the
+/// marker correctly. A title that holds no such damage comes back as it is, with no id.
+fn repair_meeting_title(title: &str) -> (&str, &str) {
+    let Some(at) = title.find("<!-") else { return (title, "") };
+    let tail = &title[at..];
+    let key = tail.strip_prefix("<!--mid:").or_else(|| tail.strip_prefix("<!-mid:"));
+    match key {
+        Some(k) if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            (title[..at].trim_end_matches(['-', '>']).trim_end(), k)
+        }
+        _ => (title, ""),
+    }
 }
 
 /// For a `ColumnsStart` at `start`: the index of its matching `ColumnsEnd` and the
