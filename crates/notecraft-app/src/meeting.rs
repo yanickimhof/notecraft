@@ -62,7 +62,7 @@ pub struct MeetingPrefs {
 }
 
 /// Current version of the meeting settings.
-const PREFS_REV: u32 = 1;
+const PREFS_REV: u32 = 2;
 
 impl MeetingPrefs {
     /// Brings settings saved by an older version up to date: from 0.8.0, meetings record the microphone and
@@ -70,6 +70,14 @@ impl MeetingPrefs {
     pub fn upgrade(&mut self) {
         if self.rev < 1 && self.source == "mic" {
             self.source = "both".into();
+        }
+        // the two smallest speech models are no longer offered: take the best one that is already here
+        if self.rev < 2 && matches!(self.model.as_str(), "base" | "small") {
+            self.model = ["turbo-f16", "large-f16", "turbo"]
+                .into_iter()
+                .find(|id| WhisperModel::by_id(id).is_some_and(WhisperModel::installed))
+                .unwrap_or("turbo-f16")
+                .to_string();
         }
         self.rev = PREFS_REV;
     }
@@ -81,7 +89,7 @@ pub const AUDIO_DAYS: u64 = 30;
 impl Default for MeetingPrefs {
     fn default() -> Self {
         MeetingPrefs {
-            model: "small".into(),
+            model: "turbo-f16".into(),
             language: "auto".into(),
             template: "summary".into(),
             microphone: String::new(),
@@ -500,7 +508,9 @@ fn mmss(d: Duration) -> String {
 
 impl NcApp {
     pub(crate) fn meeting_model(&self) -> &'static WhisperModel {
-        WhisperModel::by_id(&self.prefs.meeting.model).unwrap_or(&MODELS[1])
+        WhisperModel::by_id(&self.prefs.meeting.model)
+            .or_else(|| WhisperModel::by_id("turbo-f16"))
+            .unwrap_or(&MODELS[MODELS.len() - 1])
     }
 
     pub fn meeting_view(&self) -> View {
@@ -891,7 +901,7 @@ impl NcApp {
         let split = source == notecraft_meeting::Source::Both;
         let p = &self.prefs.meeting;
         let mut trace = SessionTrace {
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("NOTECRAFT_COMMIT")),
             started: now_label(),
             // what is really recorded: the microphone alone when the system audio could not be opened
             source: source.id().to_string(),
@@ -1551,7 +1561,7 @@ impl NcApp {
                         let langs = [("auto", tr(lang, "meeting_replay_auto")), ("fr", "Français"), ("en", "English")];
                         pick(ui, "diag-lang", &mut d.language, &langs);
                         let installed: Vec<(&str, &str)> =
-                            MODELS.iter().filter(|m| m.installed()).map(|m| (m.id, m.label)).collect();
+                            models::offered().filter(|m| m.installed()).map(|m| (m.id, m.label)).collect();
                         pick(ui, "diag-model", &mut d.model, &installed);
                         if ui.button(tr(lang, "meeting_replay_start")).clicked() {
                             start = true;
@@ -1887,6 +1897,17 @@ fn due_chunks(pending: &mut Vec<f32>) -> Vec<Vec<f32>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_retired_speech_model_is_replaced_once() {
+        let mut p = MeetingPrefs { model: "small".into(), rev: 1, ..MeetingPrefs::default() };
+        p.upgrade();
+        assert!(!matches!(p.model.as_str(), "base" | "small"), "{}", p.model);
+        // a later choice of the user is left alone
+        let mut q = MeetingPrefs { model: "large-f16".into(), rev: 2, ..MeetingPrefs::default() };
+        q.upgrade();
+        assert_eq!(q.model, "large-f16");
+    }
+
     use super::*;
 
     fn b(kind: BlockKind, text: &str, depth: u8) -> Block {

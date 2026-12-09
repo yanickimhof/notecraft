@@ -8,6 +8,9 @@ use std::time::Duration;
 
 const URL: &str = "https://raw.githubusercontent.com/yanickimhof/notecraft/main/catalog.json";
 
+/// Small models that no longer give notes worth reading: never offered, even if a saved or downloaded list names them.
+const RETIRED: &[&str] = &["qwen3:4b", "qwen3:8b"];
+
 /// A language model offered in the model menu (downloaded into Ollama on a click).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatModel {
@@ -36,10 +39,16 @@ pub struct Catalog {
 impl Default for Catalog {
     /// The list built into the app.
     fn default() -> Self {
-        let chat = [("qwen3:4b", 2.5, 8), ("qwen3:8b", 5.2, 16), ("qwen3.5:9b", 7.6, 16), ("qwen3:14b", 9.3, 32)]
-            .into_iter()
-            .map(|(t, s, r)| ChatModel { tag: t.into(), size_gb: s, min_ram_gb: r })
-            .collect();
+        // sizes from the Ollama library; the small models (4 and 8 billion parameters) are no longer offered
+        let chat = [
+            ("qwen3.5:9b", 7.6, 16),
+            ("gemma4:26b-mlx", 18.0, 24),
+            ("qwen3.6:27b-mlx", 19.0, 32),
+            ("qwen3.6:35b-mlx", 23.0, 48),
+        ]
+        .into_iter()
+        .map(|(t, s, r)| ChatModel { tag: t.into(), size_gb: s, min_ram_gb: r })
+        .collect();
         let embeddings = crate::EMBEDDING_MODELS
             .iter()
             .map(|m| EmbModel {
@@ -57,7 +66,8 @@ impl Default for Catalog {
 impl Catalog {
     /// Chat models that suit a Mac with `ram_gb` of memory, smallest first.
     pub fn chat_for(&self, ram_gb: u32) -> Vec<&ChatModel> {
-        let mut v: Vec<&ChatModel> = self.chat.iter().filter(|m| m.min_ram_gb <= ram_gb.max(8)).collect();
+        let mut v: Vec<&ChatModel> =
+            self.chat.iter().filter(|m| m.min_ram_gb <= ram_gb.max(8) && !RETIRED.contains(&m.tag.as_str())).collect();
         v.sort_by(|a, b| a.size_gb.total_cmp(&b.size_gb));
         v
     }
@@ -184,7 +194,18 @@ mod tests {
         let c = Catalog::default().merged_with(r#"{"chat":[{"tag":"qwen4:35b-a3b","size_gb":36,"min_ram_gb":48}]}"#);
         assert!(!c.chat_for(16).iter().any(|m| m.tag.starts_with("qwen4")));
         assert!(c.chat_for(64).iter().any(|m| m.tag.starts_with("qwen4")));
-        assert!(c.chat_for(16).iter().any(|m| m.tag == "qwen3:8b"));
-        assert!(!c.chat_for(16).iter().any(|m| m.tag == "qwen3:14b"));
+        assert!(c.chat_for(16).iter().any(|m| m.tag == "qwen3.5:9b"));
+        assert!(!c.chat_for(16).iter().any(|m| m.tag == "gemma4:26b-mlx"));
+    }
+
+    #[test]
+    fn small_models_are_never_offered() {
+        let tags: Vec<String> = Catalog::default().chat_for(24).iter().map(|m| m.tag.clone()).collect();
+        assert!(tags.contains(&"qwen3.5:9b".to_string()) && tags.contains(&"gemma4:26b-mlx".to_string()), "{tags:?}");
+        assert!(!tags.iter().any(|t| t == "qwen3:4b" || t == "qwen3:8b"), "{tags:?}");
+        // a downloaded list that still names them does not bring them back
+        let c = Catalog::default()
+            .merged_with(r#"{"chat":[{"tag":"qwen3:4b","size_gb":2.5,"min_ram_gb":8},{"tag":"qwen3:8b","size_gb":5.2,"min_ram_gb":16}]}"#);
+        assert!(!c.chat_for(64).iter().any(|m| m.tag == "qwen3:4b" || m.tag == "qwen3:8b"));
     }
 }

@@ -45,6 +45,15 @@ pub const MODELS: &[WhisperModel] = &[
     },
 ];
 
+/// Models too small to give a transcript worth reading: still known (an old setting may name one, and the
+/// tests use the smallest) but no longer offered in any menu.
+const RETIRED: &[&str] = &["base", "small"];
+
+/// The speech models offered in the menus: only those that can give a good transcript.
+pub fn offered() -> impl Iterator<Item = &'static WhisperModel> {
+    MODELS.iter().filter(|m| !RETIRED.contains(&m.id))
+}
+
 impl WhisperModel {
     pub fn by_id(id: &str) -> Option<&'static WhisperModel> {
         MODELS.iter().find(|m| m.id == id)
@@ -291,6 +300,10 @@ mod tests {
     #[test]
     fn catalogue_is_consistent() {
         assert!(WhisperModel::by_id("small").is_some());
+        // the two smallest are known but not offered; the ones worth using are
+        let offered: Vec<&str> = offered().map(|m| m.id).collect();
+        assert!(!offered.contains(&"base") && !offered.contains(&"small"));
+        assert!(offered.contains(&"turbo-f16") && offered.contains(&"large-f16"));
         assert!(WhisperModel::by_id("nope").is_none());
         for m in MODELS {
             assert!(m.url().starts_with("https://huggingface.co/"));

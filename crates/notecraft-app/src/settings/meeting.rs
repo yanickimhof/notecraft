@@ -30,7 +30,7 @@ impl NcApp {
             });
         }
         let ram = crate::semantic::mac_ram_gb();
-        let recommended = if ram < 12 { "small" } else { "turbo-f16" };
+        let recommended = "turbo-f16";
         let fetching_name = self.meeting_view().download.map(|d| d.0);
         // under a name: the badge for this Mac, what the model is, its size and, if it is too big, what it needs
         let describe = |rec: bool, cap: &str, size: String, need: u32| -> (String, bool) {
@@ -72,7 +72,7 @@ impl NcApp {
         }
         group(ui, tr(lang, "grp_transcribe"), tr(lang, "grp_transcribe_what"));
         let mut action: Option<(&'static str, bool)> = None;
-        for m in MODELS.iter() {
+        for m in notecraft_meeting::models::offered() {
             let installed = m.installed();
             let fetching = fetching_name.as_deref() == Some(m.label);
             let on = (self.prefs.meeting.model == m.id && installed) || fetching;

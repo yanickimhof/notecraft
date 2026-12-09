@@ -233,7 +233,11 @@ impl NcApp {
                     pull_start = Some(tag);
                     self.ai.other_model.clear();
                 }
-                ui.add(egui::TextEdit::singleline(&mut self.ai.other_model).hint_text("qwen3:8b").desired_width(180.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.ai.other_model)
+                        .hint_text("gemma4:26b-mlx")
+                        .desired_width(180.0),
+                );
             });
         }
         if !list {
