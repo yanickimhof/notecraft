@@ -2,6 +2,13 @@
 
 New features by version. Bug fixes are not itemised.
 
+## 0.8.1 (2026-12-10)
+
+- Meetings: your voice is no longer dropped in a hybrid call, silence and repeated or invented lines (subtitle credits, "...") are rejected, lines are in the order of the recording and heard once
+- Meetings: fewer speakers (voices put together over the whole meeting, capped by the participants listed on the page), each one matched to a participant in a "Voix" line you can correct
+- Meeting notes: one language and one format for every stretch, coverage check, stricter decisions and actions, optional notes of each stretch under a toggle
+- Meetings: the vocabulary of your field is pre-filled and known wrong spellings are corrected ("Term = variant / variant" in the vocabulary); what comes after the goodbyes is marked "(hors réunion)" and kept out of the notes
+
 ## 0.8.0 (2026-12-08)
 
 - Meetings: Diagnostic per meeting, audio kept 30 days, transcribe again and compare
