@@ -175,28 +175,29 @@ fn remote_runs(
     diarizer: &mut crate::diarize::Diarizer,
     prefix: &str,
 ) -> Vec<String> {
-    remote_runs_timed(segments, samples, diarizer, prefix).into_iter().map(|(_, t)| t).collect()
+    remote_runs_timed(segments, samples, diarizer, prefix).into_iter().map(|(_, _, t)| t).collect()
 }
 
-/// Like `remote_runs`, with the first sample of each run.
+/// Like `remote_runs`, with the first and last sample of each run.
 fn remote_runs_timed(
     segments: &[(String, usize, usize)],
     samples: &[f32],
     diarizer: &mut crate::diarize::Diarizer,
     prefix: &str,
-) -> Vec<(usize, String)> {
-    let mut runs: Vec<(usize, usize, String)> = Vec::new();
+) -> Vec<(usize, usize, String)> {
+    let mut runs: Vec<(usize, usize, usize, String)> = Vec::new();
     for (text, from, to) in segments {
         let id = diarizer.assign_audio(&samples[(*from).min(*to)..*to]);
         match runs.last_mut() {
-            Some((last, _, t)) if *last == id => {
+            Some((last, _, end, t)) if *last == id => {
                 t.push(' ');
                 t.push_str(text);
+                *end = *to;
             }
-            _ => runs.push((id, *from, text.clone())),
+            _ => runs.push((id, *from, *to, text.clone())),
         }
     }
-    runs.into_iter().map(|(id, from, t)| (from, format!("{prefix} {} : {t}", id + 1))).collect()
+    runs.into_iter().map(|(id, from, to, t)| (from, to, format!("{prefix} {} : {t}", id + 1))).collect()
 }
 
 /// Runs of microphone speech by speaker: (first sample, last sample, line). Uses `assign_mic`.
@@ -239,12 +240,12 @@ pub(crate) fn echo_words(text: &str) -> Vec<String> {
 /// the microphone only heard from the speakers (the call itself, without headphones) can be dropped.
 #[derive(Default)]
 struct Echo {
-    /// Text of the other track: (from, to, words), in seconds of the recording.
-    remote: std::collections::VecDeque<(f32, f32, Vec<String>)>,
+    /// Text of the other track: (from, to, words, loudness), in seconds of the recording.
+    remote: std::collections::VecDeque<(f32, f32, Vec<String>, f32)>,
     /// How far the other track has been transcribed.
     remote_until: f32,
-    /// Microphone lines waiting: (from, to, line).
-    waiting: std::collections::VecDeque<(f32, f32, String)>,
+    /// Microphone lines waiting: (from, to, line, loudness).
+    waiting: std::collections::VecDeque<(f32, f32, String, f32)>,
     /// How far the microphone track has been transcribed.
     mic_until: f32,
 }
@@ -255,34 +256,41 @@ const ECHO_SHARE: f32 = 0.6;
 const ECHO_SLACK: f32 = 3.0;
 /// A microphone line is not held back longer than this behind the microphone track.
 const ECHO_WAIT: f32 = 60.0;
+/// A microphone line that is this many times louder than the same words on the other track is the original,
+/// not an echo: the person recording, heard again by a colleague's microphone and sent back through the call
+/// (a call heard through the speakers is quieter on the microphone than on the other track).
+const ECHO_LOUDER: f32 = 2.0;
 
 impl Echo {
-    /// True when `line` (from..to seconds) repeats what the other track said at the same time.
-    fn is_echo(&self, from: f32, to: f32, line: &str) -> bool {
+    /// True when `line` (from..to seconds, `level` loud) repeats what the other track said at the same time,
+    /// and is not clearly louder than that other copy.
+    fn is_echo(&self, from: f32, to: f32, line: &str, level: f32) -> bool {
         let words = echo_words(split_time(line).1.split_once(" : ").map_or(line, |x| x.1));
         if words.len() < 3 {
             return false;
         }
-        let heard: std::collections::HashSet<&str> = self
-            .remote
-            .iter()
-            .filter(|(f, t, _)| *f <= to + ECHO_SLACK && *t >= from - ECHO_SLACK)
-            .flat_map(|(_, _, w)| w.iter().map(String::as_str))
-            .collect();
+        let near: Vec<&(f32, f32, Vec<String>, f32)> =
+            self.remote.iter().filter(|(f, t, _, _)| *f <= to + ECHO_SLACK && *t >= from - ECHO_SLACK).collect();
+        let heard: std::collections::HashSet<&str> =
+            near.iter().flat_map(|(_, _, w, _)| w.iter().map(String::as_str)).collect();
         let same = words.iter().filter(|w| heard.contains(w.as_str())).count();
-        same as f32 / words.len() as f32 >= ECHO_SHARE
+        if (same as f32 / words.len() as f32) < ECHO_SHARE {
+            return false;
+        }
+        let other = near.iter().map(|r| r.3).fold(0.0f32, f32::max);
+        level <= other * ECHO_LOUDER
     }
 
     /// Lines that can go out now (all of them when `all`), echoes left out and reported as notes.
     fn release(&mut self, all: bool) -> Vec<Event> {
         let mut out = Vec::new();
-        while let Some((from, to, _)) = self.waiting.front() {
+        while let Some((from, to, _, _)) = self.waiting.front() {
             let (from, to) = (*from, *to);
             if !all && to + 0.5 > self.remote_until && to + ECHO_WAIT > self.mic_until {
                 break;
             }
-            let (_, _, line) = self.waiting.pop_front().expect("front exists");
-            if self.is_echo(from, to, &line) {
+            let (_, _, line, level) = self.waiting.pop_front().expect("front exists");
+            if self.is_echo(from, to, &line, level) {
                 out.push(Event::Note(format!("echo removed {}", time_tag(from))));
             } else {
                 out.push(Event::Text(line));
@@ -521,7 +529,55 @@ pub fn is_noise(text: &str) -> bool {
     }
     let bracketed = (t.starts_with('[') && t.ends_with(']')) || (t.starts_with('(') && t.ends_with(')'));
     let lower = t.to_lowercase();
-    bracketed || is_looping(t) || HALLUCINATIONS.iter().any(|p| lower.contains(p))
+    // "...", "…", "-": nothing was said
+    let no_words = !t.chars().any(char::is_alphanumeric);
+    no_words
+        || bracketed
+        || is_looping(t)
+        || HALLUCINATIONS.iter().any(|p| lower.contains(p))
+        || custom_hallucinations().iter().any(|p| lower.contains(p.as_str()))
+}
+
+/// Phrases the person added to the list of hallucinations: one per line in `hallucinations.txt` in the app's
+/// data folder, in lower case or not. Read once.
+fn custom_hallucinations() -> &'static Vec<String> {
+    static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        std::fs::read_to_string(crate::models::app_data().join("hallucinations.txt"))
+            .ok()
+            .map(|t| t.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect())
+            .unwrap_or_default()
+    })
+}
+
+/// The same sentence heard again and again on one track within `REPEAT_WINDOW` seconds is Whisper stuck on
+/// noise ("Je ne suis pas content" fifteen times), not people: from the `REPEAT_MAX + 1`th time it is dropped.
+const REPEAT_WINDOW: f32 = 60.0;
+const REPEAT_MAX: usize = 2;
+
+#[derive(Default)]
+struct Repeats {
+    /// Per track: (time in seconds, the sentence in lower case words) of what was kept lately.
+    seen: HashMap<String, std::collections::VecDeque<(f32, String)>>,
+}
+
+impl Repeats {
+    /// True when `text` said at `at` seconds on `track` is one repeat too many (and it is not remembered).
+    fn too_many(&mut self, track: &str, at: f32, text: &str) -> bool {
+        let norm = echo_words(text).join(" ");
+        if norm.is_empty() {
+            return false;
+        }
+        let q = self.seen.entry(track.to_string()).or_default();
+        while q.front().is_some_and(|(t, _)| at - t > REPEAT_WINDOW) {
+            q.pop_front();
+        }
+        if q.iter().filter(|(_, n)| *n == norm).count() >= REPEAT_MAX {
+            return true;
+        }
+        q.push_back((at, norm));
+        false
+    }
 }
 
 /// Phrases Whisper learnt from subtitled videos and writes on silence or noise; never said in a meeting.
@@ -544,6 +600,18 @@ const HALLUCINATIONS: &[&str] = &[
     "abonnez-vous",
     "n'oubliez pas de vous abonner",
     "la communauté d'amara",
+    "altyazı",
+    "altyazi",
+    "sottotitoli",
+    "untertitel",
+    "subtítulos",
+    "legendas pela",
+    "字幕",
+    "ご視聴ありがとう",
+    "merci d'avoir regardé cette vidéo",
+    "à bientôt pour une nouvelle vidéo",
+    "n'hésitez pas à vous abonner",
+    "www.",
 ];
 
 /// Short phrases that are real speech in a meeting but that Whisper also writes on silence: kept only when
@@ -552,6 +620,9 @@ const SILENCE_WORDS: &[&str] = &["merci", "merci beaucoup", "thank you", "thanks
 
 /// Above this "no speech" probability a segment is thrown away whatever it says; above `DOUBT` a short
 /// phrase that Whisper also writes on silence is.
+/// Loudness (RMS) below which a piece of the microphone, or of the other people's track, is not read at all.
+const MIC_GATE: f32 = 0.0015;
+const REMOTE_GATE: f32 = 0.003;
 const NO_SPEECH: f32 = 0.8;
 const DOUBT: f32 = 0.4;
 
@@ -765,6 +836,7 @@ fn worker(
     let known_voice = crate::voice::load();
     diarizer.set_me(known_voice.as_ref().map(|v| (v.vector.clone(), v.secs)));
     let mut echo = Echo::default();
+    let mut repeats = Repeats::default();
     // In auto mode the language is looked at on every piece, among a few languages only (French and English by
     // default), and changed only when the new one clearly wins: see `LanguagePick`.
     let mut pick = LanguagePick::new(language);
@@ -772,8 +844,6 @@ fn worker(
     let mut parakeet: Option<parakeet_rs::ParakeetTDT> = None;
     let mut parakeet_failed = false;
     let prompt = vocabulary_prompt(vocabulary);
-    // the end of what was last said on each track, given as context to the next piece of that track
-    let mut previous: HashMap<String, String> = HashMap::new();
     let terms = vocabulary_terms(vocabulary);
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
     while let Ok(job) = rx.recv() {
@@ -815,7 +885,10 @@ fn worker(
                 if samples.len() < crate::SAMPLE_RATE * 11 / 10 {
                     samples.resize(crate::SAMPLE_RATE * 11 / 10, 0.0);
                 }
-                if crate::chunker::rms(&samples) < 0.0015 {
+                // a track nearly silent all meeting (the system track of a meeting held in one room) reads noise as
+                // speech: the other people's track needs a little more than a hiss to be read
+                let gate = if matches!(who, Speaker::Remote(_)) { REMOTE_GATE } else { MIC_GATE };
+                if crate::chunker::rms(&samples) < gate {
                     let _ = etx.send(Event::Chunk(info));
                     for e in moved(&mut echo) {
                         let _ = etx.send(e);
@@ -843,6 +916,12 @@ fn worker(
                     }
                 }
                 let locked = pick.current.clone();
+                let track_key = match &who {
+                    Speaker::Unknown => String::new(),
+                    Speaker::Named(l) => format!("n:{l}"),
+                    Speaker::Remote(p) => format!("r:{p}"),
+                    Speaker::Mic(..) => "m:".to_string(),
+                };
                 let mut text = String::new();
                 let mut segments: Vec<(String, usize, usize)> = Vec::new();
                 let want_parakeet = choose_engine(
@@ -880,6 +959,10 @@ fn worker(
                             }
                             continue;
                         }
+                        if repeats.too_many(&track_key, start + tok.start.max(0.0), &s) {
+                            info.dropped.push("repeat".into());
+                            continue;
+                        }
                         if !text.is_empty() {
                             text.push(' ');
                         }
@@ -896,14 +979,14 @@ fn worker(
                     params.set_print_timestamps(false);
                     params.set_suppress_blank(true);
                     params.set_no_speech_thold(0.6);
+                    // Whisper's own guards against stuck or invented text: a piece is read again when its words are
+                    // improbable (log-probability) or repeat themselves (entropy, the compression test), and the
+                    // text of the piece before is never fed back in
+                    params.set_logprob_thold(-1.0);
+                    params.set_entropy_thold(2.4);
+                    params.set_no_context(true);
                     params.set_language(locked.as_deref());
-                    let key = match &who {
-                        Speaker::Unknown => String::new(),
-                        Speaker::Named(l) => format!("n:{l}"),
-                        Speaker::Remote(p) => format!("r:{p}"),
-                        Speaker::Mic(..) => "m:".to_string(),
-                    };
-                    let hint = context_prompt(&prompt, previous.get(&key).map_or("", String::as_str));
+                    let hint = context_prompt(&prompt, "");
                     if !hint.is_empty() {
                         params.set_initial_prompt(&hint);
                     }
@@ -933,7 +1016,12 @@ fn worker(
                         } else if echoes_vocabulary(&s, &terms) {
                             info.dropped.push("vocabulary".into());
                         }
-                        if !is_noise(&s) && !silent && !echoes_vocabulary(&s, &terms) {
+                        let said_at = start + seg.start_timestamp().max(0) as f32 / 100.0;
+                        let again = !is_noise(&s) && !silent && repeats.too_many(&track_key, said_at, &s);
+                        if again {
+                            info.dropped.push("repeat".into());
+                        }
+                        if !is_noise(&s) && !silent && !again && !echoes_vocabulary(&s, &terms) {
                             if !text.is_empty() {
                                 text.push(' ');
                             }
@@ -946,8 +1034,6 @@ fn worker(
                     // the language this piece was written in: the one chosen, or what Whisper found by itself
                     let detected = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_string);
                     info.language = locked.clone().or(detected).unwrap_or_default();
-                    // context for the next piece of this track; a piece with nothing kept breaks the thread
-                    previous.insert(key, text.clone());
                 }
                 // the person's words, put right for both engines
                 if !terms.is_empty() {
@@ -982,15 +1068,18 @@ fn worker(
                     }
                     Speaker::Remote(prefix) => {
                         diarizer.remote_seen = true;
-                        echo.remote.push_back((start, end, echo_words(&text)));
-                        for (first, run) in remote_runs_timed(&segments, &samples, &mut diarizer, prefix) {
+                        for (first, last, run) in remote_runs_timed(&segments, &samples, &mut diarizer, prefix) {
+                            let (a, b) = (start + first as f32 / sr, start + last as f32 / sr);
+                            let level = crate::chunker::rms(&samples[first.min(last)..last.min(samples.len())]);
+                            echo.remote.push_back((a, b, echo_words(&run), level));
                             let _ = etx.send(Event::Text(format!("{} {run}", tag(first))));
                         }
                     }
                     Speaker::Mic(me, others) => {
                         for (first, last, run) in mic_runs_timed(&segments, &samples, &mut diarizer, me, others) {
                             let (from, to) = (start + first as f32 / sr, start + last as f32 / sr);
-                            echo.waiting.push_back((from, to, format!("{} {run}", tag(first))));
+                            let level = crate::chunker::rms(&samples[first.min(last)..last.min(samples.len())]);
+                            echo.waiting.push_back((from, to, format!("{} {run}", tag(first)), level));
                         }
                     }
                 }
@@ -1022,11 +1111,11 @@ mod tests {
     #[test]
     fn the_call_heard_again_on_the_microphone_is_left_out_and_real_lines_go_out_in_time() {
         let mut e = Echo::default();
-        e.waiting.push_back((10.0, 14.0, "[00:10] Me : bonjour tout le monde, on commence le budget".into()));
-        e.waiting.push_back((20.0, 23.0, "[00:20] Me : je pense que c'est une excellente idée".into()));
+        e.waiting.push_back((10.0, 14.0, "[00:10] Me : bonjour tout le monde, on commence le budget".into(), 0.01));
+        e.waiting.push_back((20.0, 23.0, "[00:20] Me : je pense que c'est une excellente idée".into(), 0.01));
         e.mic_until = 25.0;
         assert!(e.release(false).is_empty(), "held until the other track is done");
-        e.remote.push_back((9.0, 15.0, echo_words("Bonjour tout le monde, on commence le budget")));
+        e.remote.push_back((9.0, 15.0, echo_words("Bonjour tout le monde, on commence le budget"), 0.05));
         e.remote_until = 30.0;
         let out = e.release(false);
         assert_eq!(out.len(), 2);
@@ -1035,14 +1124,54 @@ mod tests {
     }
 
     #[test]
+    fn my_voice_on_the_microphone_is_not_an_echo_of_its_copy_on_the_other_track() {
+        // case C: a colleague's microphone sends my voice back through the call, quieter than the original
+        let mut e = Echo::default();
+        e.waiting.push_back((10.0, 14.0, "[00:10] Me : bonjour tout le monde, on commence le budget".into(), 0.08));
+        e.remote.push_back((10.5, 14.5, echo_words("bonjour tout le monde on commence le budget"), 0.01));
+        e.mic_until = 30.0;
+        e.remote_until = 30.0;
+        let out = e.release(false);
+        assert!(matches!(&out[0], Event::Text(t) if t.contains("Me :")), "{out:?}");
+        // the call heard through the speakers: quieter on the microphone than on the other track, so it goes
+        let mut e = Echo::default();
+        e.waiting.push_back((10.0, 14.0, "[00:10] Me : bonjour tout le monde, on commence le budget".into(), 0.01));
+        e.remote.push_back((9.0, 15.0, echo_words("bonjour tout le monde on commence le budget"), 0.05));
+        e.mic_until = 30.0;
+        e.remote_until = 30.0;
+        assert!(matches!(&e.release(false)[0], Event::Note(_)));
+    }
+
+    #[test]
+    fn a_sentence_heard_again_and_again_is_dropped_after_two_times() {
+        let mut r = Repeats::default();
+        assert!(!r.too_many("m:", 10.0, "Je ne suis pas content."));
+        assert!(!r.too_many("m:", 20.0, "Je ne suis pas content"));
+        assert!(r.too_many("m:", 30.0, "je ne suis pas content !"));
+        // another track, another sentence, or much later: kept
+        assert!(!r.too_many("r:", 31.0, "Je ne suis pas content"));
+        assert!(!r.too_many("m:", 32.0, "On commence par le budget"));
+        assert!(!r.too_many("m:", 120.0, "Je ne suis pas content"));
+    }
+
+    #[test]
+    fn dots_and_foreign_subtitle_credits_are_not_speech() {
+        for t in ["...", "…", " - ", "Altyazı M.K.", "Sottotitoli creati dalla comunità", "字幕由Amara.org社区提供"]
+        {
+            assert!(is_noise(t), "{t}");
+        }
+        assert!(!is_noise("On commence par le budget."));
+    }
+
+    #[test]
     fn a_line_is_not_held_back_forever_when_the_other_track_lags() {
         let mut e = Echo::default();
-        e.waiting.push_back((10.0, 14.0, "[00:10] Me : une phrase assez longue pour compter".into()));
+        e.waiting.push_back((10.0, 14.0, "[00:10] Me : une phrase assez longue pour compter".into(), 0.01));
         e.mic_until = 30.0;
         assert!(e.release(false).is_empty());
         e.mic_until = 80.0;
         assert_eq!(e.release(false).len(), 1);
-        e.waiting.push_back((90.0, 92.0, "[01:30] Me : oui".into()));
+        e.waiting.push_back((90.0, 92.0, "[01:30] Me : oui".into(), 0.01));
         assert!(matches!(&e.release(true)[0], Event::Text(_)), "short lines are never echoes");
     }
 
