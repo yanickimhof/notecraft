@@ -24,6 +24,8 @@ pub struct Options {
     pub others: String,
     /// Skip the parts without speech with the Silero model (when downloaded).
     pub vad: bool,
+    /// How many people are expected at most (0 = unknown).
+    pub speakers: usize,
 }
 
 /// Shared with the app while it runs: seconds of audio done and to do, and a way to stop.
@@ -107,6 +109,8 @@ pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress
 
     let started = Instant::now();
     let t = Transcriber::start_full(&opts.model, &opts.language, &opts.vocabulary, &opts.engine, opts.vad);
+    t.limit_speakers(opts.speakers);
+    let mut speaker_map: Vec<Option<usize>> = Vec::new();
     let mut queue: VecDeque<_> = pieces.into();
     let mut tracks: VecDeque<&'static str> = VecDeque::new();
     let mut out = Outcome {
@@ -149,6 +153,7 @@ pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress
             }
             Ok(Event::Text(x)) => out.lines.push(x),
             Ok(Event::Ready) => {}
+            Ok(Event::Speakers(m)) => speaker_map = m,
             Ok(Event::Note(what)) => out.trace.events.push(crate::trace::EventTrace { at: done_samples, what }),
             Ok(Event::Done) => break,
             Ok(Event::Failed(e)) => return Err(e),
@@ -156,7 +161,7 @@ pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress
             Err(_) => return Err("the transcription stopped unexpectedly".into()),
         }
     }
-    let (lines, doubles) = crate::lines::tidy(std::mem::take(&mut out.lines), &opts.me);
+    let (lines, doubles) = crate::lines::tidy(std::mem::take(&mut out.lines), &opts.me, &opts.others, &speaker_map);
     out.lines = lines;
     if doubles > 0 {
         out.trace.events.push(crate::trace::EventTrace {

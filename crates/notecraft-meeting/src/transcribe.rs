@@ -15,6 +15,9 @@ pub enum Event {
     /// What happened to one chunk: sent once for every chunk pushed, in order, before its text. The track is
     /// left empty: the caller knows which track it pushed.
     Chunk(crate::trace::ChunkTrace),
+    /// Sent just before `Done`: who each voice number given during the meeting is in the end (`None`: the person
+    /// recording), after the voices were put together over the whole meeting.
+    Speakers(Vec<Option<usize>>),
     /// Something worth keeping in the meeting's trace ("echo removed at 12:31", "voice learnt").
     Note(String),
     /// Every chunk sent before `finish` has been transcribed.
@@ -42,6 +45,8 @@ enum Job {
     Chunk(Vec<f32>, Speaker, f32),
     /// Report `Done` once the queue is empty; true to keep what was learnt about the voice of the person recording.
     Finish(bool),
+    /// How many people are expected at most (0 = unknown): the voices are joined down to it when the meeting ends.
+    Limit(usize),
 }
 
 /// Handle to the worker thread. Drop it to stop the worker.
@@ -123,6 +128,11 @@ impl Transcriber {
     /// recording is kept for the next meetings.
     pub fn finish(&self) {
         let _ = self.tx.send(Job::Finish(true));
+    }
+
+    /// How many people are expected at most; the voices are joined down to that number when the meeting ends.
+    pub fn limit_speakers(&self, n: usize) {
+        let _ = self.tx.send(Job::Limit(n));
     }
 
     /// Like `finish`, without learning the voice (a meeting transcribed again must not count twice).
@@ -837,6 +847,7 @@ fn worker(
     diarizer.set_me(known_voice.as_ref().map(|v| (v.vector.clone(), v.secs)));
     let mut echo = Echo::default();
     let mut repeats = Repeats::default();
+    let mut limit = 0usize;
     // In auto mode the language is looked at on every piece, among a few languages only (French and English by
     // default), and changed only when the new one clearly wins: see `LanguagePick`.
     let mut pick = LanguagePick::new(language);
@@ -848,10 +859,13 @@ fn worker(
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
     while let Ok(job) = rx.recv() {
         match job {
+            Job::Limit(n) => limit = n,
             Job::Finish(learn) => {
                 for e in echo.release(true) {
                     let _ = etx.send(e);
                 }
+                // the voices found one stretch at a time, put together over the whole meeting
+                let _ = etx.send(Event::Speakers(diarizer.consolidate(limit)));
                 // what this meeting taught about the voice of the person recording, kept for the next ones;
                 // only from a call, where the other people have their own track and cannot be taken for them
                 if learn && diarizer.remote_seen {
@@ -1327,7 +1341,7 @@ mod tests {
                 Ok(Event::Text(x)) => texts.push(x),
                 Ok(Event::Done) => break,
                 Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                Ok(Event::Ready | Event::Chunk(_) | Event::Note(_)) => {}
+                Ok(Event::Ready | Event::Chunk(_) | Event::Note(_) | Event::Speakers(_)) => {}
                 Err(_) => panic!("no answer after {:?}", start.elapsed()),
             }
         }
@@ -1385,7 +1399,7 @@ mod tests {
                     }
                     Ok(Event::Done) => break,
                     Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                    Ok(Event::Ready | Event::Chunk(_) | Event::Note(_)) => {}
+                    Ok(Event::Ready | Event::Chunk(_) | Event::Note(_) | Event::Speakers(_)) => {}
                     Err(_) => panic!("no answer"),
                 }
             }
@@ -1515,7 +1529,7 @@ mod tests {
                 Ok(Event::Text(x)) => texts.push(x),
                 Ok(Event::Done) => break,
                 Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                Ok(Event::Ready | Event::Chunk(_) | Event::Note(_)) => {}
+                Ok(Event::Ready | Event::Chunk(_) | Event::Note(_) | Event::Speakers(_)) => {}
                 Err(_) => panic!("no answer"),
             }
         }

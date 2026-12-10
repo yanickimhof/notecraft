@@ -192,6 +192,8 @@ struct Session {
     me: String,
     others: String,
     parts: Vec<String>,
+    /// Who each voice number is in the end, sent when the recording is over.
+    speaker_map: Vec<Option<usize>>,
     ready: bool,
     finishing: bool,
     started: Instant,
@@ -884,6 +886,8 @@ impl NcApp {
             &self.prefs.meeting.engine,
             self.prefs.meeting.vad,
         );
+        // the people expected on the page are the most voices there can be
+        transcriber.limit_speakers(self.meeting_participants(&target, block).len());
         let title = format!("{} {}", self.t("meeting_default_title"), now_label());
         let mut key = String::new();
         self.edit_page(&target, |b| {
@@ -945,6 +949,7 @@ impl NcApp {
             me: self.t("speaker_me").to_string(),
             others: self.t("speaker_others").to_string(),
             parts: Vec::new(),
+            speaker_map: Vec::new(),
             ready: false,
             finishing: false,
             started: Instant::now(),
@@ -1306,6 +1311,7 @@ impl NcApp {
                         s.trace.chunks.push(c);
                     }
                     Event::Note(n) => s.note(&n),
+                    Event::Speakers(m) => s.speaker_map = m,
                     Event::Done => done = true,
                     Event::Failed(e) => failed = Some(e),
                 }
@@ -1365,7 +1371,8 @@ impl NcApp {
             }
             // the two tracks were read on their own: put the lines in the order of the recording, keep once what
             // both tracks heard
-            let (lines, doubles) = notecraft_meeting::lines::tidy(std::mem::take(&mut s.parts), &s.me);
+            let (lines, doubles) =
+                notecraft_meeting::lines::tidy(std::mem::take(&mut s.parts), &s.me, &s.others, &s.speaker_map);
             s.parts = lines;
             if doubles > 0 {
                 s.note(&format!("{doubles} line(s) heard on both tracks kept once"));
@@ -1684,6 +1691,7 @@ impl NcApp {
             me: self.t("speaker_me").to_string(),
             others: self.t("speaker_others").to_string(),
             vad: self.prefs.meeting.vad,
+            speakers: self.meeting_participants(&d.target, d.block).len(),
         };
         let (dir, recordings) = (trace::meeting_dir(&d.key), d.recordings.clone());
         let progress = Arc::new(replay::Progress::default());
@@ -1749,6 +1757,20 @@ impl NcApp {
 
     /// The words given to the speech engine: the person's vocabulary, then the names found in the page above
     /// the meeting (its title, agenda, attendees).
+    /// The attendees written on the page above the meeting ("Participants: Julie, Luc, Marc").
+    fn meeting_participants(&mut self, target: &Target, block: u64) -> Vec<String> {
+        let page = self
+            .ws
+            .as_mut()
+            .and_then(|ws| {
+                NcApp::blocks_mut(ws, target).map(|b| {
+                    b.iter().take_while(|x| x.id != block).map(|x| x.text.as_str()).collect::<Vec<_>>().join("\n")
+                })
+            })
+            .unwrap_or_default();
+        notecraft_ai::pipeline::participants_in(&page)
+    }
+
     fn meeting_vocabulary(&mut self, target: &Target, block: u64) -> String {
         let page = self
             .ws

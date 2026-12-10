@@ -240,6 +240,15 @@ pub const ME_COSINE: f32 = 0.5;
 #[cfg(target_os = "macos")]
 pub const SAME_SPEAKER_COSINE: f32 = 0.5;
 
+/// Cosine similarity from which two voices of one meeting are joined when it ends (the whole meeting gives
+/// steadier voices than one stretch, so this is lower than `SAME_SPEAKER_COSINE`).
+#[cfg(target_os = "macos")]
+pub const MERGE_COSINE: f32 = 0.40;
+
+/// A voice with fewer seconds of speech than this in the whole meeting is a stray (a cough, a noise).
+#[cfg(target_os = "macos")]
+pub const STRAY_SECS: f32 = 8.0;
+
 impl Diarizer {
     /// A numberer that uses the neural speaker model when it is installed and loads, the built-in voice
     /// print otherwise.
@@ -350,6 +359,99 @@ impl Diarizer {
         }
         let _ = samples;
         MicVoice::Me
+    }
+
+    /// When the meeting ends: the voices found one stretch at a time are put together again over the whole
+    /// meeting. Returns, for each voice number given during the meeting, who it is in the end: `None` for the
+    /// person recording (a voice that sounds like theirs, on whichever track it was heard: a colleague's
+    /// microphone sending it back, say) or the new number. Voices that sound alike are joined, a voice with only
+    /// a few seconds of speech joins the nearest, and when `limit` (the number of people expected, 0 = unknown)
+    /// is smaller than what is left, the closest ones are joined until it fits. The numbers follow the order of
+    /// first appearance.
+    #[cfg(target_os = "macos")]
+    pub fn consolidate(&mut self, limit: usize) -> Vec<Option<usize>> {
+        use crate::speaker_net::cosine;
+        struct Group {
+            centre: Vec<f32>,
+            secs: f32,
+            members: Vec<usize>,
+        }
+        let mut groups: Vec<Group> = self
+            .centres
+            .iter()
+            .enumerate()
+            .map(|(i, (c, w))| Group { centre: c.clone(), secs: *w, members: vec![i] })
+            .collect();
+        let mut mine: Vec<usize> = Vec::new();
+        if let Some((me, w)) = &self.me {
+            // a voice that is the person recording's, whatever track it came from
+            if *w >= STRAY_SECS {
+                groups.retain(|g| {
+                    let is_me = cosine(me, &g.centre) >= ME_COSINE;
+                    if is_me {
+                        mine.extend(g.members.iter().copied());
+                    }
+                    !is_me
+                });
+            }
+        }
+        loop {
+            if groups.len() < 2 {
+                break;
+            }
+            let mut best: Option<(usize, usize, f32)> = None;
+            for i in 0..groups.len() {
+                for j in i + 1..groups.len() {
+                    let c = cosine(&groups[i].centre, &groups[j].centre);
+                    if best.is_none_or(|b| c > b.2) {
+                        best = Some((i, j, c));
+                    }
+                }
+            }
+            let Some((i, j, c)) = best else { break };
+            let stray = groups.iter().any(|g| g.secs < STRAY_SECS);
+            let too_many = limit > 0 && groups.len() > limit;
+            if c < MERGE_COSINE && !too_many && !stray {
+                break;
+            }
+            // a stray voice joins its own nearest voice, not the globally closest pair
+            let (i, j) = if c < MERGE_COSINE && !too_many {
+                let s = groups.iter().position(|g| g.secs < STRAY_SECS).unwrap_or(0);
+                let n = (0..groups.len())
+                    .filter(|k| *k != s)
+                    .max_by(|a, b| {
+                        cosine(&groups[s].centre, &groups[*a].centre)
+                            .total_cmp(&cosine(&groups[s].centre, &groups[*b].centre))
+                    })
+                    .unwrap_or(0);
+                (s.min(n), s.max(n))
+            } else {
+                (i, j)
+            };
+            let g = groups.remove(j);
+            let keep = &mut groups[i];
+            keep.centre = merge(&keep.centre, keep.secs, &g.centre, g.secs);
+            keep.secs += g.secs;
+            keep.members.extend(g.members);
+        }
+        // numbers in order of first appearance
+        groups.sort_by_key(|g| g.members.iter().copied().min().unwrap_or(usize::MAX));
+        let mut map: Vec<Option<usize>> = vec![None; self.centres.len()];
+        for (new, g) in groups.iter().enumerate() {
+            for m in &g.members {
+                map[*m] = Some(new);
+            }
+        }
+        for m in mine {
+            map[m] = None;
+        }
+        map
+    }
+
+    /// Without the neural model the voices keep the numbers they were given.
+    #[cfg(not(target_os = "macos"))]
+    pub fn consolidate(&mut self, _limit: usize) -> Vec<Option<usize>> {
+        (0..self.speakers.len()).map(Some).collect()
     }
 
     /// The speaker of a stretch of speech. A stretch too short to tell goes to whoever spoke last.
@@ -475,6 +577,59 @@ pub(crate) mod tests {
         d.assign(voice_print(&voice(210.0, 1.17, 1, 3.0)));
         d.assign(voice_print(&voice(115.0, 1.0, 1, 3.0)));
         assert_eq!(d.assign(None), 1, "the short interjection is put with the previous speaker");
+    }
+
+    #[cfg(target_os = "macos")]
+    fn unit(v: [f32; 4]) -> Vec<f32> {
+        let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        v.iter().map(|x| x / n).collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn voices_found_one_stretch_at_a_time_are_put_together_when_the_meeting_ends() {
+        let mut d = Diarizer {
+            centres: vec![
+                (unit([1.0, 0.0, 0.0, 0.0]), 30.0),
+                (unit([0.9, 0.4, 0.0, 0.0]), 20.0),
+                (unit([0.0, 1.0, 0.0, 0.0]), 40.0),
+                (unit([0.0, 0.9, 0.0, 0.4]), 15.0),
+                (unit([0.0, 0.5, 0.9, 0.0]), 3.0),
+            ],
+            ..Diarizer::default()
+        };
+        // two people, over-split into four voices, and a stray
+        let map = d.consolidate(0);
+        assert_eq!(map, vec![Some(0), Some(0), Some(1), Some(1), Some(1)]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_number_of_people_expected_is_a_ceiling() {
+        let mut d = Diarizer {
+            centres: vec![
+                (unit([1.0, 0.0, 0.0, 0.0]), 30.0),
+                (unit([0.0, 1.0, 0.0, 0.0]), 30.0),
+                (unit([0.0, 0.0, 1.0, 0.0]), 30.0),
+                (unit([0.0, 0.0, 0.0, 1.0]), 30.0),
+            ],
+            ..Diarizer::default()
+        };
+        let kinds = |m: &[Option<usize>]| m.iter().flatten().collect::<std::collections::BTreeSet<_>>().len();
+        assert_eq!(kinds(&d.consolidate(0)), 4, "unknown number: four different voices stay four");
+        assert_eq!(kinds(&d.consolidate(2)), 2);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_voice_of_the_person_recording_is_found_again_on_the_other_track() {
+        // case C: a colleague's microphone sends my voice back, and it was numbered like a stranger
+        let mut d = Diarizer {
+            me: Some((unit([1.0, 0.0, 0.0, 0.0]), 90.0)),
+            centres: vec![(unit([0.0, 1.0, 0.0, 0.0]), 50.0), (unit([0.9, 0.3, 0.0, 0.0]), 40.0)],
+            ..Diarizer::default()
+        };
+        assert_eq!(d.consolidate(0), vec![Some(0), None]);
     }
 
     #[test]

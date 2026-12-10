@@ -68,9 +68,6 @@ pub fn without_doubles(lines: Vec<String>, me: &str) -> (Vec<String>, usize) {
                 continue;
             }
             let (si, sj) = (speaker_of(&lines[i]), speaker_of(&lines[j]));
-            if si == sj {
-                continue; // one voice repeating itself is for the repetition filter, not for this
-            }
             let drop_i = match (si == me, sj == me) {
                 (true, false) => false,
                 (false, true) => true,
@@ -84,9 +81,72 @@ pub fn without_doubles(lines: Vec<String>, me: &str) -> (Vec<String>, usize) {
     (kept, n)
 }
 
-/// In order, and each stretch once.
-pub fn tidy(lines: Vec<String>, me: &str) -> (Vec<String>, usize) {
-    without_doubles(in_order(lines), me)
+/// Gives each voice number its final identity once the meeting is over: `map[old]` is the new number, or
+/// `None` for the person recording (`me`). Lines of other labels, and numbers outside the map, are left alone.
+pub fn apply_speakers(lines: Vec<String>, others: &str, me: &str, map: &[Option<usize>]) -> Vec<String> {
+    if map.is_empty() {
+        return lines;
+    }
+    lines
+        .into_iter()
+        .map(|line| {
+            let (tag, rest) = split_time(&line);
+            let Some((who, text)) = rest.split_once(" : ") else { return line.clone() };
+            let Some(n) = who.strip_prefix(others).and_then(|n| n.trim().parse::<usize>().ok()) else {
+                return line.clone();
+            };
+            let Some(new) = n.checked_sub(1).and_then(|i| map.get(i)) else { return line.clone() };
+            let label = match new {
+                None => me.to_string(),
+                Some(m) => format!("{others} {}", m + 1),
+            };
+            match tag {
+                Some(t) => format!("{t} {label} : {text}"),
+                None => format!("{label} : {text}"),
+            }
+        })
+        .collect()
+}
+
+/// Seconds between the starts of two lines of one voice up to which they are one turn of speech.
+pub const SAME_TURN: f32 = 20.0;
+
+/// Neighbouring lines of the same voice become one turn of speech (the start time of the first stays).
+pub fn join_turns(lines: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    for line in lines {
+        let who = speaker_of(&line).to_string();
+        let joined = match out.last_mut() {
+            Some(prev) if !who.is_empty() && speaker_of(prev) == who => {
+                let close = match (line_secs(prev), line_secs(&line)) {
+                    (Some(a), Some(b)) => b - a <= SAME_TURN,
+                    _ => false,
+                };
+                if close {
+                    if let Some((_, text)) = split_time(&line).1.split_once(" : ") {
+                        prev.push(' ');
+                        prev.push_str(text);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if !joined {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// In order, voices given their final identity, each stretch once, turns of speech joined.
+pub fn tidy(lines: Vec<String>, me: &str, others: &str, map: &[Option<usize>]) -> (Vec<String>, usize) {
+    let (lines, n) = without_doubles(apply_speakers(in_order(lines), others, me, map), me);
+    (join_turns(lines), n)
 }
 
 #[cfg(test)]
@@ -128,16 +188,39 @@ mod tests {
             "[10:01] Speaker 4 : alors on avance sur le plan de test pour jeudi",
             "[10:09] Speaker 2 : d'accord merci",
         ]);
-        let (out, n) = tidy(lines, "Me");
+        let (out, n) = tidy(lines, "Me", "Speaker", &[]);
         assert_eq!(n, 1);
         assert_eq!(out.len(), 2);
         assert!(out[0].contains("Me :"));
     }
 
     #[test]
+    fn voices_get_their_final_identity_and_my_copy_on_the_other_track_goes() {
+        // case C: voices 1 and 2 are one person, voice 4 is me heard through a colleague's microphone
+        let lines = v(&[
+            "[10:00] Me : on avance sur le plan de test pour jeudi",
+            "[10:01] Speaker 4 : on avance sur le plan de test pour jeudi",
+            "[10:05] Speaker 1 : oui d'accord pour jeudi",
+            "[10:09] Speaker 2 : et le budget sera validé vendredi",
+        ]);
+        let map = [Some(0), Some(0), Some(1), None];
+        let (out, doubles) = tidy(lines, "Me", "Speaker", &map);
+        assert_eq!(doubles, 1);
+        assert_eq!(out.len(), 2, "{out:?}");
+        assert!(out[0].starts_with("[10:00] Me :"));
+        assert!(out[1].starts_with("[10:05] Speaker 1 :") && out[1].contains("budget"), "{out:?}");
+    }
+
+    #[test]
+    fn a_far_away_line_of_the_same_voice_is_a_new_turn() {
+        let out = join_turns(v(&["[00:10] Speaker 1 : a", "[00:20] Speaker 1 : b", "[02:00] Speaker 1 : c"]));
+        assert_eq!(out, v(&["[00:10] Speaker 1 : a b", "[02:00] Speaker 1 : c"]));
+    }
+
+    #[test]
     fn two_people_saying_something_different_are_not_doubles() {
         let lines = v(&["[10:00] Me : on avance sur le plan de test", "[10:01] Speaker 2 : le budget est validé hier"]);
-        assert_eq!(tidy(lines, "Me").1, 0);
+        assert_eq!(tidy(lines, "Me", "Speaker", &[]).1, 0);
     }
 
     #[test]
@@ -146,12 +229,12 @@ mod tests {
             "[10:00] Speaker 1 : on avance sur le plan de test",
             "[10:30] Speaker 2 : on avance sur le plan de test",
         ]);
-        assert_eq!(tidy(far, "Me").1, 0);
+        assert_eq!(tidy(far, "Me", "Speaker", &[]).1, 0);
         let near = v(&[
             "[10:00] Speaker 1 : on avance sur le plan de test pour jeudi prochain",
             "[10:01] Speaker 2 : on avance sur le plan de test",
         ]);
-        let (out, n) = tidy(near, "Me");
+        let (out, n) = tidy(near, "Me", "Speaker", &[]);
         assert_eq!(n, 1);
         assert!(out[0].contains("jeudi prochain"));
     }

@@ -1203,6 +1203,56 @@ fn is_participants_line(l: &str) -> bool {
     t.starts_with("participant") || t.starts_with("attendee") || t.starts_with("present") || t.starts_with("teilnehmer")
 }
 
+/// The attendees written on a page ("Participants: Julie, Luc (à distance), Marc et Paul", or a heading
+/// followed by bullets), without the notes in brackets, each once. Empty when the page names none.
+pub fn participants_in(page: &str) -> Vec<String> {
+    fn heading(l: &str) -> bool {
+        let t = fold(l.trim().trim_start_matches(['#', '*', '-', ' ']));
+        ["participants", "participant", "attendees", "presents", "invites", "teilnehmer"]
+            .iter()
+            .any(|k| t.strip_prefix(k).is_some_and(|r| r.starts_with([':', ' ', '*']) || r.is_empty()))
+    }
+    fn names(s: &str) -> Vec<String> {
+        let mut plain = String::new();
+        let mut depth = 0u32;
+        for c in s.chars() {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth = depth.saturating_sub(1),
+                '*' => {}
+                _ if depth == 0 => plain.push(c),
+                _ => {}
+            }
+        }
+        plain
+            .replace(" et ", ",")
+            .replace(" and ", ",")
+            .replace(" und ", ",")
+            .split([',', ';', '/'])
+            .map(|n| n.trim().trim_matches('.').to_string())
+            .filter(|n| n.chars().any(char::is_alphabetic) && n.split_whitespace().count() <= 4)
+            .collect()
+    }
+    let lines: Vec<&str> = page.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if !heading(lines[i]) {
+            i += 1;
+            continue;
+        }
+        out.extend(names(lines[i].split_once(':').map_or("", |x| x.1)));
+        i += 1;
+        while i < lines.len() && lines[i].trim_start().starts_with("- ") {
+            out.extend(names(&lines[i].trim_start()[2..]));
+            i += 1;
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|n| seen.insert(fold(n)));
+    out
+}
+
 /// Keeps in the participants list only people who are speakers of the transcript or named on the page.
 /// A model that is given a list of terms to keep readily takes them for people.
 pub fn clean_participants(notes: &str, speakers: &[String], page_notes: &str) -> String {
@@ -1760,6 +1810,15 @@ mod tests {
         assert_eq!(drop_echoed_sections(notes, tpl), "## Summary\n- We ship Friday.");
         let real = "## Next meeting\n- Friday at 10";
         assert_eq!(drop_echoed_sections(real, tpl), real);
+    }
+
+    #[test]
+    fn the_attendees_are_read_from_the_page() {
+        let page = "Date: 10.12\nParticipants: Julie, Luc (à distance), Marc et Paul\nPrésentation du projet: Falcon";
+        assert_eq!(participants_in(page), vec!["Julie", "Luc", "Marc", "Paul"]);
+        let bullets = "## Participants\n- Julie (en salle)\n- Marc\n\nAgenda";
+        assert_eq!(participants_in(bullets), vec!["Julie", "Marc"]);
+        assert!(participants_in("Agenda: budget").is_empty());
     }
 
     #[test]
