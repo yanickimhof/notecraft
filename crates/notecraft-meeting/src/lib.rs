@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod chunker;
 pub mod diarize;
+pub mod lines;
 pub mod models;
 pub mod names;
 pub mod permission;

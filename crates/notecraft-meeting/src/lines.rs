@@ -1,0 +1,158 @@
+//! The lines of a transcript put in the order of the recording, and cleaned of what two tracks heard twice.
+//!
+//! Lines arrive in the order the two tracks were transcribed, not in the order things were said: the
+//! microphone lines are held back to check for echo, and each track is read on its own. At the end of the
+//! meeting (and after "transcribe again") the lines are sorted by their time tag, and a stretch heard on both
+//! tracks (a colleague's microphone repeating a voice, a room speaker playing the call) is kept once.
+
+use crate::transcribe::{echo_words, split_time};
+
+/// Two copies of the same words are looked for within this many seconds.
+pub const DOUBLE_WINDOW: f32 = 2.0;
+/// Share of the shorter line's words found in the other line from which they are the same stretch.
+pub const DOUBLE_SHARE: f32 = 0.6;
+
+/// Seconds into the recording of a line ("[12:31]" or "[1:12:31]"); `None` for a line without a time tag.
+pub fn line_secs(line: &str) -> Option<f32> {
+    let tag = split_time(line).0?;
+    let inner = tag.trim_start_matches('[').trim_end_matches(']');
+    let mut secs = 0u32;
+    for p in inner.split(':') {
+        secs = secs * 60 + p.parse::<u32>().ok()?;
+    }
+    Some(secs as f32)
+}
+
+/// The lines in the order of the recording. A line without a time tag stays after the line before it.
+pub fn in_order(lines: Vec<String>) -> Vec<String> {
+    let mut at = 0f32;
+    let mut keyed: Vec<(f32, usize, String)> = Vec::with_capacity(lines.len());
+    for (i, l) in lines.into_iter().enumerate() {
+        if let Some(s) = line_secs(&l) {
+            at = s;
+        }
+        keyed.push((at, i, l));
+    }
+    keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    keyed.into_iter().map(|k| k.2).collect()
+}
+
+fn speaker_of(line: &str) -> &str {
+    split_time(line).1.split_once(" : ").map_or("", |x| x.0.trim())
+}
+
+/// Whether two lines say the same thing: at least `DOUBLE_SHARE` of the shorter one's words are in the other.
+fn same_words(a: &str, b: &str) -> bool {
+    let (wa, wb) = (echo_words(split_time(a).1), echo_words(split_time(b).1));
+    let (short, long) = if wa.len() <= wb.len() { (&wa, &wb) } else { (&wb, &wa) };
+    if short.len() < 3 {
+        return false;
+    }
+    let found = short.iter().filter(|w| long.contains(w)).count();
+    found as f32 / short.len() as f32 >= DOUBLE_SHARE
+}
+
+/// Keeps one version of a stretch heard on two tracks. The person recording (`me`) wins, then the longer
+/// text. `lines` must be in order. Returns the lines and how many were dropped.
+pub fn without_doubles(lines: Vec<String>, me: &str) -> (Vec<String>, usize) {
+    let times: Vec<Option<f32>> = lines.iter().map(|l| line_secs(l)).collect();
+    let mut gone = vec![false; lines.len()];
+    for j in 1..lines.len() {
+        let Some(tj) = times[j] else { continue };
+        for i in (0..j).rev() {
+            let Some(ti) = times[i] else { continue };
+            if tj - ti > DOUBLE_WINDOW {
+                break;
+            }
+            if gone[i] || gone[j] || !same_words(&lines[i], &lines[j]) {
+                continue;
+            }
+            let (si, sj) = (speaker_of(&lines[i]), speaker_of(&lines[j]));
+            if si == sj {
+                continue; // one voice repeating itself is for the repetition filter, not for this
+            }
+            let drop_i = match (si == me, sj == me) {
+                (true, false) => false,
+                (false, true) => true,
+                _ => echo_words(split_time(&lines[i]).1).len() < echo_words(split_time(&lines[j]).1).len(),
+            };
+            gone[if drop_i { i } else { j }] = true;
+        }
+    }
+    let n = gone.iter().filter(|g| **g).count();
+    let kept = lines.into_iter().zip(gone).filter(|(_, g)| !g).map(|(l, _)| l).collect();
+    (kept, n)
+}
+
+/// In order, and each stretch once.
+pub fn tidy(lines: Vec<String>, me: &str) -> (Vec<String>, usize) {
+    without_doubles(in_order(lines), me)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn times_are_read_in_minutes_and_in_hours() {
+        assert_eq!(line_secs("[12:31] Me : hi"), Some(751.0));
+        assert_eq!(line_secs("[1:02:03] Me : hi"), Some(3723.0));
+        assert_eq!(line_secs("no tag"), None);
+    }
+
+    #[test]
+    fn lines_come_out_in_the_order_of_the_recording() {
+        let out = in_order(v(&[
+            "[46:02] Speaker 1 : last",
+            "[11:51] Me : early",
+            "continued without a tag",
+            "[00:28] Speaker 2 : b",
+            "[00:24] Me : a",
+        ]));
+        let times: Vec<f32> = out.iter().filter_map(|l| line_secs(l)).collect();
+        assert!(times.windows(2).all(|w| w[0] <= w[1]), "{out:?}");
+        // the line without a tag stays after the one it followed
+        let i = out.iter().position(|l| l.starts_with("[11:51]")).unwrap();
+        assert_eq!(out[i + 1], "continued without a tag");
+    }
+
+    #[test]
+    fn the_same_voice_heard_on_both_tracks_is_kept_once_and_mine_wins() {
+        // case C: my voice on my microphone, and again 300 ms later through a colleague's microphone
+        let lines = v(&[
+            "[10:00] Me : alors on avance sur le plan de test pour jeudi",
+            "[10:01] Speaker 4 : alors on avance sur le plan de test pour jeudi",
+            "[10:09] Speaker 2 : d'accord merci",
+        ]);
+        let (out, n) = tidy(lines, "Me");
+        assert_eq!(n, 1);
+        assert_eq!(out.len(), 2);
+        assert!(out[0].contains("Me :"));
+    }
+
+    #[test]
+    fn two_people_saying_something_different_are_not_doubles() {
+        let lines = v(&["[10:00] Me : on avance sur le plan de test", "[10:01] Speaker 2 : le budget est validé hier"]);
+        assert_eq!(tidy(lines, "Me").1, 0);
+    }
+
+    #[test]
+    fn far_apart_lines_are_not_doubles_and_the_longer_text_wins_between_others() {
+        let far = v(&[
+            "[10:00] Speaker 1 : on avance sur le plan de test",
+            "[10:30] Speaker 2 : on avance sur le plan de test",
+        ]);
+        assert_eq!(tidy(far, "Me").1, 0);
+        let near = v(&[
+            "[10:00] Speaker 1 : on avance sur le plan de test pour jeudi prochain",
+            "[10:01] Speaker 2 : on avance sur le plan de test",
+        ]);
+        let (out, n) = tidy(near, "Me");
+        assert_eq!(n, 1);
+        assert!(out[0].contains("jeudi prochain"));
+    }
+}

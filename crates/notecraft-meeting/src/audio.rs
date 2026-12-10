@@ -301,8 +301,16 @@ impl Recorder {
 /// Takes from both tracks the part they have both reached, unless one stalls for over a second.
 fn take_aligned(mic: &Track, system: &Track) -> (Vec<f32>, Vec<f32>) {
     let (a, b) = (mic.len(), system.len());
-    let n = if a.abs_diff(b) > crate::SAMPLE_RATE { a.max(b) } else { a.min(b) };
-    (mic.take(Some(n)), system.take(Some(n)))
+    let stalled = a.abs_diff(b) > crate::SAMPLE_RATE;
+    let n = if stalled { a.max(b) } else { a.min(b) };
+    let (mut m, mut s) = (mic.take(Some(n)), system.take(Some(n)));
+    if stalled {
+        // a track that stopped delivering (macOS sends no system audio while nothing plays) is filled with
+        // silence, so both tracks keep the same clock and their lines can be put in order
+        m.resize(n, 0.0);
+        s.resize(n, 0.0);
+    }
+    (m, s)
 }
 
 fn mix(mut a: Vec<f32>, b: Vec<f32>) -> Vec<f32> {
@@ -351,6 +359,21 @@ mod tests {
         let (mic, sys) = (track(vec![0.1; 16_000 * 5]), track(vec![0.9; 16_000]));
         let (m, s) = take_aligned(&mic, &sys);
         assert_eq!((m.len(), s.len()), (80_000, 16_000));
+    }
+
+    #[test]
+    fn a_stalled_track_is_filled_with_silence_so_both_clocks_stay_together() {
+        let (mic, sys) = (Track::default(), Track::default());
+        mic.samples.lock().unwrap().extend(vec![0.1; crate::SAMPLE_RATE * 5]);
+        sys.samples.lock().unwrap().extend(vec![0.1; crate::SAMPLE_RATE]);
+        let (m, s) = take_aligned(&mic, &sys);
+        assert_eq!((m.len(), s.len()), (crate::SAMPLE_RATE * 5, crate::SAMPLE_RATE * 5));
+        // a small gap is left alone: the shorter track is waited for
+        mic.samples.lock().unwrap().extend(vec![0.1; crate::SAMPLE_RATE * 2]);
+        sys.samples.lock().unwrap().extend(vec![0.1; crate::SAMPLE_RATE * 2 - 100]);
+        let (m, s) = take_aligned(&mic, &sys);
+        assert_eq!(m.len(), s.len());
+        assert!(m.len() < crate::SAMPLE_RATE * 2);
     }
 
     #[test]

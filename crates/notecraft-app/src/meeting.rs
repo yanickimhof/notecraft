@@ -1172,6 +1172,19 @@ impl NcApp {
         });
     }
 
+    /// Writes the transcript lines again in the order given (one paragraph per line).
+    fn rewrite_transcript(&mut self, target: &Target, block: u64, lines: &[String]) {
+        let lines = lines.to_vec();
+        self.edit_page(target, |b| {
+            let Some(i) = b.iter().position(|x| x.id == block) else { return };
+            let Some(j) = locate(b, i).transcript else { return };
+            let depth = b[j].depth;
+            let end = blocks::subtree_end(b, j);
+            let fresh: Vec<Block> = lines.iter().map(|t| Block::paragraph(t.clone()).with_depth(depth + 1)).collect();
+            b.splice(j + 1..end, fresh);
+        });
+    }
+
     fn close_transcript(&mut self, target: &Target, block: u64) {
         self.edit_page(target, |b| {
             if let Some(i) = b.iter().position(|x| x.id == block) {
@@ -1350,6 +1363,15 @@ impl NcApp {
                 self.meeting.error = Some(self.t("meeting_nothing_heard").into());
                 return;
             }
+            // the two tracks were read on their own: put the lines in the order of the recording, keep once what
+            // both tracks heard
+            let (lines, doubles) = notecraft_meeting::lines::tidy(std::mem::take(&mut s.parts), &s.me);
+            s.parts = lines;
+            if doubles > 0 {
+                s.note(&format!("{doubles} line(s) heard on both tracks kept once"));
+            }
+            s.save_trace();
+            self.rewrite_transcript(&s.target, s.block, &s.parts);
             self.close_transcript(&s.target, s.block);
             if self.prefs.meeting.auto_notes && self.prefs.meeting.notes_ai {
                 self.start_notes(s.target, s.block, s.parts.join("\n\n"), None);

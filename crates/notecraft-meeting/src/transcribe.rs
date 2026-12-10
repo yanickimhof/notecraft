@@ -231,7 +231,7 @@ fn mic_runs_timed(
 }
 
 /// The words of a line worth comparing (three letters or more, lower case).
-fn echo_words(text: &str) -> Vec<String> {
+pub(crate) fn echo_words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 3).map(str::to_lowercase).collect()
 }
 

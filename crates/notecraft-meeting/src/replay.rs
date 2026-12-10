@@ -156,6 +156,14 @@ pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress
             Err(_) => return Err("the transcription stopped unexpectedly".into()),
         }
     }
+    let (lines, doubles) = crate::lines::tidy(std::mem::take(&mut out.lines), &opts.me);
+    out.lines = lines;
+    if doubles > 0 {
+        out.trace.events.push(crate::trace::EventTrace {
+            at: done_samples,
+            what: format!("{doubles} line(s) heard on both tracks kept once"),
+        });
+    }
     out.trace.seconds = started.elapsed().as_secs();
     out.trace.audio = vec![format!("{n}-*.wav")];
     Ok(out)
