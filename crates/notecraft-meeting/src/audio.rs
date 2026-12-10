@@ -355,10 +355,12 @@ mod tests {
         assert_eq!((m.len(), s.len()), (48_000, 48_000));
         assert!(m.iter().all(|x| *x == 0.1) && s.iter().all(|x| *x == 0.9), "never mixed");
         assert_eq!((mic.len(), sys.len()), (0, 500));
-        // one stalled for more than a second: the other one is not held back
+        // one stalled for more than a second: the other one is not held back, and the stalled one is filled
+        // with silence so both tracks keep the same clock
         let (mic, sys) = (track(vec![0.1; 16_000 * 5]), track(vec![0.9; 16_000]));
         let (m, s) = take_aligned(&mic, &sys);
-        assert_eq!((m.len(), s.len()), (80_000, 16_000));
+        assert_eq!((m.len(), s.len()), (80_000, 80_000));
+        assert!(s[..16_000].iter().all(|x| *x == 0.9) && s[16_000..].iter().all(|x| *x == 0.0));
     }
 
     #[test]
