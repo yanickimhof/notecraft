@@ -89,6 +89,9 @@ pub struct Workspace {
     pub warnings: Vec<String>,
     /// Size and time of every workspace file as this process last saw or wrote it.
     stamps: HashMap<PathBuf, FileStamp>,
+    /// Fingerprint of the text of each file as this process last wrote it: a sync tool that only touches the
+    /// file afterwards leaves the same text, which is not a change.
+    written: HashMap<PathBuf, u64>,
     /// The SQLite index file, in the app's data folder (never in the notes folder).
     pub index_file: PathBuf,
     /// Two versions of one document waiting for the person to choose.
@@ -182,6 +185,7 @@ impl Workspace {
             index,
             warnings,
             stamps: HashMap::new(),
+            written: HashMap::new(),
             index_file,
             conflicts,
             vault_pass: None,

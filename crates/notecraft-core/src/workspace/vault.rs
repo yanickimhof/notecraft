@@ -121,15 +121,18 @@ impl Workspace {
     pub fn real_external_changes(&mut self) -> Vec<PathBuf> {
         let mut real = Vec::new();
         for path in self.external_changes() {
-            let same = path.exists()
-                && self.doc_for_path(&path).is_some_and(|doc| {
-                    let mine = match &doc {
-                        DocId::Page(id) => self.pages.get(id).filter(|p| !p.meta.encrypted).map(|p| p.render()),
-                        DocId::Row(db, r) => self.dbs.get(db).and_then(|d| d.rows.get(r)).map(|r| r.render()),
-                        DocId::Database(_) => None,
-                    };
-                    matches!((mine, fs::read_to_string(&path)), (Some(Ok(a)), Ok(b)) if a == b)
-                });
+            let untouched =
+                fs::read_to_string(&path).is_ok_and(|t| self.written.get(&path) == Some(&text_fingerprint(&t)));
+            let same = untouched
+                || path.exists()
+                    && self.doc_for_path(&path).is_some_and(|doc| {
+                        let mine = match &doc {
+                            DocId::Page(id) => self.pages.get(id).filter(|p| !p.meta.encrypted).map(|p| p.render()),
+                            DocId::Row(db, r) => self.dbs.get(db).and_then(|d| d.rows.get(r)).map(|r| r.render()),
+                            DocId::Database(_) => None,
+                        };
+                        matches!((mine, fs::read_to_string(&path)), (Some(Ok(a)), Ok(b)) if a == b)
+                    });
             if same {
                 self.remember_stamp(&path);
             } else {
@@ -260,6 +263,14 @@ impl Workspace {
         if let Some(s) = FileStamp::of(path) {
             self.stamps.insert(path.to_path_buf(), s);
         }
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                self.written.insert(path.to_path_buf(), text_fingerprint(&text));
+            }
+            Err(_) => {
+                self.written.remove(path);
+            }
+        }
     }
 
     pub(crate) fn forget_stamp(&mut self, path: &Path) {
@@ -357,4 +368,12 @@ impl Workspace {
             let _ = self.index.remove(&doc.key());
         }
     }
+}
+
+/// A short fingerprint of a file's text, to tell a rewrite from a mere touch.
+fn text_fingerprint(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
 }
