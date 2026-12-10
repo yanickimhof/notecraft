@@ -1049,6 +1049,7 @@ impl NcApp {
 
     fn start_notes(&mut self, target: Target, block: u64, transcript: String, chosen: Option<Engine>) {
         let prefs = self.prefs.meeting.clone();
+        let transcript = notecraft_meeting::lines::meeting_only(&transcript);
         let page_notes = self
             .ws
             .as_mut()
@@ -1393,7 +1394,12 @@ impl NcApp {
             // both tracks heard
             let (lines, doubles) =
                 notecraft_meeting::lines::tidy(std::mem::take(&mut s.parts), &s.me, &s.others, &s.speaker_map);
+            // what the recording captured after the goodbyes (or before the start) stays in the transcript, marked
+            let (lines, outside) = notecraft_meeting::lines::mark_outside(lines);
             s.parts = lines;
+            if outside > 0 {
+                s.note(&format!("{outside} line(s) outside the meeting marked and kept out of the notes"));
+            }
             if doubles > 0 {
                 s.note(&format!("{doubles} line(s) heard on both tracks kept once"));
             }

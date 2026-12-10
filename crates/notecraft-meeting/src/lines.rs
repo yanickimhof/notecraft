@@ -149,6 +149,116 @@ pub fn tidy(lines: Vec<String>, me: &str, others: &str, map: &[Option<usize>]) -
     (join_turns(lines), n)
 }
 
+/// What marks a line as said outside the meeting: kept in the transcript, left out of the notes.
+pub const OUTSIDE: &str = "(hors réunion)";
+/// After a goodbye, a silence of this many seconds ends the meeting: what follows is something else.
+pub const END_GAP: f32 = 120.0;
+/// A few lines followed by a silence of this many seconds, at the start, are not the meeting yet.
+pub const START_GAP: f32 = 240.0;
+
+const CLOSINGS: &[&str] = &[
+    "au revoir",
+    "bonne journee",
+    "bonne fin de journee",
+    "bonne soiree",
+    "a bientot",
+    "a la prochaine",
+    "bon week-end",
+    "bon weekend",
+    "merci a tous",
+    "merci tout le monde",
+    "goodbye",
+    "see you",
+    "thanks everyone",
+    "thank you all",
+    "thank you everyone",
+    "have a good day",
+    "have a nice day",
+    "talk soon",
+    "bye",
+    "ciao",
+    "auf wiedersehen",
+    "bis bald",
+];
+
+fn is_closing(line: &str) -> bool {
+    let text: String = split_time(line)
+        .1
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'à' | 'â' => 'a',
+            'î' | 'ï' => 'i',
+            'ô' => 'o',
+            'ù' | 'û' => 'u',
+            c if c.is_alphanumeric() || c == '-' => c,
+            _ => ' ',
+        })
+        .collect();
+    let padded = format!(" {} ", text.split_whitespace().collect::<Vec<_>>().join(" "));
+    CLOSINGS.iter().any(|c| padded.contains(&format!(" {c} ")))
+}
+
+/// Puts the mark `OUTSIDE` in a line, after its time and its speaker.
+fn mark(line: &str) -> String {
+    let (tag, rest) = split_time(line);
+    let rest = rest.trim_start();
+    let body = match rest.split_once(" : ") {
+        Some((who, text)) if who.split_whitespace().count() <= 4 => format!("{who} : {OUTSIDE} {text}"),
+        _ => format!("{OUTSIDE} {rest}"),
+    };
+    match tag {
+        Some(t) => format!("{t} {body}"),
+        None => body,
+    }
+}
+
+/// Marks what is not the meeting: the lines after a goodbye and a long silence (the recording went on
+/// capturing something else), and a few lines at the start followed by a long silence (the meeting had not
+/// begun). `lines` must be in order. Returns the lines and how many were marked.
+pub fn mark_outside(lines: Vec<String>) -> (Vec<String>, usize) {
+    let times: Vec<Option<f32>> = lines.iter().map(|l| line_secs(l)).collect();
+    let timed: Vec<usize> = (0..lines.len()).filter(|i| times[*i].is_some()).collect();
+    let (Some(&first), Some(&last)) = (timed.first(), timed.last()) else { return (lines, 0) };
+    let (t0, t1) = (times[first].unwrap_or(0.0), times[last].unwrap_or(0.0));
+    let span = (t1 - t0).max(1.0);
+    let mut outside = vec![false; lines.len()];
+    // the end: the first goodbye in the second half of the recording that is followed by a long silence
+    for w in timed.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (ta, tb) = (times[a].unwrap_or(0.0), times[b].unwrap_or(0.0));
+        if tb - ta >= END_GAP && ta - t0 >= span * 0.5 && is_closing(&lines[a]) {
+            for o in outside.iter_mut().skip(b) {
+                *o = true;
+            }
+            break;
+        }
+    }
+    // the start: at most three lines, then a long silence, in the first third
+    for (k, w) in timed.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let (ta, tb) = (times[a].unwrap_or(0.0), times[b].unwrap_or(0.0));
+        if k >= 3 || ta - t0 > span / 3.0 {
+            break;
+        }
+        if tb - ta >= START_GAP {
+            for o in outside.iter_mut().take(b) {
+                *o = true;
+            }
+            break;
+        }
+    }
+    let n = outside.iter().filter(|o| **o).count();
+    let out = lines.into_iter().zip(outside).map(|(l, o)| if o { mark(&l) } else { l }).collect();
+    (out, n)
+}
+
+/// The text without the lines marked `OUTSIDE`: what the notes are written from.
+pub fn meeting_only(transcript: &str) -> String {
+    transcript.lines().filter(|l| !l.contains(OUTSIDE)).collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,5 +347,49 @@ mod tests {
         let (out, n) = tidy(near, "Me", "Speaker", &[]);
         assert_eq!(n, 1);
         assert!(out[0].contains("jeudi prochain"));
+    }
+    #[test]
+    fn what_comes_after_the_goodbyes_and_a_long_silence_is_not_the_meeting() {
+        let lines: Vec<String> = [
+            "[00:10] Me : bonjour",
+            "[03:00] Speaker 1 : on commence",
+            "[06:00] Me : premier point",
+            "[09:00] Speaker 1 : deuxième point",
+            "[20:00] Speaker 1 : on passe au budget",
+            "[47:50] Speaker 2 : merci à tous, bonne journée",
+            "[47:58] Me : au revoir",
+            "[57:32] Speaker 3 : tu as vu le match hier",
+            "[1:00:37] Speaker 3 : oui",
+        ]
+        .map(String::from)
+        .to_vec();
+        let (out, n) = mark_outside(lines.clone());
+        assert_eq!(n, 2);
+        assert!(out[7].contains("Speaker 3 : (hors réunion) tu as vu"), "{}", out[7]);
+        assert!(!out[6].contains(OUTSIDE));
+        let text = meeting_only(&out.join("\n"));
+        assert!(text.contains("au revoir") && !text.contains("match"));
+        // a goodbye in the middle, with people talking on within two minutes, ends nothing
+        let mut mid = lines.clone();
+        mid[7] = "[48:30] Speaker 3 : une dernière chose sur le budget".into();
+        mid[8] = "[50:10] Speaker 3 : voilà".into();
+        assert_eq!(mark_outside(mid).1, 0);
+    }
+
+    #[test]
+    fn a_few_lines_then_a_long_silence_at_the_start_are_not_the_meeting_yet() {
+        let lines: Vec<String> = [
+            "[00:05] Me : tu m'entends",
+            "[00:09] Speaker 1 : oui",
+            "[06:30] Speaker 1 : bon on commence",
+            "[20:00] Me : le budget",
+            "[40:00] Speaker 1 : ok",
+            "[60:00] Me : fin",
+        ]
+        .map(String::from)
+        .to_vec();
+        let (out, n) = mark_outside(lines);
+        assert_eq!(n, 2);
+        assert!(out[0].contains(OUTSIDE) && out[1].contains(OUTSIDE) && !out[2].contains(OUTSIDE));
     }
 }
