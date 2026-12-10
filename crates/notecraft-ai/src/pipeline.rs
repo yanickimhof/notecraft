@@ -280,7 +280,13 @@ fn all_glossary(req: &NotesRequest) -> String {
             g.push('\n');
         }
         g.push_str("Names and terms spelled this way: ");
-        g.push_str(&v.split(['\n', ',']).map(str::trim).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "));
+        g.push_str(
+            &v.split(['\n', ','])
+                .map(|t| t.split('=').next().unwrap_or("").trim())
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
     }
     g
 }

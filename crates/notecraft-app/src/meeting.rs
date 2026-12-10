@@ -64,7 +64,7 @@ pub struct MeetingPrefs {
 }
 
 /// Current version of the meeting settings.
-const PREFS_REV: u32 = 2;
+const PREFS_REV: u32 = 3;
 
 impl MeetingPrefs {
     /// Brings settings saved by an older version up to date: from 0.8.0, meetings record the microphone and

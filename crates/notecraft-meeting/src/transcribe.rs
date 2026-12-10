@@ -488,15 +488,82 @@ pub fn correct_vocabulary(text: &str, terms: &[String]) -> (String, usize) {
 const MAX_PROMPT_CHARS: usize = 500;
 
 /// The words the person typed (separated by commas, semicolons or lines), cleaned and without duplicates.
+/// A line "Term = variant / variant" holds a term and the ways it is wrongly heard: only the term is a word.
 pub fn vocabulary_terms(raw: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for t in raw.split([',', ';', '\n']) {
+        let t = t.split('=').next().unwrap_or("");
         let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
         if !t.is_empty() && !out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
             out.push(t);
         }
     }
     out
+}
+
+/// What a recognition engine keeps writing for a word of the domain: replaced whole, whatever the case.
+/// Words that are also ordinary words (Chine, Sion) are left out on purpose: the person can add them.
+pub const DEFAULT_ALIASES: &[(&str, &[&str])] = &[];
+
+/// The terms and their wrong spellings: the lines "Term = variant / variant" of the vocabulary, plus
+/// `DEFAULT_ALIASES` for the terms that are in the vocabulary.
+pub fn vocabulary_aliases(raw: &str) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in raw.lines() {
+        let Some((term, variants)) = line.split_once('=') else { continue };
+        let term = term.split_whitespace().collect::<Vec<_>>().join(" ");
+        let variants: Vec<String> = variants
+            .split(['/', ';'])
+            .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|v| !v.is_empty())
+            .collect();
+        if !term.is_empty() && !variants.is_empty() {
+            out.push((term, variants));
+        }
+    }
+    let terms = vocabulary_terms(raw);
+    for (term, variants) in DEFAULT_ALIASES {
+        if terms.iter().any(|t| t.eq_ignore_ascii_case(term)) && !out.iter().any(|(t, _)| t.eq_ignore_ascii_case(term))
+        {
+            out.push((term.to_string(), variants.iter().map(|v| v.to_string()).collect()));
+        }
+    }
+    out
+}
+
+/// Replaces every known wrong spelling by its term (whole words, any case). Returns the text and how many.
+pub fn correct_aliases(text: &str, aliases: &[(String, Vec<String>)]) -> (String, usize) {
+    let mut words: Vec<String> = text.split_whitespace().map(str::to_string).collect();
+    let mut flat: Vec<(&str, Vec<String>)> = Vec::new();
+    for (term, variants) in aliases {
+        for v in variants {
+            flat.push((term, v.split_whitespace().map(plain).collect()));
+        }
+    }
+    flat.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
+    let mut fixed = 0;
+    let mut i = 0;
+    while i < words.len() {
+        for (term, v) in &flat {
+            let n = v.len();
+            if n == 0 || i + n > words.len() {
+                continue;
+            }
+            if words[i..i + n].iter().map(|w| plain(w)).eq(v.iter().cloned()) {
+                let window = words[i..i + n].join(" ");
+                let lead: String = window.chars().take_while(|c| !c.is_alphanumeric()).collect();
+                let trail: String = {
+                    let t: Vec<char> = window.chars().rev().take_while(|c| !c.is_alphanumeric()).collect();
+                    t.into_iter().rev().collect()
+                };
+                words.splice(i..i + n, [format!("{lead}{term}{trail}")]);
+                fixed += 1;
+                break;
+            }
+        }
+        i += 1;
+    }
+    (words.join(" "), fixed)
 }
 
 /// The hint handed to Whisper before the audio: the person's words, in order, cut at a whole word
@@ -856,6 +923,7 @@ fn worker(
     let mut parakeet_failed = false;
     let prompt = vocabulary_prompt(vocabulary);
     let terms = vocabulary_terms(vocabulary);
+    let aliases = vocabulary_aliases(vocabulary);
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
     while let Ok(job) = rx.recv() {
         match job {
@@ -1052,9 +1120,10 @@ fn worker(
                 // the person's words, put right for both engines
                 if !terms.is_empty() {
                     for seg in segments.iter_mut() {
-                        let (fixed, n) = correct_vocabulary(&seg.0, &terms);
+                        let (fixed, n) = correct_aliases(&seg.0, &aliases);
+                        let (fixed, m) = correct_vocabulary(&fixed, &terms);
                         seg.0 = fixed;
-                        info.corrected += n;
+                        info.corrected += n + m;
                     }
                     if info.corrected > 0 {
                         text = segments.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(" ");
@@ -1554,5 +1623,20 @@ mod tests {
         assert!(!is_noise(
             "On a décidé de lancer la version en janvier, puis de préparer la démonstration pour le client."
         ));
+    }
+    #[test]
+    fn known_wrong_spellings_are_put_right_and_ordinary_words_are_left_alone() {
+        let vocab = "Acme = CIPA / SIPA\nCRM = B2J\nJira = girafe\nPortugal = cas action\nVega\nOrion = Orian / Oryon";
+        assert_eq!(vocabulary_terms(vocab), vec!["Acme", "CRM", "Jira", "Portugal", "Vega", "Orion"]);
+        let a = vocabulary_aliases(vocab);
+        let (t, n) = correct_aliases("Chez CIPA, le projet B2J passe par girafe et le cas action.", &a);
+        assert_eq!(t, "Chez Acme, le projet CRM passe par Jira et le Portugal.");
+        assert_eq!(n, 4);
+        // no spelling is replaced unless the person wrote it
+        let (t, _) = correct_aliases("la CIPA", &vocabulary_aliases("Jira"));
+        assert_eq!(t, "la CIPA");
+        // the person's own variants
+        let (t, _) = correct_aliases("à Orian on parle de oryon", &a);
+        assert_eq!(t, "à Orion on parle de Orion");
     }
 }
