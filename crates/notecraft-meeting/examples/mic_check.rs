@@ -1,9 +1,15 @@
 //! Manual check: which source is used and does it deliver sound?
 //! Usage: mic_check [microphone name] [mic|system|both]
-use cpal::traits::HostTrait;
-use notecraft_meeting::{Recorder, Source};
-
+#[cfg(not(target_os = "macos"))]
 fn main() {
+    eprintln!("mic_check records through the macOS audio system only");
+}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    use cpal::traits::HostTrait;
+    use notecraft_meeting::{Recorder, Source};
+
     let (list, default) = notecraft_meeting::input_devices();
     for d in &list {
         println!("input device: {d}");

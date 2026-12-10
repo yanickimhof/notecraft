@@ -36,6 +36,10 @@ winit = { version = "0.30", default-features = false }
 tray-icon = { version = "0.21", default-features = false }
 objc2-foundation = { version = "0.2", features = ["NSProcessInfo", "NSString"] }
 
+[target.'cfg(windows)'.dependencies]
+sys-locale = "0.3"
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }
+
 [dev-dependencies]
 egui_kittest = "0.37"
 tempfile.workspace = true

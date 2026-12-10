@@ -85,8 +85,7 @@ pub fn models_dir() -> PathBuf {
 }
 
 pub(crate) fn app_data() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join("Library/Application Support/NoteCraft")
+    notecraft_net::dirs::data_dir()
 }
 
 fn agent() -> ureq::Agent {

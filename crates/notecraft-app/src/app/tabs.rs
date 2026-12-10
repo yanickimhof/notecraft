@@ -230,14 +230,14 @@ impl NcApp {
                         close = Some(i);
                     }
                     let x = widgets::subtle_button(ui, RichText::new("×").size(13.0).color(pal.text_faint), &pal)
-                        .on_hover_text(format!("{}  ⌘W", self.t("close_tab")));
+                        .on_hover_text(format!("{}  {}", self.t("close_tab"), crate::platform::text("⌘W")));
                     if x.clicked() {
                         close = Some(i);
                     }
                     ui.add_space(4.0);
                 }
                 let plus = widgets::subtle_button(ui, RichText::new("+").size(15.0).color(pal.text_secondary), &pal)
-                    .on_hover_text(format!("{}  ⌘T", self.t("new_tab")));
+                    .on_hover_text(format!("{}  {}", self.t("new_tab"), crate::platform::text("⌘T")));
                 widgets::a11y(&plus, self.t("new_tab"));
                 if plus.clicked() {
                     add = true;

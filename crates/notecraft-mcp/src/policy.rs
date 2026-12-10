@@ -132,13 +132,19 @@ impl Policy {
                 return Ok(canon);
             }
         }
-        let home = std::env::var_os("HOME").map(PathBuf::from).and_then(|h| h.canonicalize().ok());
+        if cfg!(windows) && std::env::temp_dir().canonicalize().is_ok_and(|tmp| canon.starts_with(tmp)) {
+            return Ok(canon);
+        }
+        let home = std::env::home_dir().and_then(|h| h.canonicalize().ok());
         let Some(home) = home else { return Err(deny("no home folder to check against")) };
         let Ok(rel) = canon.strip_prefix(&home) else { return Err(deny("outside your home folder")) };
         let mut parts = rel.components();
         if let Some(Component::Normal(first)) = parts.clone().next() {
             if first == "Library" {
                 return Err(deny("the Library folder holds keys, cookies and application data"));
+            }
+            if first.eq_ignore_ascii_case("AppData") {
+                return Err(deny("the AppData folder holds keys, cookies and application data"));
             }
         }
         if rel.components().any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.'))) {

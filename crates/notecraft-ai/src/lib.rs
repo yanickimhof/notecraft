@@ -350,6 +350,31 @@ pub fn complete_with_retry_progress(
 
 /// Whether something listens on the Ollama port on every network interface (not only on this Mac).
 /// `None` when it cannot be told (no `lsof`, nothing listening).
+#[cfg(windows)]
+pub fn ollama_listens_on_network() -> Option<bool> {
+    let out = std::process::Command::new("netstat").args(["-ano", "-p", "TCP"]).output().ok()?;
+    listening_everywhere(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// From `netstat -ano`: a listening socket has no remote address (`0.0.0.0:0`). The state column is
+/// translated by Windows, so it is not read.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn listening_everywhere(netstat: &str) -> Option<bool> {
+    let local: Vec<&str> = netstat
+        .lines()
+        .filter_map(|l| {
+            let mut cols = l.split_whitespace();
+            let (_, local, remote) = (cols.next()?, cols.next()?, cols.next()?);
+            (local.ends_with(":11434") && matches!(remote, "0.0.0.0:0" | "[::]:0")).then_some(local)
+        })
+        .collect();
+    if local.is_empty() {
+        return None;
+    }
+    Some(local.iter().any(|a| a.starts_with("0.0.0.0") || a.starts_with("[::]")))
+}
+
+#[cfg(not(windows))]
 pub fn ollama_listens_on_network() -> Option<bool> {
     let out =
         std::process::Command::new("/usr/sbin/lsof").args(["-nP", "-iTCP:11434", "-sTCP:LISTEN"]).output().ok()?;
@@ -361,9 +386,18 @@ pub fn ollama_listens_on_network() -> Option<bool> {
     Some(names.iter().any(|n| n.starts_with('*') || n.starts_with("0.0.0.0") || n.starts_with("[::]")))
 }
 
+/// The folder of the Windows installation of Ollama, when it is there.
+pub fn windows_ollama() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs").join("Ollama");
+    dir.join("ollama.exe").is_file().then_some(dir)
+}
+
 /// Whether the Ollama app or command line tool is installed on this Mac (it may not be running).
 pub fn ollama_installed() -> bool {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    if cfg!(windows) {
+        return windows_ollama().is_some();
+    }
+    let home = std::env::home_dir().unwrap_or_default();
     [
         std::path::PathBuf::from("/Applications/Ollama.app"),
         home.join("Applications/Ollama.app"),
@@ -1267,6 +1301,16 @@ mod tests {
 
 #[cfg(test)]
 mod cut_tests {
+    #[test]
+    fn netstat_tells_whether_the_model_server_is_open_to_the_network() {
+        let open = "  TCP    0.0.0.0:11434          0.0.0.0:0              LISTENING       42";
+        let closed = "  TCP    127.0.0.1:11434        0.0.0.0:0              LISTENING       42";
+        let client = "  TCP    127.0.0.1:50000        127.0.0.1:11434        ESTABLISHED     7";
+        assert_eq!(super::listening_everywhere(open), Some(true));
+        assert_eq!(super::listening_everywhere(closed), Some(false));
+        assert_eq!(super::listening_everywhere(client), None);
+    }
+
     use super::*;
 
     #[test]

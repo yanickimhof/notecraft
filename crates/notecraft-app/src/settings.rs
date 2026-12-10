@@ -48,8 +48,8 @@ fn page_title(ui: &mut Ui, pal: &crate::theme::Palette, _title: &str, subtitle: 
 /// A path with the home folder shortened to `~`.
 fn tilde(path: &Path) -> String {
     let s = path.display().to_string();
-    match std::env::var("HOME") {
-        Ok(h) if !h.is_empty() && s.starts_with(&h) => format!("~{}", &s[h.len()..]),
+    match std::env::home_dir().map(|h| h.display().to_string()) {
+        Some(h) if !h.is_empty() && s.starts_with(&h) => format!("~{}", &s[h.len()..]),
         _ => s,
     }
 }
@@ -84,24 +84,29 @@ fn file_row(ui: &mut Ui, pal: &crate::theme::Palette, lang: Lang, title: &str, t
     });
 }
 
-fn macos_version() -> String {
-    std::process::Command::new("sw_vers")
+/// "macOS 15.1" or "windows", for the report copied from the About screen.
+fn os_version() -> String {
+    if !cfg!(target_os = "macos") {
+        return std::env::consts::OS.to_string();
+    }
+    let version = std::process::Command::new("sw_vers")
         .arg("-productVersion")
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| std::env::consts::OS.to_string())
+        .unwrap_or_default();
+    format!("macOS {version}")
 }
 
 impl NcApp {
     fn system_info(&self) -> String {
         let (pages, dbs) = self.ws.as_ref().map(|w| (w.pages.len(), w.dbs.len())).unwrap_or((0, 0));
         format!(
-            "NøteCraft {} ({})\nmacOS {} {}\n{pages} pages, {dbs} databases",
+            "NøteCraft {} ({})\n{} {}\n{pages} pages, {dbs} databases",
             env!("CARGO_PKG_VERSION"),
             env!("NOTECRAFT_COMMIT"),
-            macos_version(),
+            os_version(),
             std::env::consts::ARCH
         )
     }
@@ -570,7 +575,7 @@ impl NcApp {
                 });
                 ui.add_space(2.0);
             }
-            crate::widgets::shortcut_row(ui, &pal, keys, desc);
+            crate::widgets::shortcut_row(ui, &pal, crate::platform::text(keys), crate::platform::text(desc));
         }
     }
 

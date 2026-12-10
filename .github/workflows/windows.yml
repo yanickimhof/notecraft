@@ -1,0 +1,46 @@
+name: Windows
+
+# The Windows build of NoteCraft: tests on every push of the windows branch, and a package to try.
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      # test files are compared byte for byte: keep the line endings of the repository
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --workspace --no-fail-fast
+      - name: Build
+        run: cargo build --release -p notecraft-app -p notecraft-mcp -p notecraft-cli
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist/NoteCraft
+          cp target/release/notecraft-app.exe dist/NoteCraft/NoteCraft.exe
+          cp target/release/notecraft-mcp.exe dist/NoteCraft/
+          # Windows file names ignore case: the command line tool cannot be notecraft.exe next to NoteCraft.exe
+          cp target/release/notecraft.exe dist/NoteCraft/notecraft-cli.exe
+          cp LICENSE THIRD_PARTY_MODELS.md THIRD_PARTY_FONTS.md dist/NoteCraft/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoteCraft-windows-x64
+          path: dist/
+      # warnings are listed but do not fail the run while parts of the application are still macOS only
+      - name: Lints
+        run: cargo clippy --workspace --all-targets

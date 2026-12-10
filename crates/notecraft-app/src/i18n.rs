@@ -966,6 +966,21 @@ const TABLE: &[(&str, &str, &str)] = &[
 ];
 
 pub fn tr(lang: Lang, key: &str) -> &'static str {
+    crate::platform::text(raw_tr(lang, key))
+}
+
+/// Every key, and its two texts as written (for the checks on the wording).
+#[cfg(test)]
+pub fn keys() -> impl Iterator<Item = &'static str> {
+    TABLE.iter().map(|(k, _, _)| *k)
+}
+
+#[cfg(test)]
+pub fn raw(key: &str) -> (&'static str, &'static str) {
+    TABLE.iter().find(|(k, _, _)| *k == key).map(|(_, en, fr)| (*en, *fr)).unwrap_or(("", ""))
+}
+
+fn raw_tr(lang: Lang, key: &str) -> &'static str {
     for (k, en, fr) in TABLE {
         if *k == key {
             return match lang {
@@ -980,7 +995,8 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
 
 /// Both translations of a key (the slash menu matches either language).
 pub fn both(key: &str) -> (&'static str, &'static str) {
-    TABLE.iter().find(|(k, _, _)| *k == key).map(|(_, en, fr)| (*en, *fr)).unwrap_or(("", ""))
+    let (en, fr) = TABLE.iter().find(|(k, _, _)| *k == key).map(|(_, en, fr)| (*en, *fr)).unwrap_or(("", ""));
+    (crate::platform::text(en), crate::platform::text(fr))
 }
 
 #[cfg(test)]

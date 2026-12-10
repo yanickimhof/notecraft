@@ -154,7 +154,12 @@ impl NcApp {
                     .arg(mailto_url(&subject, if copied { "" } else { &text }))
                     .status()
                     .is_ok_and(|s| s.success());
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(windows)]
+                let ok = std::process::Command::new("rundll32")
+                    .args(["url.dll,FileProtocolHandler", &mailto_url(&subject, if copied { "" } else { &text })])
+                    .status()
+                    .is_ok_and(|s| s.success());
+                #[cfg(all(unix, not(target_os = "macos")))]
                 let ok = false;
                 let key = match (copied, ok) {
                     (true, true) => "email_opened",

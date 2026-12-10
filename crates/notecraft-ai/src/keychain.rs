@@ -35,6 +35,90 @@ impl Provider {
     }
 }
 
+/// The system's own secret store.
+#[cfg(target_os = "macos")]
+mod store {
+    use super::SERVICE;
+
+    pub fn set(account: &str, value: &str) -> Result<(), String> {
+        security_framework::passwords::set_generic_password(SERVICE, account, value.as_bytes())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn get(account: &str) -> Option<String> {
+        String::from_utf8(security_framework::passwords::get_generic_password(SERVICE, account).ok()?).ok()
+    }
+
+    /// Only the item's attributes are asked for, never the secret, so macOS shows no prompt.
+    pub fn exists(account: &str) -> bool {
+        use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+        ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(SERVICE)
+            .account(account)
+            .limit(Limit::Max(1))
+            .load_attributes(true)
+            .search()
+            .is_ok_and(|found| !found.is_empty())
+    }
+
+    pub fn delete(account: &str) -> Result<(), String> {
+        match security_framework::passwords::delete_generic_password(SERVICE, account) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == -25300 => Ok(()), // errSecItemNotFound
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(windows)]
+mod store {
+    use super::SERVICE;
+    use keyring::{Entry, Error};
+
+    fn entry(account: &str) -> Result<Entry, String> {
+        Entry::new(SERVICE, account).map_err(|e| e.to_string())
+    }
+
+    pub fn set(account: &str, value: &str) -> Result<(), String> {
+        entry(account)?.set_password(value).map_err(|e| e.to_string())
+    }
+
+    pub fn get(account: &str) -> Option<String> {
+        entry(account).ok()?.get_password().ok()
+    }
+
+    pub fn exists(account: &str) -> bool {
+        get(account).is_some()
+    }
+
+    pub fn delete(account: &str) -> Result<(), String> {
+        match entry(account)?.delete_credential() {
+            Ok(()) | Err(Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+mod store {
+    pub fn set(_account: &str, _value: &str) -> Result<(), String> {
+        Err("no secret store on this system".into())
+    }
+
+    pub fn get(_account: &str) -> Option<String> {
+        None
+    }
+
+    pub fn exists(_account: &str) -> bool {
+        false
+    }
+
+    pub fn delete(_account: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// Store the Claude key (replacing any previous one).
 pub fn save_api_key(key: &str) -> Result<(), String> {
     save_key(Provider::Claude, key)
@@ -61,30 +145,20 @@ pub fn save_key(p: Provider, key: &str) -> Result<(), String> {
     if key.is_empty() {
         return Err("the key is empty".into());
     }
-    #[cfg(target_os = "macos")]
-    {
-        security_framework::passwords::set_generic_password(SERVICE, p.account(), key.as_bytes())
-            .map_err(|e| e.to_string())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Err(format!("the Keychain is only available on macOS; set {} instead", p.env_var()))
-    }
+    store::set(p.account(), key).map_err(|e| {
+        if cfg!(any(target_os = "macos", windows)) {
+            e
+        } else {
+            format!("{e}; set {} instead", p.env_var())
+        }
+    })
 }
 
 /// The stored key, or the provider's environment variable.
 pub fn load_key(p: Provider) -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(bytes) = security_framework::passwords::get_generic_password(SERVICE, p.account()) {
-            if let Ok(s) = String::from_utf8(bytes) {
-                if !s.trim().is_empty() {
-                    return Some(s);
-                }
-            }
-        }
-    }
-    std::env::var(p.env_var()).ok().filter(|k| !k.trim().is_empty())
+    store::get(p.account())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var(p.env_var()).ok().filter(|k| !k.trim().is_empty()))
 }
 
 /// True when a key is stored in the Keychain (not counting the environment variable).
@@ -100,40 +174,12 @@ pub fn is_available(p: Provider) -> bool {
 
 /// True when this Keychain item exists. The secret is not read, so there is no password prompt.
 pub fn has_item(account: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
-        ItemSearchOptions::new()
-            .class(ItemClass::generic_password())
-            .service(SERVICE)
-            .account(account)
-            .limit(Limit::Max(1))
-            .load_attributes(true)
-            .search()
-            .is_ok_and(|found| !found.is_empty())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = account;
-        false
-    }
+    store::exists(account)
 }
 
 /// Remove the stored key.
 pub fn delete_key(p: Provider) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        match security_framework::passwords::delete_generic_password(SERVICE, p.account()) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == -25300 => Ok(()), // errSecItemNotFound
-            Err(e) => Err(e.to_string()),
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = p;
-        Ok(())
-    }
+    store::delete(p.account())
 }
 
 /// Keychain items for publishing a page (a Cloudflare account of the user's own).
@@ -146,47 +192,17 @@ pub fn save_item(account: &str, value: &str) -> Result<(), String> {
     if value.is_empty() {
         return Err("the value is empty".into());
     }
-    #[cfg(target_os = "macos")]
-    {
-        security_framework::passwords::set_generic_password(SERVICE, account, value.as_bytes())
-            .map_err(|e| e.to_string())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = account;
-        Err("the Keychain is only available on macOS".into())
-    }
+    store::set(account, value)
 }
 
 /// One stored Keychain item, if any.
 pub fn load_item(account: &str) -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        let bytes = security_framework::passwords::get_generic_password(SERVICE, account).ok()?;
-        String::from_utf8(bytes).ok().filter(|s| !s.trim().is_empty())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = account;
-        None
-    }
+    store::get(account).filter(|s| !s.trim().is_empty())
 }
 
 /// Remove one Keychain item (nothing to remove is fine).
 pub fn delete_item(account: &str) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        match security_framework::passwords::delete_generic_password(SERVICE, account) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == -25300 => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = account;
-        Ok(())
-    }
+    store::delete(account)
 }
 
 /// A Cloudflare account ID is 32 hexadecimal characters.

@@ -102,7 +102,7 @@ pub fn diff_stamps(old: &HashMap<PathBuf, FileStamp>, new: &HashMap<PathBuf, Fil
 /// Folder that holds the indexes of all workspaces:
 /// - `NOTECRAFT_INDEX_DIR` when set (tests, portable setups);
 /// - macOS: `~/Library/Application Support/NoteCraft/indexes`;
-/// - Windows: `%APPDATA%\NoteCraft\indexes`;
+/// - Windows: `%LOCALAPPDATA%\NoteCraft\indexes`;
 /// - elsewhere: `$XDG_DATA_HOME/notecraft/indexes` or `~/.local/share/notecraft/indexes`.
 pub fn index_base_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("NOTECRAFT_INDEX_DIR") {
@@ -111,11 +111,11 @@ pub fn index_base_dir() -> PathBuf {
     if cfg!(test) {
         return std::env::temp_dir().join("notecraft-test-indexes");
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
     if cfg!(target_os = "macos") {
         home.join("Library").join("Application Support").join("NoteCraft").join("indexes")
     } else if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or(home).join("NoteCraft").join("indexes")
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or(home).join("NoteCraft").join("indexes")
     } else {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)

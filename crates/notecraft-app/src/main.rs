@@ -5,6 +5,9 @@
 //! `--screenshot` opens a sample workspace without taking focus, draws about
 //! 120 frames, saves the window as a PNG and exits (used for automated checks).
 
+// Windows: no console window behind the application
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod ai_panel;
 mod ai_review;
 mod app;
@@ -25,6 +28,7 @@ mod meeting;
 mod mermaid;
 mod mermaid_more;
 mod pageview;
+mod platform;
 mod present;
 mod publish;
 mod quick_note;

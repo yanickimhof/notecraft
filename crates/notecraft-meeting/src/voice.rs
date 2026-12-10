@@ -124,6 +124,11 @@ pub fn enroll(samples: &[f32]) -> Result<MyVoice, String> {
         .ok_or_else(|| "the speaker model heard nothing".to_string())
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn enroll(_samples: &[f32]) -> Result<MyVoice, String> {
+    Err("only available on macOS".to_string())
+}
+
 /// Mean of unit vectors, made unit again; `None` for no vectors.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn average(vectors: &[Vec<f32>]) -> Option<Vec<f32>> {

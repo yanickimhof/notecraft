@@ -417,7 +417,12 @@ impl NcApp {
             ui.ctx().open_url(egui::OpenUrl::new_tab("https://ollama.com/download"));
         }
         if launch {
+            #[cfg(not(windows))]
             let _ = std::process::Command::new("open").args(["-a", "Ollama"]).spawn();
+            #[cfg(windows)]
+            if let Some(dir) = notecraft_ai::windows_ollama() {
+                let _ = std::process::Command::new(dir.join("ollama app.exe")).spawn();
+            }
             self.ai.models_error = None;
         }
 
@@ -505,7 +510,7 @@ impl NcApp {
         let Some(ws) = &self.ws else { return };
         let bin = std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.join("notecraft-mcp")))
+            .and_then(|p| p.parent().map(|d| d.join(format!("notecraft-mcp{}", std::env::consts::EXE_SUFFIX))))
             .unwrap_or_else(|| "notecraft-mcp".into());
         let root = ws.root.display().to_string();
         let bin_s = bin.display().to_string();

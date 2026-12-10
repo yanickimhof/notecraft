@@ -14,3 +14,6 @@ ureq = { version = "3", default-features = false, features = ["rustls", "json"] 
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }

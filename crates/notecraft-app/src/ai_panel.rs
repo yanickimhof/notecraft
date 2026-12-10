@@ -223,8 +223,11 @@ impl NcApp {
     pub fn ai_button(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
         let lang = self.prefs.lang;
-        let r = widgets::subtle_button(ui, RichText::new("✨").size(15.0), &pal)
-            .on_hover_text(format!("{}  ⌘J", tr(lang, "a11y_ai")));
+        let r = widgets::subtle_button(ui, RichText::new("✨").size(15.0), &pal).on_hover_text(format!(
+            "{}  {}",
+            tr(lang, "a11y_ai"),
+            crate::platform::text("⌘J")
+        ));
         widgets::a11y(&r, tr(lang, "a11y_ai"));
         if r.clicked() {
             if self.ai.open {

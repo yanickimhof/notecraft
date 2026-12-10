@@ -21,8 +21,10 @@ pub enum DesktopState {
 }
 
 fn support_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/Claude"))
+    if cfg!(windows) {
+        return std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Claude"));
+    }
+    std::env::home_dir().map(|h| h.join("Library/Application Support/Claude"))
 }
 
 pub fn config_path() -> Option<PathBuf> {
@@ -101,7 +103,7 @@ pub fn remove() -> Result<(), String> {
 /// The `claude` command line tool (Claude Code), if installed. A Finder launch has a short PATH,
 /// so the usual install places are tried too.
 pub fn claude_cli() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::home_dir().unwrap_or_default();
     let mut candidates = vec![
         home.join(".local/bin/claude"),
         home.join(".claude/local/claude"),
@@ -110,6 +112,9 @@ pub fn claude_cli() -> Option<PathBuf> {
     ];
     if let Some(path) = std::env::var_os("PATH") {
         candidates.extend(std::env::split_paths(&path).map(|d| d.join("claude")));
+    }
+    if cfg!(windows) {
+        candidates = candidates.iter().flat_map(|c| [c.with_extension("exe"), c.with_extension("cmd")]).collect();
     }
     candidates.into_iter().find(|p| p.is_file())
 }

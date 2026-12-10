@@ -133,8 +133,7 @@ pub fn valid_tag(t: &str) -> bool {
 }
 
 fn cache_path() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join("Library/Application Support/NoteCraft/catalog.json")
+    notecraft_net::dirs::data_dir().join("catalog.json")
 }
 
 /// The list as last downloaded merged into the built-in one (the built-in one alone when there is none).

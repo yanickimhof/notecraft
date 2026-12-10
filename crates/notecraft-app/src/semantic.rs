@@ -73,7 +73,22 @@ pub struct SemanticState {
     catalog_rx: Option<Receiver<Option<Catalog>>>,
 }
 
+/// Memory of this computer in GB (8 when it cannot be read).
+#[cfg(windows)]
+pub fn mac_ram_gb() -> u32 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: a plain structure of integers, with its size set as the call requires.
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        return 8;
+    }
+    // Windows reports a little less than the memory installed
+    status.ullTotalPhys.div_ceil(1 << 30) as u32
+}
+
 /// Memory of this Mac in GB (8 when it cannot be read).
+#[cfg(not(windows))]
 pub fn mac_ram_gb() -> u32 {
     static RAM: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *RAM.get_or_init(|| {

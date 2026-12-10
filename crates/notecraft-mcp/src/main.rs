@@ -60,7 +60,7 @@ fn main() {
     };
     // "~/Notes" as written in a client config
     let folder = match folder.strip_prefix("~") {
-        Ok(rest) => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)).unwrap_or(folder.clone()),
+        Ok(rest) => std::env::home_dir().map(|h| h.join(rest)).unwrap_or(folder.clone()),
         Err(_) => folder,
     };
     let mut server = match notecraft_mcp::Server::open(&folder, policy.clone()) {
