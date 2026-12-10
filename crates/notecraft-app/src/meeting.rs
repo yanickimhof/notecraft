@@ -1090,6 +1090,18 @@ impl NcApp {
         };
         let structure = notecraft_ai::notes_structure(&tpl, &custom).to_string();
         let vocabulary = prefs.vocabulary.clone();
+        // the "Voix : ..." line of the notes being replaced, as the person may have corrected it
+        let voices = self
+            .ws
+            .as_mut()
+            .and_then(|ws| {
+                NcApp::blocks_mut(ws, &target).and_then(|b| {
+                    let i = b.iter().position(|x| x.id == block)?;
+                    let range = locate(b, i).notes;
+                    b[range].iter().map(|x| x.text.trim().to_string()).find(|t| t.starts_with("Voix :"))
+                })
+            })
+            .unwrap_or_default();
         let mut engine = chosen.unwrap_or_else(|| self.prefs.ai.engine());
         // the lockdown comes first: a cloud engine is refused with a clear message, nothing is sent
         if !matches!(engine, Engine::Ollama { .. }) && self.prefs.ai.network_lockdown {
@@ -1137,13 +1149,16 @@ impl NcApp {
                 transcript: &transcript,
                 page_notes: &page_notes,
                 vocabulary: &vocabulary,
+                voices: &voices,
             };
             let result = notecraft_ai::pipeline::write_notes_with(&llm, &req, &shared, single_pass).map(|o| {
                 // what may be missing from the notes goes to the log, so a cut is never silent
                 for w in &o.warnings {
                     notecraft_core::log::warn(&format!("meeting notes: {w}"));
                 }
-                (o.markdown, o.parts, o.flagged)
+                // who each voice was taken for comes first, as a line the person can correct
+                let md = if o.voices.is_empty() { o.markdown } else { format!("{}\n\n{}", o.voices, o.markdown) };
+                (md, o.parts, o.flagged)
             });
             let _ = tx.send(result);
         });

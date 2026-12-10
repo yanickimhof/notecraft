@@ -44,6 +44,7 @@ fn main() {
         transcript: &transcript,
         page_notes: "",
         vocabulary: "",
+        voices: "",
     };
     let progress = Progress::default();
     match write_notes(&llm, &req, &progress) {

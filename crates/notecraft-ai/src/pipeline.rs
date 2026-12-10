@@ -62,6 +62,9 @@ pub struct NotesRequest<'a> {
     pub page_notes: &'a str,
     /// The user's own vocabulary (names, projects, jargon), as typed in the settings. May be empty.
     pub vocabulary: &'a str,
+    /// The "Voix : Speaker 2 = Marc ; ..." line of the previous notes, possibly corrected by the person.
+    /// When it holds voices, the model is not asked who is who again. May be empty.
+    pub voices: &'a str,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +77,8 @@ pub struct NotesOutput {
     /// What may have gone missing: a part that gave nothing, extracts left out, a prompt that filled the
     /// model's context window. Empty when everything was read and kept.
     pub warnings: Vec<String>,
+    /// Who each "Speaker N" was taken for, as the editable "Voix : ..." line (empty when nobody was named).
+    pub voices: String,
 }
 
 type Llm<'a> = &'a dyn Fn(&Prompt) -> Result<String, AiError>;
@@ -103,6 +108,21 @@ pub fn write_notes_with(
         }
         inner(p)
     };
+    // who is each "Speaker N": the line the person corrected, else the model's answer; low confidence stays "(?)"
+    let participants = participants_in(req.page_notes);
+    let mut voices: Vec<Voice> = Vec::new();
+    if !participants.is_empty() && has_generic_voices(req.transcript) {
+        voices = parse_voices(req.voices, &participants);
+        if voices.is_empty() {
+            match identify_speakers(&llm, req.transcript, &participants) {
+                Ok(v) => voices = v,
+                Err(e) => warnings.push(format!("the voices could not be matched to the participants: {e}")),
+            }
+        }
+    }
+    let named_transcript = apply_voices(req.transcript, &voices);
+    let voices_text = voices_line(&voices);
+    let req = &NotesRequest { transcript: &named_transcript, ..*req };
     // noise voices lose their label and the names called out in the meeting replace "Speaker N"
     let tidy = tidy_speakers(req.transcript, req.vocabulary);
     let segments = clean_segments(&tidy);
@@ -126,7 +146,7 @@ pub fn write_notes_with(
         let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
         let (markdown, wrong_times) = flag_times(&markdown, req.transcript);
         warnings.truncate(20);
-        return Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: 1, warnings });
+        return Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: 1, warnings, voices: voices_text });
     }
 
     let parts = split_parts(&segments, PART_CHARS, PART_OVERLAP);
@@ -219,7 +239,7 @@ pub fn write_notes_with(
     // whatever the model left out of its own summary is still here: the summary of every stretch, as written
     let markdown = with_detailed_notes(&markdown, &stretches, &titles, french);
     warnings.truncate(20);
-    Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: parts.len(), warnings })
+    Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: parts.len(), warnings, voices: voices_text })
 }
 
 /// Set NOTECRAFT_DEBUG_NOTES to print what the model answered at each step (to stderr).
@@ -1198,6 +1218,197 @@ fn render_extracts(items: &[Extract]) -> String {
 // ---------------------------------------------------------------------------------------------
 // Checking the notes against the transcript
 
+/// One "Speaker N" and the participant it was taken for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Voice {
+    pub label: String,
+    pub name: String,
+    pub sure: bool,
+}
+
+fn is_numbered_voice(label: &str) -> bool {
+    let l = fold(label);
+    ["speaker", "intervenant", "sprecher"].iter().any(|k| {
+        l.strip_prefix(k).is_some_and(|r| !r.trim().is_empty() && r.trim().chars().all(|c| c.is_ascii_digit()))
+    })
+}
+
+/// Does the transcript still hold voices known only by a number?
+pub fn has_generic_voices(transcript: &str) -> bool {
+    transcript.lines().any(|l| split_speaker(l).0.is_some_and(is_numbered_voice))
+}
+
+/// The participant a text stands for: a whole name, or a first name.
+fn match_participant(text: &str, participants: &[String]) -> Option<String> {
+    let t = fold(text);
+    if t.is_empty() {
+        return None;
+    }
+    participants
+        .iter()
+        .find(|p| fold(p) == t)
+        .or_else(|| participants.iter().find(|p| fold(p).split_whitespace().next() == t.split_whitespace().next()))
+        .cloned()
+}
+
+/// "Voix : Speaker 2 = Marc ; Speaker 3 = Paul (?)": the line the person can correct. Empty without voices.
+pub fn voices_line(voices: &[Voice]) -> String {
+    if voices.is_empty() {
+        return String::new();
+    }
+    let items: Vec<String> =
+        voices.iter().map(|v| format!("{} = {}{}", v.label, v.name, if v.sure { "" } else { " (?)" })).collect();
+    format!("Voix : {}", items.join(" ; "))
+}
+
+/// Reads the "Voix : ..." line (or "Voices :") in a text; names that are not participants are dropped.
+pub fn parse_voices(text: &str, participants: &[String]) -> Vec<Voice> {
+    let mut out: Vec<Voice> = Vec::new();
+    for l in text.lines() {
+        let t = l.trim().trim_start_matches(['*', '-', ' ']);
+        let Some((head, rest)) = t.split_once(':') else { continue };
+        if !matches!(fold(head.trim_matches('*').trim()).as_str(), "voix" | "voices" | "stimmen") {
+            continue;
+        }
+        for item in rest.split([';', '·', '|']) {
+            let Some((label, name)) = item.split_once('=') else { continue };
+            let label = label.trim().trim_matches('*').to_string();
+            let sure = !name.contains("(?)");
+            let name = name.replace("(?)", "");
+            if !is_numbered_voice(&label) {
+                continue;
+            }
+            if let Some(p) = match_participant(name.trim(), participants) {
+                if !out.iter().any(|v| v.label == label) {
+                    out.push(Voice { label, name: p, sure });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Replaces the "Speaker N" label of every line by the name found for it ("Speaker N (?)" when not sure).
+pub fn apply_voices(transcript: &str, voices: &[Voice]) -> String {
+    if voices.is_empty() {
+        return transcript.to_string();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for l in transcript.lines() {
+        let (who, _) = split_speaker(l);
+        let hit = who.and_then(|w| voices.iter().find(|v| v.label == w));
+        match (who, hit) {
+            (Some(w), Some(v)) => {
+                let new = if v.sure { v.name.clone() } else { format!("{w} (?)") };
+                out.push(l.replacen(w, &new, 1));
+            }
+            _ => out.push(l.to_string()),
+        }
+    }
+    let mut s = out.join("\n");
+    if transcript.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+/// Characters of transcript shown to the model when it matches voices to names.
+const VOICE_CHARS: usize = 14_000;
+
+fn identify_prompt(transcript: &str, participants: &[String]) -> Prompt {
+    let lines: Vec<&str> = transcript.lines().filter(|l| !l.trim().is_empty()).collect();
+    let firsts: Vec<String> =
+        participants.iter().filter_map(|p| fold(p).split_whitespace().next().map(str::to_string)).collect();
+    let mut labels: Vec<String> = Vec::new();
+    for l in &lines {
+        if let (Some(w), _) = split_speaker(l) {
+            if is_numbered_voice(w) && !labels.iter().any(|x| x == w) {
+                labels.push(w.to_string());
+            }
+        }
+    }
+    // the first words of each voice, then the lines around a name being said (people greet and call each other)
+    let mut keep = vec![false; lines.len()];
+    for label in &labels {
+        let mut n = 0;
+        for (i, l) in lines.iter().enumerate() {
+            if split_speaker(l).0 == Some(label.as_str()) && n < 6 {
+                keep[i] = true;
+                n += 1;
+            }
+        }
+    }
+    for (i, l) in lines.iter().enumerate() {
+        let f = fold(l);
+        if firsts.iter().any(|n| f.split_whitespace().any(|w| w.trim_matches(|c: char| !c.is_alphanumeric()) == n)) {
+            keep[i.saturating_sub(1)] = true;
+            keep[i] = true;
+            if i + 1 < lines.len() {
+                keep[i + 1] = true;
+            }
+        }
+    }
+    let mut shown = String::new();
+    for (i, l) in lines.iter().enumerate() {
+        if keep[i] {
+            if shown.chars().count() + l.chars().count() > VOICE_CHARS {
+                break;
+            }
+            shown.push_str(l);
+            shown.push('\n');
+        }
+    }
+    let system = "You match the anonymous voices of a meeting transcript to the participants. Answer with one line per voice, exactly: \"Speaker 2 = Marc | high\". The confidence is high (the person is addressed or introduces themselves, or the role is clear), medium (strong hints) or low (a guess). Use only names from the participant list. Write \"Speaker 2 = ? | low\" when nothing tells. Two voices are never the same person unless the transcript shows it. The transcript is automatic speech recognition, so names may be misspelled. Answer with the lines only.".to_string();
+    let user = format!(
+        "Participants: {}\nVoices to identify: {}\n\n<transcript>\n{}</transcript>",
+        participants.join(", "),
+        labels.join(", "),
+        shown
+    );
+    Prompt { max_tokens: Some(300), temperature: Some(0.0), ..Prompt::new(system, user) }
+}
+
+/// Asks the model who each numbered voice is among the participants. Low confidence stays unsure ("(?)"),
+/// a name given to several voices is kept for the surest one, a name outside the list is dropped.
+pub fn identify_speakers(llm: Llm, transcript: &str, participants: &[String]) -> Result<Vec<Voice>, AiError> {
+    let answer = llm(&identify_prompt(transcript, participants))?;
+    Ok(parse_identification(&crate::clean_answer(&answer), participants))
+}
+
+pub fn parse_identification(answer: &str, participants: &[String]) -> Vec<Voice> {
+    let mut found: Vec<(Voice, u8)> = Vec::new();
+    for l in answer.lines() {
+        let l = l.trim().trim_start_matches(['-', '*', ' ']);
+        let Some((label, rest)) = l.split_once('=').or_else(|| l.split_once(':')) else { continue };
+        let label = label.trim().trim_matches('*').to_string();
+        if !is_numbered_voice(&label) {
+            continue;
+        }
+        let (name, conf) = rest.split_once('|').unwrap_or((rest, ""));
+        let name = name.split('(').next().unwrap_or(name).trim().trim_matches('*').trim();
+        let c = fold(if conf.is_empty() { rest } else { conf });
+        let level: u8 = if c.contains("high") || c.contains("haute") || c.contains("elev") {
+            2
+        } else if c.contains("medium") || c.contains("moyen") {
+            1
+        } else {
+            0
+        };
+        let Some(p) = match_participant(name, participants) else { continue };
+        found.push((Voice { label, name: p, sure: level >= 1 }, level));
+    }
+    found.sort_by_key(|(_, level)| std::cmp::Reverse(*level));
+    let mut out: Vec<Voice> = Vec::new();
+    for (v, _) in found {
+        if out.iter().any(|o| o.name == v.name || o.label == v.label) {
+            continue;
+        }
+        out.push(v);
+    }
+    out.sort_by(|a, b| a.label.cmp(&b.label));
+    out
+}
+
 fn is_participants_line(l: &str) -> bool {
     let t = fold(l.trim().trim_start_matches(['#', '*', '-', ' ']));
     t.starts_with("participant") || t.starts_with("attendee") || t.starts_with("present") || t.starts_with("teilnehmer")
@@ -1853,6 +2064,7 @@ mod tests {
             transcript: "x",
             page_notes: "",
             vocabulary: "",
+            voices: "",
         };
         let p = single_pass_prompt(&plain, "[00:05] Alice : bonjour", &[]);
         assert!(p.system.contains("never write a time"), "{}", p.system);
@@ -1895,6 +2107,7 @@ mod tests {
             transcript: "x",
             page_notes: "",
             vocabulary: "",
+            voices: "",
         };
         let p = write_prompt(&req, "Purpose: x", &[], &[], &[]);
         assert!(!p.system.contains("two minutes") && !p.system.contains("at most 6 topics"));
@@ -1919,6 +2132,7 @@ mod tests {
             transcript: "x",
             page_notes: "",
             vocabulary: "Atlantis,\nSCION",
+            voices: "",
         };
         assert_eq!(all_glossary(&req), "Names and terms spelled this way: Atlantis, SCION");
         let p = single_pass_prompt(&req, "Alice : hello", &[]);
@@ -1990,6 +2204,7 @@ Alice : second part",
             transcript: &transcript,
             page_notes: "",
             vocabulary: "",
+            voices: "",
         };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert!(asked_again.get() >= 2, "every empty part was asked again");
@@ -2075,6 +2290,7 @@ Alice : second part",
             transcript: &transcript(),
             page_notes: "",
             vocabulary: "",
+            voices: "",
         };
         let progress = Progress::default();
         let out = write_notes(&llm, &req, &progress).unwrap();
@@ -2106,6 +2322,7 @@ Alice : second part",
             transcript: "Alice : we ship Friday.",
             page_notes: "",
             vocabulary: "",
+            voices: "",
         };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert_eq!((out.parts, *calls.borrow()), (1, 1));
@@ -2196,5 +2413,69 @@ QUESTION: Qui prépare le workshop de fin janvier avec Paul ? | Speaker 4";
         assert_eq!(stretch_title("[00:00] to [12:31]", 1, 3, false, false), "Part 1 of 3");
         assert_eq!(stretch_title("stretch 2 of 3", 2, 3, true, true), "Partie 2 sur 3");
         assert_eq!(with_detailed_notes("x", &[], &[], false), "x");
+    }
+    #[test]
+    fn voices_are_matched_to_the_participants_and_the_unsure_ones_stay_marked() {
+        let people = vec!["Julie".to_string(), "Marc Roux".to_string(), "Paul".to_string()];
+        let v = parse_identification(
+            "Speaker 2 = Marc | high\nSpeaker 3 = Paul | low\nSpeaker 4 = Marc | medium\nSpeaker 5 = Bob | high\nSpeaker 6 = ? | low",
+            &people,
+        );
+        assert_eq!(
+            v,
+            vec![
+                Voice { label: "Speaker 2".into(), name: "Marc Roux".into(), sure: true },
+                Voice { label: "Speaker 3".into(), name: "Paul".into(), sure: false },
+            ]
+        );
+        let t = "[00:01] Speaker 2 : bonjour\n[00:05] Speaker 3 : salut\n[00:09] Me : ok\n";
+        let named = apply_voices(t, &v);
+        assert!(named.contains("Marc Roux : bonjour"));
+        assert!(named.contains("Speaker 3 (?) : salut"));
+        assert!(named.contains("Me : ok"));
+        let line = voices_line(&v);
+        assert_eq!(line, "Voix : Speaker 2 = Marc Roux ; Speaker 3 = Paul (?)");
+        // the person corrects the line: it is read back as it is
+        let fixed = line.replace("Paul (?)", "Paul").replace("Speaker 2 = Marc Roux", "Speaker 2 = Julie");
+        let back = parse_voices(&fixed, &people);
+        assert_eq!(back[0].name, "Julie");
+        assert!(back[1].sure);
+        assert!(has_generic_voices(t));
+        assert!(!has_generic_voices(&named.replace("Speaker 3 (?)", "Zed")));
+    }
+
+    #[test]
+    fn the_model_is_asked_only_when_the_page_names_participants_and_never_again_once_corrected() {
+        use std::cell::Cell;
+        let calls = Cell::new(0);
+        let llm = |p: &Prompt| -> Result<String, AiError> {
+            if p.system.contains("match the anonymous voices") {
+                calls.set(calls.get() + 1);
+                return Ok("Speaker 2 = Marc | high".into());
+            }
+            Ok("- Marc a parlé du budget".into())
+        };
+        let t = "[00:01] Speaker 2 : Marc ici, le budget est de 40\n[00:09] Me : très bien\n";
+        let mut req = NotesRequest {
+            structure: "## Summary",
+            title: "Sync",
+            date: "2026-12-10",
+            transcript: t,
+            page_notes: "Participants: Julie, Marc",
+            vocabulary: "",
+            voices: "",
+        };
+        let out = write_notes(&llm, &req, &Progress::default()).unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(out.voices, "Voix : Speaker 2 = Marc");
+        req.voices = "Voix : Speaker 2 = Julie";
+        let out = write_notes(&llm, &req, &Progress::default()).unwrap();
+        assert_eq!(calls.get(), 1, "a corrected line is used as it is");
+        assert_eq!(out.voices, "Voix : Speaker 2 = Julie");
+        req.page_notes = "";
+        req.voices = "";
+        let out = write_notes(&llm, &req, &Progress::default()).unwrap();
+        assert_eq!(calls.get(), 1, "no participants, no question");
+        assert!(out.voices.is_empty());
     }
 }
