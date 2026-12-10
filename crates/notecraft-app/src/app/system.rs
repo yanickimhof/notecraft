@@ -21,6 +21,13 @@ pub fn is_openable(target: &str) -> bool {
                 "http" | "https" | "mailto" | "tel" | "x-apple.systempreferences"
             )
         }
+        // Windows: a network path would send the sign-in to that server; `run.exe.` and `run.exe::$DATA`
+        // both start `run.exe`
+        _ if cfg!(windows)
+            && (t.starts_with(r"\\") || t.starts_with("//") || t.ends_with('.') || t.matches(':').count() > 1) =>
+        {
+            false
+        }
         _ => Path::new(t).is_absolute() && !runs_a_program(Path::new(t)),
     }
 }
