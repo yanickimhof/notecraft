@@ -498,6 +498,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("meeting_diagnostic_folder", "Show the audio and trace", "Afficher l'audio et la trace"),
     ("meeting_notes_ai", "Notes written by the AI", "Compte rendu rédigé par l'IA"),
     ("meeting_notes_ai_hint", "Off: meetings keep the transcript only, and no AI is used for them, local or cloud.", "Désactivé : les réunions gardent seulement la transcription, et aucune IA n'est utilisée pour elles, ni locale ni cloud."),
+    ("meeting_stretch_notes", "Notes of each stretch", "Notes de chaque tranche"),
+    ("meeting_stretch_notes_hint", "Long meetings: keep a short summary of every stretch, collapsed under the notes.", "Réunions longues : garde un court résumé de chaque tranche, replié sous le compte rendu."),
     ("meeting_notes_ai_off", "Notes by the AI are switched off for meetings (Settings, Meetings).", "Le compte rendu par l'IA est désactivé pour les réunions (Réglages, Réunions)."),
     ("meeting_notes_lockdown", "The network lockdown is on: nothing is sent to a cloud AI. Write the notes on this Mac, or switch the lockdown off.", "Le verrouillage réseau est actif : rien n'est envoyé à une IA cloud. Rédigez le compte rendu sur ce Mac, ou désactivez le verrouillage."),
     ("meeting_notes_no_cloud", "No cloud AI is set up: add a Claude, ChatGPT or Grok key in Settings, AI.", "Aucune IA cloud n'est configurée : ajoutez une clé Claude, ChatGPT ou Grok dans Réglages, IA."),

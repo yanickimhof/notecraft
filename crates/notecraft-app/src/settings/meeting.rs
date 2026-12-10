@@ -304,6 +304,17 @@ impl NcApp {
             srow(ui, &pal, tr(lang, "meeting_auto_notes"), "", None, |ui| {
                 toggle(ui, &pal, &mut self.prefs.meeting.auto_notes);
             });
+            srow_tip(
+                ui,
+                &pal,
+                tr(lang, "meeting_stretch_notes"),
+                "",
+                None,
+                tr(lang, "meeting_stretch_notes_hint"),
+                |ui| {
+                    toggle(ui, &pal, &mut self.prefs.meeting.stretch_notes);
+                },
+            );
         }
         srow_tip(ui, &pal, tr(lang, "meeting_keep_audio"), "", None, tr(lang, "meeting_keep_audio_hint"), |ui| {
             toggle(ui, &pal, &mut self.prefs.meeting.keep_audio);

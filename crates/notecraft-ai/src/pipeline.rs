@@ -65,6 +65,8 @@ pub struct NotesRequest<'a> {
     /// The "Voix : Speaker 2 = Marc ; ..." line of the previous notes, possibly corrected by the person.
     /// When it holds voices, the model is not asked who is who again. May be empty.
     pub voices: &'a str,
+    /// Keep the summary of every stretch of a long meeting, in a toggle under the notes.
+    pub detailed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -214,7 +216,8 @@ pub fn write_notes_with(
             extracts.iter().filter(|e| e.kind == Kind::Fact && e.part >= first && e.part <= last).cloned().collect();
         if !facts.is_empty() {
             let label = stretch_label(&parts[first..=last], b + 1, blocks);
-            let answer = llm(&block_prompt(&context, &glossary, &label, &facts)).map(|a| crate::clean_answer(&a));
+            let answer =
+                llm(&block_prompt(&context, &glossary, &label, &facts, req.structure)).map(|a| crate::clean_answer(&a));
             let text = match answer {
                 Ok(t) if t.lines().filter(|l| l.trim_start().starts_with('-')).count() >= 1 => t,
                 _ => {
@@ -231,13 +234,34 @@ pub fn write_notes_with(
     }
     warnings.extend(crate::take_warnings());
 
-    let md = finish(crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts, &stretches))?));
+    let mut md = finish(crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts, &stretches, ""))?));
+    // every stretch must leave a trace in the notes: when one does not, the writing is asked again once
+    let missing = uncovered_stretches(&md, &stretches);
+    if !missing.is_empty() {
+        let labels: Vec<&str> = missing.iter().map(|&i| stretches[i].0.as_str()).collect();
+        warnings.push(format!(
+            "the notes did not cover {}: written again with those stretches pointed out",
+            labels.join(", ")
+        ));
+        let todo: String =
+            missing.iter().map(|&i| format!("Stretch {}:\n{}\n", stretches[i].0, stretches[i].1.trim())).collect();
+        let again =
+            finish(crate::clean_answer(&llm(&write_prompt(req, &context, &speakers, &extracts, &stretches, &todo))?));
+        if uncovered_stretches(&again, &stretches).len() <= missing.len() {
+            md = again;
+        }
+        let still = uncovered_stretches(&md, &stretches);
+        if !still.is_empty() {
+            let labels: Vec<&str> = still.iter().map(|&i| stretches[i].0.as_str()).collect();
+            warnings.push(format!("the notes still do not cover {}", labels.join(", ")));
+        }
+    }
     warnings.extend(crate::take_warnings());
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
     let (markdown, wrong_times) = flag_times(&markdown, req.transcript);
     // whatever the model left out of its own summary is still here: the summary of every stretch, as written
-    let markdown = with_detailed_notes(&markdown, &stretches, &titles, french);
+    let markdown = if req.detailed { with_detailed_notes(&markdown, &stretches, &titles, french) } else { markdown };
     warnings.truncate(20);
     Ok(NotesOutput { markdown, flagged: flagged + wrong_times, parts: parts.len(), warnings, voices: voices_text })
 }
@@ -710,6 +734,7 @@ fn write_prompt(
     speakers: &[String],
     extracts: &[Extract],
     stretches: &[(String, String)],
+    missing: &str,
 ) -> Prompt {
     let wants_times = structure_wants_times(req.structure);
     let times = if wants_times {
@@ -719,16 +744,21 @@ fn write_prompt(
     };
     let lang = notes_language_rule(req.structure);
     let system = format!(
-        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. If a section of the template has nothing in the extracts, keep its heading and say in one short line that nothing was said. Where the template asks for actions, write them as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only. Write each open point as one complete sentence that can be read alone. A decision needs an explicit agreement in the extracts: when there is none, say that no formal decision was taken. {times} When the template gives no length, stay concise. Participants are only the speakers labelled in the transcript and the attendees written on the page. If an owner or a due date is not in an extract, write TBD."
+        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. If a section of the template has nothing in the extracts, keep its heading and say in one short line that nothing was said. Where the template asks for actions, write them as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only. Write each open point as one complete sentence that can be read alone. A decision is a choice the participants agreed on and acted, never a joke, a remark about a person or an opinion: when there is none, say that no formal decision was taken. An action is a future task with an owner among the participants, never a gesture on the screen (sharing, going back a slide) and never a rhetorical request. {times} When the template gives no length, stay concise. Participants are only the speakers labelled in the transcript and the attendees written on the page. If an owner or a due date is not in an extract, write TBD."
     );
     let user = format!(
-        "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. Every stretch of the meeting must appear in the notes, each in proportion to what was said in it: the last stretch must not weigh more than the others. They are the only source of the notes.\n\nTask: {}\n\n{lang}",
+        "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. Every stretch of the meeting must appear in the notes, each in proportion to what was said in it: the last stretch must not weigh more than the others. They are the only source of the notes.{}\n\nTask: {}\n\n{lang}",
         req.title,
         req.date,
         speakers_line(speakers),
         page_notes_block(req),
         context,
         render_with_stretches(extracts, stretches),
+        if missing.is_empty() {
+            String::new()
+        } else {
+            format!("\n\nA first draft left out these stretches, which must now appear in the notes:\n{missing}")
+        },
         req.structure
     );
     Prompt::new(system, user)
@@ -1158,10 +1188,16 @@ fn with_detailed_notes(notes: &str, stretches: &[(String, String)], titles: &[St
         return notes.to_string();
     }
     let mut out = notes.trim_end().to_string();
-    out.push_str(if french { "\n\n## Notes détaillées par tranche\n" } else { "\n\n## Detailed notes by stretch\n" });
+    // collapsed: the notes stay short, the detail is one click away
+    out.push_str(if french {
+        "\n\n<details>\n<summary>Notes détaillées par tranche</summary>\n"
+    } else {
+        "\n\n<details>\n<summary>Detailed notes by stretch</summary>\n"
+    });
     for ((_, text), title) in stretches.iter().zip(titles) {
         out.push_str(&format!("\n**{title}**\n\n{}\n", text.trim()));
     }
+    out.push_str("\n</details>\n");
     out
 }
 
@@ -1175,16 +1211,55 @@ fn stretch_label(parts: &[String], n: usize, total: usize) -> String {
     }
 }
 
-fn block_prompt(context: &str, glossary: &str, label: &str, facts: &[Extract]) -> Prompt {
+fn block_prompt(context: &str, glossary: &str, label: &str, facts: &[Extract], structure: &str) -> Prompt {
     let system = format!(
-        "{FORMAT} You sum up one stretch of a meeting from verified extracts of an automatic speech recognition transcript. Write 3 to 8 plain bullets (\"- \") in the order of the meeting, one per subject, each with its figures, names, dates and reasons. Use only the extracts: never add a name, number, decision or task that is not in them. Skip small talk. {LANG}"
+        "{FORMAT} You sum up one stretch of a meeting from verified extracts of an automatic speech recognition transcript. Write 3 to 8 bullets in the order of the meeting, one per subject, all in the same form: \"- [mm:ss] Subject: what was said, with its figures, names, dates and reasons\". The time is the one of the extract (leave it out when the extract has none); name the speaker or the person concerned when the extract names them. Use only the extracts: never add a name, number, decision or task that is not in them. Skip small talk, jokes, remarks about a person and gestures on the screen (sharing, going back a slide). {} The extract headings below are in English: translate everything, titles included.",
+        notes_language_rule(structure)
     );
     let user = format!(
         "Briefing (may be incomplete):\n{context}\n{}Stretch {label}:\n<extracts>\n{}</extracts>",
         glossary_block(glossary),
-        render_extracts(facts)
+        render_facts_timed(facts)
     );
     Prompt { max_tokens: Some(900), temperature: Some(0.1), ..Prompt::new(system, user) }
+}
+
+/// The facts of a stretch, each with its time when it has one.
+fn render_facts_timed(items: &[Extract]) -> String {
+    let mut s = String::from("FACTS (in the order of the meeting):\n");
+    for e in items {
+        s.push_str("- ");
+        if let Some(t) = &e.time {
+            s.push_str(t);
+            s.push(' ');
+        }
+        s.push_str(&e.text);
+        s.push('\n');
+    }
+    s
+}
+
+/// Words a stretch is recognised by in the notes: figures and words of six letters or more.
+fn stretch_terms(text: &str) -> HashSet<String> {
+    let mut t: HashSet<String> = word_set(text).into_iter().filter(|w| w.chars().count() >= 6).collect();
+    t.extend(number_set(text));
+    t
+}
+
+/// The stretches (by index) of which the notes keep no trace: fewer than two of their figures or longer words.
+fn uncovered_stretches(notes: &str, stretches: &[(String, String)]) -> Vec<usize> {
+    let mut have = word_set(notes);
+    have.extend(number_set(notes));
+    stretches
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, text))| {
+            let terms = stretch_terms(text);
+            let need = terms.len().min(2);
+            need > 0 && terms.iter().filter(|w| have.contains(*w)).count() < need
+        })
+        .map(|(i, _)| i)
+        .collect()
 }
 
 fn render_extracts(items: &[Extract]) -> String {
@@ -2065,6 +2140,7 @@ mod tests {
             page_notes: "",
             vocabulary: "",
             voices: "",
+            detailed: true,
         };
         let p = single_pass_prompt(&plain, "[00:05] Alice : bonjour", &[]);
         assert!(p.system.contains("never write a time"), "{}", p.system);
@@ -2108,8 +2184,9 @@ mod tests {
             page_notes: "",
             vocabulary: "",
             voices: "",
+            detailed: true,
         };
-        let p = write_prompt(&req, "Purpose: x", &[], &[], &[]);
+        let p = write_prompt(&req, "Purpose: x", &[], &[], &[], "");
         assert!(!p.system.contains("two minutes") && !p.system.contains("at most 6 topics"));
         assert!(!p.system.contains("is left out"));
         assert!(p.user.contains("## Risks"));
@@ -2133,6 +2210,7 @@ mod tests {
             page_notes: "",
             vocabulary: "Atlantis,\nSCION",
             voices: "",
+            detailed: true,
         };
         assert_eq!(all_glossary(&req), "Names and terms spelled this way: Atlantis, SCION");
         let p = single_pass_prompt(&req, "Alice : hello", &[]);
@@ -2205,6 +2283,7 @@ Alice : second part",
             page_notes: "",
             vocabulary: "",
             voices: "",
+            detailed: true,
         };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert!(asked_again.get() >= 2, "every empty part was asked again");
@@ -2291,6 +2370,7 @@ Alice : second part",
             page_notes: "",
             vocabulary: "",
             voices: "",
+            detailed: true,
         };
         let progress = Progress::default();
         let out = write_notes(&llm, &req, &progress).unwrap();
@@ -2299,7 +2379,7 @@ Alice : second part",
         // every part repeats the same facts, so only the first stretch keeps any: one summary call
         assert_eq!(calls.borrow().len(), out.parts + 1 + 2);
         assert_eq!(out.flagged, 0, "{}", out.markdown);
-        assert!(out.markdown.contains("## Detailed notes by stretch"), "{}", out.markdown);
+        assert!(out.markdown.contains("<summary>Detailed notes by stretch</summary>"), "{}", out.markdown);
         assert!(
             out.markdown.contains("**Part 1 of") && out.markdown.contains("- Budget of 41 500 for Lyon"),
             "{}",
@@ -2323,6 +2403,7 @@ Alice : second part",
             page_notes: "",
             vocabulary: "",
             voices: "",
+            detailed: true,
         };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert_eq!((out.parts, *calls.borrow()), (1, 1));
@@ -2407,7 +2488,10 @@ QUESTION: Qui prépare le workshop de fin janvier avec Paul ? | Speaker 4";
         let titles: Vec<String> = (0..2).map(|i| stretch_title(&stretches[i].0, i + 1, 2, true, true)).collect();
         assert_eq!(titles[0], "[00:00] à [12:31]");
         let out = with_detailed_notes("## Résumé\n- ok\n", &stretches, &titles, true);
-        assert!(out.starts_with("## Résumé\n- ok\n\n## Notes détaillées par tranche\n"), "{out}");
+        assert!(
+            out.starts_with("## Résumé\n- ok\n\n<details>\n<summary>Notes détaillées par tranche</summary>\n"),
+            "{out}"
+        );
         assert!(out.contains("**[12:40] à [29:45]**\n\n- livraison en janvier"), "{out}");
         // a template without times gets the number of the part, not the times
         assert_eq!(stretch_title("[00:00] to [12:31]", 1, 3, false, false), "Part 1 of 3");
@@ -2464,6 +2548,7 @@ QUESTION: Qui prépare le workshop de fin janvier avec Paul ? | Speaker 4";
             page_notes: "Participants: Julie, Marc",
             vocabulary: "",
             voices: "",
+            detailed: true,
         };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert_eq!(calls.get(), 1);
@@ -2477,5 +2562,36 @@ QUESTION: Qui prépare le workshop de fin janvier avec Paul ? | Speaker 4";
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert_eq!(calls.get(), 1, "no participants, no question");
         assert!(out.voices.is_empty());
+    }
+    #[test]
+    fn the_stretch_pass_speaks_the_language_of_the_template_and_uses_one_form() {
+        let facts = vec![Extract {
+            kind: Kind::Fact,
+            text: "Budget | 40 000 CHF".into(),
+            time: Some("[12:31]".into()),
+            part: 0,
+        }];
+        let fr = block_prompt("", "", "[00:00] to [12:31]", &facts, "## Résumé\nLes décisions prises");
+        assert!(fr.system.contains("template is in French"));
+        assert!(fr.system.contains("- [mm:ss] Subject:"));
+        assert!(fr.user.contains("- [12:31] Budget | 40 000 CHF"));
+        let en = block_prompt("", "", "x", &facts, "## Summary\nThe decisions");
+        assert!(en.system.contains("in the language the transcript is spoken in"));
+    }
+
+    #[test]
+    fn a_stretch_the_notes_say_nothing_about_is_found_and_asked_again() {
+        let stretches = vec![
+            ("[00:00] to [12:00]".to_string(), "- [03:00] Budget: the budget of Lyon is 41500 francs".to_string()),
+            (
+                "[12:00] to [24:00]".to_string(),
+                "- [15:00] Migration: the migration of the gateway starts in March".to_string(),
+            ),
+        ];
+        assert_eq!(uncovered_stretches("The budget of Lyon is 41500 francs.", &stretches), vec![1]);
+        assert!(uncovered_stretches("Budget Lyon 41500; gateway migration starts March", &stretches).is_empty());
+        let md = with_detailed_notes("## Summary\n- x", &stretches, &["A".into(), "B".into()], false);
+        assert!(md.contains("<details>\n<summary>Detailed notes by stretch</summary>"));
+        assert!(md.trim_end().ends_with("</details>"));
     }
 }

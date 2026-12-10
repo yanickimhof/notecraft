@@ -54,6 +54,8 @@ pub struct MeetingPrefs {
     pub keep_audio: bool,
     /// Notes written by the AI engine; off: the transcript alone, no AI at all for meetings.
     pub notes_ai: bool,
+    /// Keep the notes of every stretch of a long meeting, collapsed under the summary.
+    pub stretch_notes: bool,
     /// Let Whisper skip silence and noise with the voice activity model, once it is downloaded.
     pub vad: bool,
     /// Version of these settings; missing in files written before 0.8.0 (then 0), see `upgrade`.
@@ -101,6 +103,7 @@ impl Default for MeetingPrefs {
             room_voices: false,
             keep_audio: true,
             notes_ai: true,
+            stretch_notes: true,
             vad: true,
             rev: PREFS_REV,
             notes_seeded: false,
@@ -1090,6 +1093,7 @@ impl NcApp {
         };
         let structure = notecraft_ai::notes_structure(&tpl, &custom).to_string();
         let vocabulary = prefs.vocabulary.clone();
+        let stretch_notes = prefs.stretch_notes;
         // the "Voix : ..." line of the notes being replaced, as the person may have corrected it
         let voices = self
             .ws
@@ -1150,6 +1154,7 @@ impl NcApp {
                 page_notes: &page_notes,
                 vocabulary: &vocabulary,
                 voices: &voices,
+                detailed: stretch_notes,
             };
             let result = notecraft_ai::pipeline::write_notes_with(&llm, &req, &shared, single_pass).map(|o| {
                 // what may be missing from the notes goes to the log, so a cut is never silent
