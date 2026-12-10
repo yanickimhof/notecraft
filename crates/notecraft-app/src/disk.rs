@@ -31,7 +31,7 @@ impl NcApp {
         }
         let lang = self.prefs.lang;
         let Some(ws) = self.ws.as_mut() else { return };
-        let changed = ws.external_changes();
+        let changed = ws.real_external_changes();
         if changed.is_empty() {
             return;
         }

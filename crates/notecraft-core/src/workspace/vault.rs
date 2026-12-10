@@ -116,6 +116,29 @@ impl Workspace {
         sync::diff_stamps(&self.stamps, &sync::scan_stamps(&self.root))
     }
 
+    /// Like [`Self::external_changes`], without the files that were only touched: a sync tool that rewrites a
+    /// page with the very text already in memory is not a change, so nothing reloads and the caret stays put.
+    pub fn real_external_changes(&mut self) -> Vec<PathBuf> {
+        let mut real = Vec::new();
+        for path in self.external_changes() {
+            let same = path.exists()
+                && self.doc_for_path(&path).is_some_and(|doc| {
+                    let mine = match &doc {
+                        DocId::Page(id) => self.pages.get(id).filter(|p| !p.meta.encrypted).map(|p| p.render()),
+                        DocId::Row(db, r) => self.dbs.get(db).and_then(|d| d.rows.get(r)).map(|r| r.render()),
+                        DocId::Database(_) => None,
+                    };
+                    matches!((mine, fs::read_to_string(&path)), (Some(Ok(a)), Ok(b)) if a == b)
+                });
+            if same {
+                self.remember_stamp(&path);
+            } else {
+                real.push(path);
+            }
+        }
+        real
+    }
+
     /// The document a workspace file belongs to (as currently loaded).
     pub fn doc_for_path(&self, path: &Path) -> Option<DocId> {
         for (id, p) in &self.pages {

@@ -180,6 +180,25 @@ fn external_edits_are_noticed_and_own_writes_are_not() {
 }
 
 #[test]
+fn a_file_only_touched_by_a_sync_tool_is_not_a_change() {
+    let (_dir, mut w) = ws();
+    let a = w.create_page(None, "Live").unwrap();
+    w.pages.get_mut(&a).unwrap().blocks = vec![Block::paragraph("first")];
+    w.save_page(&a).unwrap();
+    let path = w.pages[&a].path.clone().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    // same text, new modification time (what a sync tool does)
+    fs::write(&path, fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(!w.external_changes().is_empty());
+    assert!(w.real_external_changes().is_empty());
+    assert!(w.external_changes().is_empty());
+    // a real edit is still seen
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&path, fs::read_to_string(&path).unwrap().replace("first", "first, edited elsewhere")).unwrap();
+    assert_eq!(w.real_external_changes(), vec![path]);
+}
+
+#[test]
 fn reload_keeps_ids_of_unchanged_blocks() {
     let (_dir, mut w) = ws();
     let a = w.create_page(None, "Live").unwrap();
