@@ -100,6 +100,14 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 - **Names heard** under the speakers: when someone introduces themselves or is called by name, the name is suggested for that speaker; click it to rename them everywhere.
 - Click a speaker under the card to type the real name. Giving two speakers the same name merges them.
 
+**The meeting card**
+- One **Record** button. Beside it, choose how the meeting is held: **Automatic**, **Call** (video call with a headset), **Room**, or **Hybrid** (people in the room and on a call). Automatic finds out by itself; pick one if it is wrong. You can change it while recording.
+- While recording there is one bubble per person, lit while they speak. Click a bubble to name the voice: the name is applied to the whole transcript and the notes. Names are offered from what people say and from the participants listed.
+- **Participants**: write a line `Participants: Julie, Marc` above the card, or drop a screenshot of the call window or the invitation on the card (or press **+**). The names are read on this Mac and nothing is sent.
+- **Voice book** (on by default, Settings on the card): voices you named are remembered on this Mac, as numbers only, never as audio, and recognised in later meetings. Erase them in Settings, Meetings.
+- A line under the card says whether the notes are written on this Mac or by a cloud engine. Audio, voices and names always stay on this Mac.
+- **Settings** on the card: language, microphone, the voice book, and writing the notes when you stop.
+
 **Settings, Meetings**
 - **Vocabulary**: names and jargon, so they are spelled right.
 - **Model**: Base, Small or Large v3 Turbo (Whisper), or the full precision Large v3 Turbo and Large v3 for the most faithful transcripts (1.6 and 3.1 GB, 16 GB of memory or more).

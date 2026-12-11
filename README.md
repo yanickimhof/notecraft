@@ -21,6 +21,7 @@ No account. No tracking. No subscription. Works offline.
 | **Yours** | Every page is a plain Markdown file in a folder you choose. Sync it with iCloud Drive, Dropbox or kDrive if you like. Nothing is locked in. |
 | **Private** | No account, no telemetry. Private pages are encrypted with your passphrase. |
 | **Fast** | Native app written in Rust. Thousands of pages open in under a second. |
+| **Meetings** | Record a call or a room, with a transcript, a bubble per speaker and notes written on your Mac. Voices, names and audio never leave it. |
 | **AI, if you want it** | On your Mac with Ollama, or with your own Claude, ChatGPT or Grok key. Every change can be undone. |
 
 ## See it in action
