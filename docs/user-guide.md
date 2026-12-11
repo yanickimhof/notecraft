@@ -103,8 +103,8 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 **The meeting card**
 - One **Record** button. Beside it, choose how the meeting is held: **Automatic**, **Call** (video call with a headset), **Room**, or **Hybrid** (people in the room and on a call). Automatic finds out by itself; pick one if it is wrong. You can change it while recording.
 - While recording there is one bubble per person, lit while they speak. Click a bubble to name the voice: the name is applied to the whole transcript and the notes. Names are offered from what people say and from the participants listed.
-- **Participants**: write a line `Participants: Julie, Marc` above the card, or drop a screenshot of the call window or the invitation on the dashed area of the card (or click it to choose a file). The names are read on this Mac, in the background, and nothing is sent. A new screenshot replaces the list; click a name to remove it.
-- **Voice book** (on by default, Settings on the card): voices you named are remembered on this Mac, as numbers only, never as audio, and recognised in later meetings. Erase them in Settings, Meetings.
+- **Participants**: write a line `Participants: Julie, Marc` above the card, or drop a screenshot of the call window or the invitation on the dashed area of the card (or click it to choose a file). The names are read on this Mac, in the background, and nothing is sent. A new screenshot replaces the list. Click a name to rename or remove it, or use **+** to type one. Your own bubble lights up as soon as you speak.
+- **Voice book** (on by default, Settings on the card): voices you named are remembered on this Mac, as numbers only, never as audio, and recognised in later meetings. Forget one person, or erase them all, in Settings, Meetings.
 - A line under the card says whether the notes are written on this Mac or by a cloud engine. Audio, voices and names always stay on this Mac.
 - **Settings** on the card: language, microphone, the voice book, and writing the notes when you stop.
 

@@ -222,6 +222,8 @@ pub(super) fn idle(
     // the participants: the names of the page; a screenshot of the list is dropped on the card
     ui.add_space(10.0);
     let people = people_on_page(ui, bid, blocks, i);
+    // the name being added or renamed: (old name, text, first frame)
+    let eid = Id::unique(("people-edit", bid));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
         faint(ui, pal, tr(lang, "meeting_people"));
@@ -239,7 +241,7 @@ pub(super) fn idle(
                 .on_hover_text(tr(lang, "meeting_remove_person"))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if chip.clicked() {
-                *act = Some(Act::RemovePerson(bid, p.clone()));
+                ui.ctx().data_mut(|d| d.insert_temp(eid, Some((Some(p.clone()), p.clone(), true))));
             }
         }
         if people.len() > SHOWN {
@@ -254,13 +256,52 @@ pub(super) fn idle(
             .corner_radius(egui::CornerRadius::same(12));
         if ui
             .add(add)
-            .on_hover_text(tr(lang, "meeting_capture_hint"))
+            .on_hover_text(tr(lang, "meeting_add_person"))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
+            ui.ctx().data_mut(|d| d.insert_temp(eid, Some((None::<String>, String::new(), true))));
+        }
+        if crate::widgets::text_link(ui, pal, tr(lang, "meeting_from_capture")).clicked() {
             *act = Some(Act::ReadCapture(bid));
         }
     });
+    let editing: Option<(Option<String>, String, bool)> = ui.ctx().data(|d| d.get_temp(eid)).flatten();
+    if let Some((orig, mut buf, fresh)) = editing {
+        ui.add_space(4.0);
+        let mut close = false;
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut buf).desired_width(190.0).hint_text(tr(lang, "meeting_person_name")),
+            );
+            if fresh {
+                field.request_focus();
+            }
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.button(tr(lang, "meeting_person_ok")).clicked() || entered) && !buf.trim().is_empty() {
+                *act = Some(Act::SetPerson(bid, orig.clone(), buf.trim().to_string()));
+                close = true;
+            }
+            if let Some(o) = &orig {
+                if crate::widgets::text_link(ui, pal, tr(lang, "meeting_person_remove")).clicked() {
+                    *act = Some(Act::RemovePerson(bid, o.clone()));
+                    close = true;
+                }
+            }
+            if crate::widgets::text_link(ui, pal, tr(lang, "meeting_person_cancel")).clicked()
+                || ui.input(|i| i.key_pressed(egui::Key::Escape))
+            {
+                close = true;
+            }
+        });
+        ui.ctx().data_mut(|d| {
+            if close {
+                d.insert_temp(eid, None::<(Option<String>, String, bool)>);
+            } else {
+                d.insert_temp(eid, Some((orig, buf, false)));
+            }
+        });
+    }
     if people.is_empty() {
         // a visible drop target: a dashed frame the screenshot is dropped on (or clicked to choose a file)
         ui.add_space(4.0);
@@ -282,6 +323,9 @@ pub(super) fn idle(
         );
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             *act = Some(Act::ReadCapture(bid));
+        }
+        if crate::widgets::text_link(ui, pal, tr(lang, "meeting_or_type")).clicked() {
+            ui.ctx().data_mut(|d| d.insert_temp(eid, Some((None::<String>, String::new(), true))));
         }
     }
 

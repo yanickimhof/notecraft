@@ -275,6 +275,32 @@ impl NcApp {
             if erase {
                 self.meeting_action(crate::meeting::MeetingAction::EraseVoices);
             }
+            // each remembered person can be forgotten alone (the names are read again when the count changes)
+            let cache_id = egui::Id::unique("voice-book-names");
+            let cached: Option<(usize, Vec<String>)> = ui.ctx().data(|d| d.get_temp(cache_id));
+            let names = match cached {
+                Some((c, v)) if c == n => v,
+                _ => {
+                    let v = notecraft_meeting::book::Book::load().names();
+                    ui.ctx().data_mut(|d| d.insert_temp(cache_id, (n, v.clone())));
+                    v
+                }
+            };
+            let mut forget: Option<String> = None;
+            for name in &names {
+                srow(ui, &pal, name, "", None, |ui| {
+                    if ui.button(tr(lang, "meeting_person_forget")).clicked() {
+                        forget = Some(name.clone());
+                    }
+                });
+            }
+            if let Some(name) = forget {
+                let mut book = notecraft_meeting::book::Book::load();
+                if book.forget(&name) {
+                    let _ = book.save();
+                }
+                self.meeting.book_cache_reset();
+            }
         }
         // the microphone: a click steps to the next one
         srow(ui, &pal, tr(lang, "meeting_microphone"), "", None, |ui| {

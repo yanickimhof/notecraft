@@ -182,6 +182,8 @@ pub enum MeetingAction {
     ReadCaptureFile(u64, std::path::PathBuf),
     /// Take a name off the "Participants:" line of the page.
     RemovePerson(u64, String),
+    /// Add a name to the "Participants:" line, or rename one (the old name first).
+    SetPerson(u64, Option<String>, String),
     /// The names found in a screenshot, back from the worker thread.
     Captured(u64, Vec<String>),
     /// Write the notes again with the other kind of engine: "local" (a model on this Mac) or "cloud".
@@ -552,6 +554,13 @@ pub struct MeetingState {
     book_cache: std::cell::Cell<Option<usize>>,
     /// A screenshot being read on a worker thread: the block it is for and where the names arrive.
     capture: Option<(u64, std::sync::mpsc::Receiver<Vec<String>>)>,
+}
+
+impl MeetingState {
+    /// The count of people in the voice book is read again at the next frame.
+    pub fn book_cache_reset(&self) {
+        self.book_cache.set(None);
+    }
 }
 
 /// Learning the voice of the person recording from sentences they read aloud (like "Hey Siri").
@@ -1009,6 +1018,45 @@ impl NcApp {
                         b[j].text = format!("{head}: {}", left.join(", "));
                     }
                 });
+            }
+            MeetingAction::SetPerson(block, old, new) => {
+                let Some(target) = self.current.clone() else { return };
+                self.edit_page(&target, |b| {
+                    let Some(i) = b.iter().position(|x| x.id == block) else { return };
+                    let line = (0..i).rev().find(|&j| {
+                        let t = b[j].text.trim_start().to_lowercase();
+                        matches!(b[j].kind, BlockKind::Paragraph) && t.starts_with("participants") && t.contains(':')
+                    });
+                    match line {
+                        Some(j) => {
+                            let head = b[j].text.split_once(':').map(|(h, _)| h.to_string()).unwrap_or_default();
+                            let rest = b[j].text.split_once(':').map(|(_, r)| r.to_string()).unwrap_or_default();
+                            let mut all: Vec<String> =
+                                rest.split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+                            match old.as_ref().and_then(|o| all.iter().position(|n| n.eq_ignore_ascii_case(o))) {
+                                Some(k) => all[k] = new.clone(),
+                                None => {
+                                    if !all.iter().any(|n| n.eq_ignore_ascii_case(&new)) {
+                                        all.push(new.clone());
+                                    }
+                                }
+                            }
+                            b[j].text = format!("{head}: {}", all.join(", "));
+                        }
+                        None => {
+                            let depth = b[i].depth;
+                            b.insert(
+                                i,
+                                Block::new(BlockKind::Paragraph, format!("Participants: {new}")).with_depth(depth),
+                            );
+                        }
+                    }
+                });
+                if let Some(s) = self.meeting.session.as_mut().filter(|s| s.block == block) {
+                    if !s.expected.iter().any(|e| e.eq_ignore_ascii_case(&new)) {
+                        s.expected.push(new.clone());
+                    }
+                }
             }
             MeetingAction::Captured(block, names) => {
                 if names.is_empty() {
@@ -1668,6 +1716,21 @@ impl NcApp {
                 s.keep(&mic, &sys);
                 let r = s.recorder.as_ref().expect("checked above");
                 s.loudest = s.loudest.max(r.level());
+                // the person recording is heard at once: the microphone is loud and the Mac plays much less
+                if s.split {
+                    let rms = |v: &[f32]| {
+                        if v.is_empty() {
+                            0.0
+                        } else {
+                            (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt()
+                        }
+                    };
+                    let (m, y) = (rms(&mic), rms(&sys));
+                    if m > 0.015 && m > 2.0 * y {
+                        let me = s.me.clone();
+                        s.hear(&me);
+                    }
+                }
             }
             // The microphone hears people but the Mac plays nothing: the call is heard through the room, so
             // the voices are told apart on the microphone. If the Mac starts playing, the sources are kept apart again.
