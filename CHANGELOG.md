@@ -4,7 +4,7 @@ New features by version. Bug fixes are not itemised.
 
 ## 0.8.5 (2026-12-11)
 
-- Meetings: long lists of participants wrap cleanly on the card, and names are read from a screenshot much more reliably (lists of names, status icons next to a name, interface words, initials and cut-off names)
+- Meetings: long lists of participants wrap cleanly on the card, and names are read from a screenshot much more reliably (lists of names, status icons next to a name, interface words, initials and cut-off names); the participants card has a visible drop area, a new screenshot replaces the list, and a click removes a name
 
 ## 0.8.4 (2026-12-11)
 

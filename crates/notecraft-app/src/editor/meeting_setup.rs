@@ -104,8 +104,8 @@ fn template_menu(ui: &mut Ui, pal: &Pal, lang: crate::i18n::Lang, v: &View) -> O
     let cur = tpls
         .iter()
         .find(|(k, _)| *k == v.template)
-        .map(|(_, l)| short(l, 24))
-        .unwrap_or_else(|| short(crate::meeting::template_label(lang, &v.template), 24));
+        .map(|(_, l)| short(l, 40))
+        .unwrap_or_else(|| short(crate::meeting::template_label(lang, &v.template), 40));
     tpls.push(("__manage__".to_string(), tr(lang, "meeting_manage_templates").to_string()));
     quiet_menu(ui, pal, &cur, &tpls, &v.template, tr(lang, "meeting_template")).map(|k| {
         if k == "__manage__" {
@@ -228,17 +228,25 @@ pub(super) fn idle(
         // chips are single widgets, so they wrap to the next line as a whole and never squeeze their text
         const SHOWN: usize = 12;
         for p in people.iter().take(SHOWN) {
-            ui.add(
-                egui::Button::new(RichText::new(p).size(12.5).color(pal.text))
-                    .fill(pal.bg)
-                    .stroke(Stroke::new(1.0, pal.border))
-                    .corner_radius(egui::CornerRadius::same(12))
-                    .sense(egui::Sense::hover())
-                    .wrap_mode(egui::TextWrapMode::Extend),
-            );
+            let chip = ui
+                .add(
+                    egui::Button::new(RichText::new(p).size(12.5).color(pal.text))
+                        .fill(pal.bg)
+                        .stroke(Stroke::new(1.0, pal.border))
+                        .corner_radius(egui::CornerRadius::same(12))
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                )
+                .on_hover_text(tr(lang, "meeting_remove_person"))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if chip.clicked() {
+                *act = Some(Act::RemovePerson(bid, p.clone()));
+            }
         }
         if people.len() > SHOWN {
             faint(ui, pal, &format!("+{}", people.len() - SHOWN));
+        }
+        if people.is_empty() {
+            return;
         }
         let add = egui::Button::new(RichText::new("+").size(13.0).color(pal.text_secondary))
             .fill(egui::Color32::TRANSPARENT)
@@ -254,8 +262,27 @@ pub(super) fn idle(
         }
     });
     if people.is_empty() {
-        ui.add_space(2.0);
-        faint(ui, pal, tr(lang, "meeting_people_hint"));
+        // a visible drop target: a dashed frame the screenshot is dropped on (or clicked to choose a file)
+        ui.add_space(4.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), egui::Sense::click());
+        let hot = resp.hovered();
+        if hot {
+            ui.painter().rect_filled(rect, 10.0, pal.accent_soft);
+        }
+        let stroke = Stroke::new(1.2, if hot { pal.accent } else { pal.text_faint });
+        let r = rect.shrink(0.5);
+        let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+        ui.painter().extend(egui::Shape::dashed_line(&pts, stroke, 5.0, 4.0));
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            tr(lang, "meeting_drop_zone"),
+            egui::FontId::proportional(12.5),
+            if hot { pal.text } else { pal.text_secondary },
+        );
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            *act = Some(Act::ReadCapture(bid));
+        }
     }
 
     ui.add_space(10.0);

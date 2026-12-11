@@ -180,6 +180,10 @@ pub enum MeetingAction {
     Toggle(&'static str),
     /// The same, for an image dropped on the card.
     ReadCaptureFile(u64, std::path::PathBuf),
+    /// Take a name off the "Participants:" line of the page.
+    RemovePerson(u64, String),
+    /// The names found in a screenshot, back from the worker thread.
+    Captured(u64, Vec<String>),
     /// Write the notes again with the other kind of engine: "local" (a model on this Mac) or "cloud".
     NotesWith(u64, String),
     /// How the meeting is held: "auto", "headset", "room" or "hybrid".
@@ -546,6 +550,8 @@ pub struct MeetingState {
     pub enroll: Option<Enroll>,
     /// People in the voice book, read once and again after a change.
     book_cache: std::cell::Cell<Option<usize>>,
+    /// A screenshot being read on a worker thread: the block it is for and where the names arrive.
+    capture: Option<(u64, std::sync::mpsc::Receiver<Vec<String>>)>,
 }
 
 /// Learning the voice of the person recording from sentences they read aloud (like "Hey Siri").
@@ -912,6 +918,7 @@ impl NcApp {
                     self.prefs.meeting.template = key;
                 }
                 self.meeting.error = None;
+                self.toast = Some((self.t("meeting_reset_done").to_string(), Instant::now()));
                 self.meeting.silent_device = None;
                 self.meeting.mic_help = false;
                 self.meeting.audio_help = false;
@@ -966,7 +973,44 @@ impl NcApp {
                         f
                     }
                 };
-                let names = notecraft_meeting::ocr::read_names(&file);
+                // text recognition takes a moment: it runs off the interface thread so the app never freezes
+                if self.meeting.capture.is_some() {
+                    return;
+                }
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(notecraft_meeting::ocr::read_names(&file));
+                });
+                self.meeting.capture = Some((block, rx));
+                self.toast = Some((self.t("meeting_capture_reading").to_string(), Instant::now()));
+            }
+            MeetingAction::RemovePerson(block, name) => {
+                let Some(target) = self.current.clone() else { return };
+                self.edit_page(&target, |b| {
+                    let Some(i) = b.iter().position(|x| x.id == block) else { return };
+                    let Some(j) = (0..i).rev().find(|&j| {
+                        let t = b[j].text.trim_start().to_lowercase();
+                        matches!(b[j].kind, BlockKind::Paragraph) && t.starts_with("participants") && t.contains(':')
+                    }) else {
+                        return;
+                    };
+                    let Some((head, rest)) = b[j].text.split_once(':').map(|(h, r)| (h.to_string(), r.to_string()))
+                    else {
+                        return;
+                    };
+                    let left: Vec<String> = rest
+                        .split(',')
+                        .map(|n| n.trim().to_string())
+                        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(&name))
+                        .collect();
+                    if left.is_empty() {
+                        b.remove(j);
+                    } else {
+                        b[j].text = format!("{head}: {}", left.join(", "));
+                    }
+                });
+            }
+            MeetingAction::Captured(block, names) => {
                 if names.is_empty() {
                     self.toast = Some((self.t("meeting_capture_none").to_string(), Instant::now()));
                     return;
@@ -981,10 +1025,9 @@ impl NcApp {
                     });
                     match line {
                         Some(j) => {
-                            let (head, rest) =
-                                b[j].text.split_once(':').map(|(h, r)| (h.to_string(), r.to_string())).unwrap();
-                            let mut all: Vec<String> =
-                                rest.split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+                            // the names of a new screenshot replace the old list, so a wrong picture is just replaced
+                            let head = b[j].text.split_once(':').map(|(h, _)| h.to_string()).unwrap_or_default();
+                            let mut all: Vec<String> = Vec::new();
                             for n in &names {
                                 if !all.iter().any(|a| a.eq_ignore_ascii_case(n)) {
                                     all.push(n.clone());
@@ -1549,6 +1592,17 @@ impl NcApp {
 
     /// Called every frame: moves audio to the transcriber, text to the page, and collects finished jobs.
     pub fn poll_meeting(&mut self, ctx: &egui::Context) {
+        if let Some((block, rx)) = &self.meeting.capture {
+            match rx.try_recv() {
+                Ok(names) => {
+                    let block = *block;
+                    self.meeting.capture = None;
+                    self.meeting_action(MeetingAction::Captured(block, names));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+                Err(_) => self.meeting.capture = None,
+            }
+        }
         if !self.meeting_busy() {
             return;
         }

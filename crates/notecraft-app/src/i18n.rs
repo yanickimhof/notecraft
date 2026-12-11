@@ -550,6 +550,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("sit_help_room", "One microphone in the room. Every voice is told apart, without a remote track.", "Un seul micro dans la pièce. Chaque voix est reconnue, sans piste distante."),
     ("sit_help_hybrid", "People in the room and others on a call. Both tracks are recorded, the echo is removed and each person is counted once.", "Des personnes dans la pièce et d'autres en visio. Les deux pistes sont enregistrées, l'écho est retiré et chaque personne n'est comptée qu'une fois."),
     ("meeting_people", "Participants", "Participants"),
+    ("meeting_drop_zone", "Drop a screenshot of the participants here, or click to choose one", "Déposez ici une capture des participants, ou cliquez pour en choisir une"),
     ("meeting_people_hint", "Write \"Participants: ...\" on the page, or drop a screenshot of the list on this card.", "Écrivez « Participants : … » sur la page, ou glissez une capture de la liste sur cette carte."),
     ("meeting_drop_title", "Drop the screenshot of the participants", "Déposez la capture des participants"),
     ("meeting_drop_sub", "Read on your Mac, nothing is sent", "Lue sur votre Mac, rien n'est envoyé"),
@@ -569,6 +570,9 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Pick a screenshot of the participants list, or drop it on this card: the names are read on this Mac and added to the page",
         "Choisissez une capture de la liste des participants, ou déposez-la sur cette carte : les noms sont lus sur ce Mac et ajoutés à la page",
     ),
+    ("meeting_capture_reading", "Reading the screenshot\u{2026}", "Lecture de la capture\u{2026}"),
+    ("meeting_reset_done", "Meeting settings reset to their defaults", "Réglages des réunions remis par défaut"),
+    ("meeting_remove_person", "Click to remove this name", "Cliquer pour retirer ce nom"),
     ("meeting_capture_none", "No names found in this image", "Aucun nom trouvé dans cette image"),
     ("meeting_capture_added", "{n} participant(s) added", "{n} participant(s) ajouté(s)"),
     (
