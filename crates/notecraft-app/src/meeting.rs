@@ -134,7 +134,7 @@ impl Default for MeetingPrefs {
             stretch_notes: true,
             vad: true,
             situation: "auto".into(),
-            remember_voices: false,
+            remember_voices: true,
             rev: PREFS_REV,
             notes_seeded: false,
             seed_failed: false,
@@ -167,7 +167,6 @@ pub enum MeetingAction {
     OpenMicSettings,
     OpenAudioSettings,
     SetMicrophone(String),
-    SetSource(String),
     SetLanguage(String),
     /// Switch to this microphone and start again (offered when the first one only sent silence).
     UseMicrophone(String, u64),
@@ -177,6 +176,8 @@ pub enum MeetingAction {
     Diagnostic(u64),
     /// Read the names of the participants from a screenshot (chosen in a file dialog, read on this Mac).
     ReadCapture(u64),
+    /// Switch one option of the settings of the card: "auto_notes" or "remember_voices".
+    Toggle(&'static str),
     /// The same, for an image dropped on the card.
     ReadCaptureFile(u64, std::path::PathBuf),
     /// Write the notes again with the other kind of engine: "local" (a model on this Mac) or "cloud".
@@ -231,6 +232,8 @@ pub struct View {
     pub book_size: usize,
     /// The notes will be written by a cloud engine (the transcript itself always stays on this Mac).
     pub notes_cloud: bool,
+    /// Write the notes as soon as the recording stops (a switch of the settings of the card).
+    pub auto_notes: bool,
 }
 
 /// One person of the meeting being recorded.
@@ -758,6 +761,7 @@ impl NcApp {
             bubbles: m.session.as_ref().map(Session::bubbles).unwrap_or_default(),
             free_names: m.session.as_ref().map(Session::free_names).unwrap_or_default(),
             guesses: m.session.as_ref().map(Session::guesses).unwrap_or_default(),
+            auto_notes: self.prefs.meeting.auto_notes,
             notes_cloud: self.prefs.ai.engine != crate::ai_panel::EngineChoice::Ollama
                 && !self.prefs.ai.network_lockdown,
             book_size: if self.prefs.meeting.remember_voices {
@@ -917,7 +921,17 @@ impl NcApp {
                 self.meeting.mics_checked = None;
             }
             MeetingAction::SetMicrophone(m) => self.prefs.meeting.microphone = m,
-            MeetingAction::SetSource(s) => self.prefs.meeting.source = s,
+            MeetingAction::Toggle(k) => {
+                let p = &mut self.prefs.meeting;
+                match k {
+                    "auto_notes" => p.auto_notes = !p.auto_notes,
+                    "remember_voices" => {
+                        p.remember_voices = !p.remember_voices;
+                        self.meeting.book_cache.set(None);
+                    }
+                    _ => {}
+                }
+            }
             MeetingAction::SetLanguage(l) => self.prefs.meeting.language = l,
             MeetingAction::SetSituation(k) => {
                 self.prefs.meeting.apply_situation(&k);
@@ -2339,9 +2353,9 @@ mod tests {
     }
 
     #[test]
-    fn older_settings_files_get_the_new_options_switched_off() {
+    fn older_settings_files_get_the_voice_book_switched_on() {
         let p: MeetingPrefs = serde_json::from_str(r#"{"language":"fr","source":"mic"}"#).unwrap();
-        assert!(!p.remember_voices);
+        assert!(p.remember_voices);
         assert_eq!(p.language, "fr");
     }
 

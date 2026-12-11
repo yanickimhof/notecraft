@@ -897,6 +897,7 @@ mod helpers;
 mod image_block;
 mod keys;
 mod meeting_card;
+mod meeting_setup;
 mod menus;
 mod richpaste;
 mod rows;

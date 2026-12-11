@@ -2,6 +2,12 @@
 
 New features by version. Bug fixes are not itemised.
 
+## 0.8.4 (2026-12-11)
+
+- Meetings: a simpler meeting card, with one Record button, a choice between Automatic, Call, Room and Hybrid, the participants as small chips, a single status line and the few settings that matter folded under Settings
+- Meetings: the voice book is on by default; it stays on this Mac only and can be erased at any time
+- Meetings: a thinner, clearer progress bar when a model downloads
+
 ## 0.8.3 (2026-12-11)
 
 - Meetings: say how the meeting is held (video call with a headset, a room, or a hybrid of both), also while recording
