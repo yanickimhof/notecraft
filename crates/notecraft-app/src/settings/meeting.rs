@@ -219,6 +219,19 @@ impl NcApp {
         ui.separator();
         ui.add_space(4.0);
 
+        // how the meeting is held: sets what is recorded below
+        let mut situation = self.prefs.meeting.situation.clone();
+        srow_tip(ui, &pal, tr(lang, "meeting_situation_row"), "", None, tr(lang, "meeting_situation"), |ui| {
+            let opts: Vec<(String, Glyph, String)> =
+                [("auto", "sit_auto"), ("headset", "sit_headset"), ("room", "sit_room"), ("hybrid", "sit_hybrid")]
+                    .iter()
+                    .map(|(k, t)| (k.to_string(), Glyph::None, tr(lang, t).to_string()))
+                    .collect();
+            cycle(ui, &pal, &mut situation, &opts, true);
+        });
+        if situation != self.prefs.meeting.situation {
+            self.prefs.meeting.apply_situation(&situation);
+        }
         // what is recorded: the microphone, the system audio, or both
         srow_tip(ui, &pal, tr(lang, "meeting_source"), "", None, tr(lang, "meeting_source_hint"), |ui| {
             for (id, g, k) in [
@@ -228,6 +241,7 @@ impl NcApp {
             ] {
                 if icon_choice(ui, &pal, g, self.prefs.meeting.source == id, tr(lang, k)).clicked() {
                     self.prefs.meeting.source = id.to_string();
+                    self.prefs.meeting.situation = "auto".into();
                 }
             }
         });
@@ -236,6 +250,31 @@ impl NcApp {
             srow_tip(ui, &pal, tr(lang, "meeting_room_voices"), "", None, tr(lang, "meeting_room_voices_hint"), |ui| {
                 toggle(ui, &pal, &mut self.prefs.meeting.room_voices);
             });
+        }
+        // the voices of people named in meetings, kept on this Mac to offer their names next time
+        srow_tip(
+            ui,
+            &pal,
+            tr(lang, "meeting_remember_voices"),
+            "",
+            None,
+            tr(lang, "meeting_remember_voices_hint"),
+            |ui| {
+                toggle(ui, &pal, &mut self.prefs.meeting.remember_voices);
+            },
+        );
+        if self.prefs.meeting.remember_voices {
+            let n = self.voice_book_size();
+            let mut erase = false;
+            srow(ui, &pal, tr(lang, "meeting_voice_book"), "", None, |ui| {
+                if n > 0 && ui.button(tr(lang, "meeting_voice_erase")).clicked() {
+                    erase = true;
+                }
+                ui.label(format!("{n}"));
+            });
+            if erase {
+                self.meeting_action(crate::meeting::MeetingAction::EraseVoices);
+            }
         }
         // the microphone: a click steps to the next one
         srow(ui, &pal, tr(lang, "meeting_microphone"), "", None, |ui| {

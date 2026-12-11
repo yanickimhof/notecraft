@@ -2,6 +2,15 @@
 
 New features by version. Bug fixes are not itemised.
 
+## 0.8.3 (2026-12-11)
+
+- Meetings: say how the meeting is held (video call with a headset, a room, or a hybrid of both), also while recording
+- Meetings: one bubble per person, lit while they speak; click a voice to name it and the name is applied to the whole transcript and the notes, with names offered from what people say and from the participants listed
+- Meetings: an optional voice book, kept on this Mac only, recognises people you named in earlier meetings (off by default, each voice can be erased)
+- Meetings: read the participants from a screenshot of the call window or the invitation, picked or dropped on the meeting card (text recognised on this Mac, nothing sent), added to the page and to the people expected
+- Meetings: a badge says whether the notes are written on this Mac or by a cloud engine; audio, voices and names always stay on this Mac
+- Local models: a short note beside each model to help choose, and two larger models under a 18 GB download
+
 ## 0.8.1 (2026-12-10)
 
 - Meetings: your voice is no longer dropped in a hybrid call, silence and repeated or invented lines (subtitle credits, "...") are rejected, lines are in the order of the recording and heard once

@@ -107,7 +107,7 @@ fn filters() -> &'static Vec<Vec<f32>> {
 }
 
 /// Pitch of one frame by autocorrelation, 70 to 400 Hz; `None` when the frame is not clearly voiced.
-fn pitch(frame: &[f32]) -> Option<f32> {
+pub(crate) fn pitch(frame: &[f32]) -> Option<f32> {
     let (min_lag, max_lag) = (SAMPLE_RATE / 400, SAMPLE_RATE / 70);
     if frame.len() <= max_lag + 20 {
         return None;
@@ -315,6 +315,39 @@ impl Diarizer {
             };
             id
         }
+    }
+
+    /// The voices heard so far: number (from 0), vector and seconds of speech (neural model only).
+    pub fn voices(&self) -> Vec<(usize, Vec<f32>, f32)> {
+        #[cfg(target_os = "macos")]
+        {
+            self.centres.iter().enumerate().map(|(i, (c, w))| (i, c.clone(), *w)).collect()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Vec::new()
+        }
+    }
+
+    /// What each voice is in the end: the vector and seconds of every final number of `map` (the answer of
+    /// `consolidate`), the voices joined into one weighted by their speech.
+    pub fn final_prints(&self, map: &[Option<usize>]) -> Vec<(usize, Vec<f32>, f32)> {
+        let mut out: Vec<(usize, Vec<f32>, f32)> = Vec::new();
+        #[cfg(target_os = "macos")]
+        for (i, (c, w)) in self.centres.iter().enumerate() {
+            let Some(Some(k)) = map.get(i) else { continue };
+            match out.iter_mut().find(|o| o.0 == *k) {
+                Some(o) => {
+                    o.1 = merge(&o.1, o.2, c, *w);
+                    o.2 += *w;
+                }
+                None => out.push((*k, c.clone(), *w)),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = map;
+        out.sort_by_key(|o| o.0);
+        out
     }
 
     /// The voice of the person recording, learnt in earlier meetings (neural model only).

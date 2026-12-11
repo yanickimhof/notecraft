@@ -18,6 +18,20 @@ pub struct ChatModel {
     pub size_gb: f32,
     /// Memory of the Mac from which it is a sensible choice.
     pub min_ram_gb: u32,
+    /// A short note shown next to the model, in English and in French, to help choose ("" = none).
+    pub note: String,
+    pub note_fr: String,
+}
+
+impl ChatModel {
+    /// The note in the language of the app (the English one when there is no French one).
+    pub fn note(&self, french: bool) -> &str {
+        if french && !self.note_fr.is_empty() {
+            &self.note_fr
+        } else {
+            &self.note
+        }
+    }
 }
 
 /// An embedding model for the search by meaning.
@@ -41,13 +55,33 @@ impl Default for Catalog {
     fn default() -> Self {
         // sizes from the Ollama library; the small models (4 and 8 billion parameters) are no longer offered
         let chat = [
-            ("qwen3.5:9b", 7.6, 16),
-            ("gemma4:26b-mlx", 18.0, 24),
-            ("qwen3.6:27b-mlx", 19.0, 32),
-            ("qwen3.6:35b-mlx", 23.0, 48),
+            ("qwen3.5:9b", 7.6, 16, "Light and fast, suits a 16 GB Mac", "Léger et rapide, convient à un Mac de 16 Go"),
+            (
+                "qwen3.6:27b-q4_K_M",
+                17.0,
+                32,
+                "Best quality under a 18 GB download: dense 27B, needs 32 GB of memory",
+                "Meilleure qualité sous 18 Go de téléchargement : 27B dense, demande 32 Go de mémoire",
+            ),
+            (
+                "gemma4:26b-nvfp4",
+                16.0,
+                24,
+                "Under a 18 GB download and faster than the 27B, needs 24 GB of memory",
+                "Sous 18 Go de téléchargement et plus rapide que le 27B, demande 24 Go de mémoire",
+            ),
+            ("gemma4:26b-mlx", 18.0, 24, "Larger, needs 24 GB", "Plus grand, demande 24 Go"),
+            ("qwen3.6:27b-mlx", 19.0, 32, "Larger, needs 32 GB", "Plus grand, demande 32 Go"),
+            ("qwen3.6:35b-mlx", 23.0, 48, "The largest, needs 48 GB", "Le plus grand, demande 48 Go"),
         ]
         .into_iter()
-        .map(|(t, s, r)| ChatModel { tag: t.into(), size_gb: s, min_ram_gb: r })
+        .map(|(t, s, r, n, f)| ChatModel {
+            tag: t.into(),
+            size_gb: s,
+            min_ram_gb: r,
+            note: n.into(),
+            note_fr: f.into(),
+        })
         .collect();
         let embeddings = crate::EMBEDDING_MODELS
             .iter()
@@ -89,9 +123,23 @@ impl Catalog {
             if !valid_tag(tag) || !(0.1..=500.0).contains(&size) || ram > 1024 {
                 continue;
             }
-            let m = ChatModel { tag: tag.into(), size_gb: size as f32, min_ram_gb: ram as u32 };
+            let short = |k: &str| e[k].as_str().filter(|n| n.len() <= 120).unwrap_or("").to_string();
+            let mut m = ChatModel {
+                tag: tag.into(),
+                size_gb: size as f32,
+                min_ram_gb: ram as u32,
+                note: short("note"),
+                note_fr: short("note_fr"),
+            };
             match self.chat.iter_mut().find(|x| x.tag == tag) {
-                Some(x) => *x = m,
+                Some(x) => {
+                    // a downloaded entry without a note keeps the one of the built-in list
+                    if m.note.is_empty() && m.note_fr.is_empty() {
+                        m.note.clone_from(&x.note);
+                        m.note_fr.clone_from(&x.note_fr);
+                    }
+                    *x = m;
+                }
                 None => self.chat.push(m),
             }
         }
@@ -196,6 +244,19 @@ mod tests {
         assert!(c.chat_for(64).iter().any(|m| m.tag.starts_with("qwen4")));
         assert!(c.chat_for(16).iter().any(|m| m.tag == "qwen3.5:9b"));
         assert!(!c.chat_for(16).iter().any(|m| m.tag == "gemma4:26b-mlx"));
+    }
+
+    #[test]
+    fn a_model_under_18_gb_of_download_is_offered_with_a_note_in_each_language() {
+        let c = Catalog::default();
+        let tags: Vec<String> = c.chat_for(24).iter().map(|m| m.tag.clone()).collect();
+        assert!(tags.contains(&"gemma4:26b-nvfp4".to_string()), "{tags:?}");
+        assert!(!tags.contains(&"qwen3.6:27b-q4_K_M".to_string()), "{tags:?}");
+        let m = c.chat.iter().find(|m| m.tag == "gemma4:26b-nvfp4").unwrap();
+        assert!(m.note(false).contains("18 GB") && m.note(true).contains("18 Go"));
+        // a downloaded entry without a note keeps the built-in one
+        let c = c.merged_with(r#"{"chat":[{"tag":"gemma4:26b-nvfp4","size_gb":16,"min_ram_gb":24}]}"#);
+        assert!(!c.chat.iter().find(|m| m.tag == "gemma4:26b-nvfp4").unwrap().note(false).is_empty());
     }
 
     #[test]

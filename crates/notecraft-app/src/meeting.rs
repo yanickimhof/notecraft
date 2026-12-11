@@ -58,6 +58,11 @@ pub struct MeetingPrefs {
     pub stretch_notes: bool,
     /// Let Whisper skip silence and noise with the voice activity model, once it is downloaded.
     pub vad: bool,
+    /// How the meeting is held: "auto", "headset" (a video call with a headset), "room" (people around one
+    /// microphone) or "hybrid" (a room and a video call). It sets the source and the room voices.
+    pub situation: String,
+    /// Keep the voices of people named in meetings on this Mac (no audio), to offer their names next time.
+    pub remember_voices: bool,
     /// Version of these settings; missing in files written before 0.8.0 (then 0), see `upgrade`.
     #[serde(default)]
     pub rev: u32,
@@ -67,6 +72,19 @@ pub struct MeetingPrefs {
 const PREFS_REV: u32 = 3;
 
 impl MeetingPrefs {
+    /// Sets what is recorded for a situation. A call (with a headset or in a hybrid meeting) records the
+    /// microphone and the system audio; a room records the microphone alone and tells the voices apart.
+    pub fn apply_situation(&mut self, situation: &str) {
+        let (source, room) = match situation {
+            "room" => ("mic", true),
+            "hybrid" => ("both", true),
+            _ => ("both", false),
+        };
+        self.situation = if matches!(situation, "headset" | "room" | "hybrid") { situation } else { "auto" }.into();
+        self.source = source.into();
+        self.room_voices = room;
+    }
+
     /// Brings settings saved by an older version up to date: from 0.8.0, meetings record the microphone and
     /// the system audio by default (macOS asks once for the system audio, then remembers).
     pub fn upgrade(&mut self) {
@@ -82,6 +100,16 @@ impl MeetingPrefs {
                 .to_string();
         }
         self.rev = PREFS_REV;
+    }
+}
+
+/// The most voices to find besides the person recording: with their own track (`own_track`), the list of
+/// attendees holds them too. 0 stays 0 (no list on the page).
+fn other_voices(attendees: usize, own_track: bool) -> usize {
+    if own_track && attendees > 1 {
+        attendees - 1
+    } else {
+        attendees
     }
 }
 
@@ -105,6 +133,8 @@ impl Default for MeetingPrefs {
             notes_ai: true,
             stretch_notes: true,
             vad: true,
+            situation: "auto".into(),
+            remember_voices: false,
             rev: PREFS_REV,
             notes_seeded: false,
             seed_failed: false,
@@ -145,8 +175,18 @@ pub enum MeetingAction {
     RenameSpeaker(u64, String, String),
     /// Show what really happened in this meeting: settings, engines, languages, levels, notes.
     Diagnostic(u64),
+    /// Read the names of the participants from a screenshot (chosen in a file dialog, read on this Mac).
+    ReadCapture(u64),
+    /// The same, for an image dropped on the card.
+    ReadCaptureFile(u64, std::path::PathBuf),
     /// Write the notes again with the other kind of engine: "local" (a model on this Mac) or "cloud".
     NotesWith(u64, String),
+    /// How the meeting is held: "auto", "headset", "room" or "hybrid".
+    SetSituation(String),
+    /// A voice of the meeting being recorded is this person: (meeting block, label, name).
+    NameVoice(u64, String, String),
+    /// Erase the whole voice book.
+    EraseVoices,
 }
 
 /// What the editor shows on the card, copied each frame.
@@ -178,6 +218,64 @@ pub struct View {
     pub source: String,
     /// Spoken language of the transcript: "auto", "en" or "fr".
     pub language: String,
+    /// How the meeting is held ("auto", "headset", "room", "hybrid") and whether voices are kept.
+    pub situation: String,
+    pub remember_voices: bool,
+    /// People of the meeting being recorded, one bubble each.
+    pub bubbles: Vec<BubbleView>,
+    /// Names expected on the page that no voice has taken yet.
+    pub free_names: Vec<String>,
+    /// Names offered for voices: (label, name), from the voice book and from what people say.
+    pub guesses: Vec<(String, String)>,
+    /// People in the voice book.
+    pub book_size: usize,
+    /// The notes will be written by a cloud engine (the transcript itself always stays on this Mac).
+    pub notes_cloud: bool,
+}
+
+/// One person of the meeting being recorded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BubbleView {
+    /// The label to rename: the speaker name in the transcript.
+    pub key: String,
+    pub shown: String,
+    /// 0: expected, not heard yet; 1: heard and named; 2: heard, still "Speaker N".
+    pub kind: u8,
+    pub speaking: bool,
+}
+
+/// How long a bubble stays lit after its voice was last heard.
+const SPEAKING_SECS: f32 = 6.0;
+
+/// The speaker of each line of a piece of transcript ("[12:31] Speaker 2 : hello").
+fn labels_in(text: &str) -> Vec<String> {
+    text.split('\n')
+        .filter_map(|l| notecraft_meeting::split_time(l).1.split_once(" : ").map(|(w, _)| w.trim().to_string()))
+        .filter(|w| !w.is_empty() && w.chars().count() <= 40)
+        .collect()
+}
+
+/// The same piece of transcript with the voices that were named while recording called by their names.
+fn relabel(text: &str, names: &[(String, String)]) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    text.split('\n')
+        .map(|l| {
+            let (time, body) = notecraft_meeting::split_time(l);
+            match body.split_once(" : ") {
+                Some((who, rest)) => match names.iter().find(|(old, _)| old == who.trim()) {
+                    Some((_, new)) => match time {
+                        Some(t) => format!("{t} {new} : {rest}"),
+                        None => format!("{new} : {rest}"),
+                    },
+                    None => l.to_string(),
+                },
+                None => l.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 struct Session {
@@ -217,6 +315,18 @@ struct Session {
     wav_sys: Option<WavWriter>,
     /// Sums of squares and sample counts of the current ten-second window (microphone, system), and its start.
     window: (f64, usize, f64, usize, f32),
+    /// People expected (names on the page), and the voices heard so far with when they were last heard.
+    expected: Vec<String>,
+    voices: Vec<(String, Option<Instant>)>,
+    /// Names given to voices while recording: (label then, name). Applied to every later line.
+    names: Vec<(String, String)>,
+    /// Voice number (from 1) and the name it was given, to keep in the voice book at the end.
+    bound: Vec<(usize, String)>,
+    /// Names offered by the voice book (label, name) and by what people said.
+    offers: Vec<(String, String)>,
+    said: Vec<(String, String)>,
+    /// The voice of each final number at the end of the meeting.
+    prints: Vec<(usize, Vec<f32>, f32)>,
 }
 
 impl Session {
@@ -263,6 +373,80 @@ impl Session {
             self.trace.levels.push(Levels { at, mic: rms(ms, mn), system: rms(ss, sn) });
             self.window = (0.0, 0, 0.0, 0, at + secs);
         }
+    }
+
+    /// A voice was heard now.
+    fn hear(&mut self, label: &str) {
+        let now = Some(Instant::now());
+        match self.voices.iter_mut().find(|v| v.0 == label) {
+            Some(v) => v.1 = now,
+            None => self.voices.push((label.to_string(), now)),
+        }
+    }
+
+    /// Gives a voice a name: the lines so far and the ones to come, the bubble, and a trace for the voice book.
+    fn name_voice(&mut self, label: &str, name: &str) {
+        let name = name.trim();
+        if name.is_empty() || name == label {
+            return;
+        }
+        self.names.retain(|(old, _)| old != label);
+        self.names.push((label.to_string(), name.to_string()));
+        let one = [(label.to_string(), name.to_string())];
+        for p in &mut self.parts {
+            *p = relabel(p, &one);
+        }
+        if let Some(i) = self.voices.iter().position(|v| v.0 == label) {
+            let heard = self.voices[i].1;
+            self.voices.remove(i);
+            match self.voices.iter_mut().find(|v| v.0 == name) {
+                Some(v) => v.1 = v.1.max(heard),
+                None => self.voices.insert(i.min(self.voices.len()), (name.to_string(), heard)),
+            }
+        }
+        if let Some(n) = label.rsplit_once(' ').and_then(|(_, n)| n.parse::<usize>().ok()) {
+            self.bound.retain(|(k, _)| *k != n);
+            self.bound.push((n, name.to_string()));
+        }
+        self.offers.retain(|(l, n)| l != label && !n.eq_ignore_ascii_case(name));
+        self.said.retain(|(l, n)| l != label && !n.eq_ignore_ascii_case(name));
+    }
+
+    /// One bubble per voice heard, then one per person expected that nobody has taken yet.
+    fn bubbles(&self) -> Vec<BubbleView> {
+        let mut out: Vec<BubbleView> = self
+            .voices
+            .iter()
+            .map(|(l, t)| BubbleView {
+                key: l.clone(),
+                shown: l.clone(),
+                kind: if notecraft_meeting::names::is_numbered(l) { 2 } else { 1 },
+                speaking: t.is_some_and(|t| t.elapsed().as_secs_f32() < SPEAKING_SECS),
+            })
+            .collect();
+        for n in self.free_names() {
+            out.push(BubbleView { key: n.clone(), shown: n, kind: 0, speaking: false });
+        }
+        out
+    }
+
+    fn free_names(&self) -> Vec<String> {
+        self.expected.iter().filter(|n| !self.voices.iter().any(|v| v.0.eq_ignore_ascii_case(n))).cloned().collect()
+    }
+
+    /// Names to offer: from the voice book first, then from what people said, only for voices not named yet.
+    fn guesses(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (l, n) in self.offers.iter().chain(self.said.iter()) {
+            let free = self.expected.is_empty() || self.expected.iter().any(|e| e.eq_ignore_ascii_case(n));
+            if free
+                && self.voices.iter().any(|v| &v.0 == l)
+                && !out.iter().any(|(ol, on)| ol == l || on.eq_ignore_ascii_case(n))
+            {
+                out.push((l.clone(), n.clone()));
+            }
+        }
+        out
     }
 
     fn note(&mut self, what: &str) {
@@ -357,6 +541,8 @@ pub struct MeetingState {
     pub diagnostic: Option<Diagnostic>,
     /// The window where the person reads sentences aloud so the app learns their voice.
     pub enroll: Option<Enroll>,
+    /// People in the voice book, read once and again after a change.
+    book_cache: std::cell::Cell<Option<usize>>,
 }
 
 /// Learning the voice of the person recording from sentences they read aloud (like "Hey Siri").
@@ -518,6 +704,16 @@ impl NcApp {
             .unwrap_or(&MODELS[MODELS.len() - 1])
     }
 
+    /// People in the voice book (read once, again after a change).
+    pub fn voice_book_size(&self) -> usize {
+        let m = &self.meeting;
+        m.book_cache.get().unwrap_or_else(|| {
+            let n = notecraft_meeting::book::Book::load().entries.len();
+            m.book_cache.set(Some(n));
+            n
+        })
+    }
+
     pub fn meeting_view(&self) -> View {
         let m = &self.meeting;
         let model = self.meeting_model();
@@ -557,6 +753,22 @@ impl NcApp {
             microphone: self.prefs.meeting.microphone.clone(),
             source: self.prefs.meeting.source.clone(),
             language: self.prefs.meeting.language.clone(),
+            situation: self.prefs.meeting.situation.clone(),
+            remember_voices: self.prefs.meeting.remember_voices,
+            bubbles: m.session.as_ref().map(Session::bubbles).unwrap_or_default(),
+            free_names: m.session.as_ref().map(Session::free_names).unwrap_or_default(),
+            guesses: m.session.as_ref().map(Session::guesses).unwrap_or_default(),
+            notes_cloud: self.prefs.ai.engine != crate::ai_panel::EngineChoice::Ollama
+                && !self.prefs.ai.network_lockdown,
+            book_size: if self.prefs.meeting.remember_voices {
+                m.book_cache.get().unwrap_or_else(|| {
+                    let n = notecraft_meeting::book::Book::load().entries.len();
+                    m.book_cache.set(Some(n));
+                    n
+                })
+            } else {
+                0
+            },
         }
     }
 
@@ -707,6 +919,91 @@ impl NcApp {
             MeetingAction::SetMicrophone(m) => self.prefs.meeting.microphone = m,
             MeetingAction::SetSource(s) => self.prefs.meeting.source = s,
             MeetingAction::SetLanguage(l) => self.prefs.meeting.language = l,
+            MeetingAction::SetSituation(k) => {
+                self.prefs.meeting.apply_situation(&k);
+                // what is recorded cannot change in the middle of a recording
+                let running = self.meeting.session.as_ref().map(|s| s.trace.source.clone());
+                if running.is_some_and(|r| r != self.prefs.meeting.source) {
+                    self.toast = Some((self.t("meeting_situation_later").to_string(), Instant::now()));
+                }
+            }
+            MeetingAction::NameVoice(block, label, name) => {
+                let Some(s) = self.meeting.session.as_mut().filter(|s| s.block == block) else { return };
+                s.name_voice(&label, &name);
+                let target = s.target.clone();
+                self.edit_page(&target, |b| {
+                    let Some(i) = b.iter().position(|x| x.id == block) else { return };
+                    if let Some(j) = locate(b, i).transcript {
+                        rename_speaker(b, j, &label, name.trim());
+                    }
+                });
+            }
+            MeetingAction::ReadCapture(block) | MeetingAction::ReadCaptureFile(block, _) => {
+                let file = match &a {
+                    MeetingAction::ReadCaptureFile(_, f) => f.clone(),
+                    _ => {
+                        let Some(f) = rfd::FileDialog::new()
+                            .set_title(self.t("meeting_capture"))
+                            .add_filter("image", &["png", "jpg", "jpeg", "heic", "tiff", "gif", "webp"])
+                            .pick_file()
+                        else {
+                            return;
+                        };
+                        f
+                    }
+                };
+                let names = notecraft_meeting::ocr::read_names(&file);
+                if names.is_empty() {
+                    self.toast = Some((self.t("meeting_capture_none").to_string(), Instant::now()));
+                    return;
+                }
+                let Some(target) = self.current.clone() else { return };
+                let mut added: Vec<String> = Vec::new();
+                self.edit_page(&target, |b| {
+                    let Some(i) = b.iter().position(|x| x.id == block) else { return };
+                    let line = (0..i).rev().find(|&j| {
+                        let t = b[j].text.trim_start().to_lowercase();
+                        matches!(b[j].kind, BlockKind::Paragraph) && t.starts_with("participants") && t.contains(':')
+                    });
+                    match line {
+                        Some(j) => {
+                            let (head, rest) =
+                                b[j].text.split_once(':').map(|(h, r)| (h.to_string(), r.to_string())).unwrap();
+                            let mut all: Vec<String> =
+                                rest.split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+                            for n in &names {
+                                if !all.iter().any(|a| a.eq_ignore_ascii_case(n)) {
+                                    all.push(n.clone());
+                                    added.push(n.clone());
+                                }
+                            }
+                            b[j].text = format!("{head}: {}", all.join(", "));
+                        }
+                        None => {
+                            let depth = b[i].depth;
+                            added = names.clone();
+                            b.insert(
+                                i,
+                                Block::new(BlockKind::Paragraph, format!("Participants: {}", names.join(", ")))
+                                    .with_depth(depth),
+                            );
+                        }
+                    }
+                });
+                if let Some(s) = self.meeting.session.as_mut().filter(|s| s.block == block) {
+                    for n in &added {
+                        if !s.expected.iter().any(|e| e.eq_ignore_ascii_case(n)) {
+                            s.expected.push(n.clone());
+                        }
+                    }
+                }
+                let msg = self.t("meeting_capture_added").replace("{n}", &added.len().to_string());
+                self.toast = Some((msg, Instant::now()));
+            }
+            MeetingAction::EraseVoices => {
+                let _ = notecraft_meeting::book::Book::erase();
+                self.meeting.book_cache.set(None);
+            }
             MeetingAction::UseMicrophone(m, block) => {
                 self.prefs.meeting.microphone = m;
                 self.start_meeting(block);
@@ -890,7 +1187,12 @@ impl NcApp {
             self.prefs.meeting.vad,
         );
         // the people expected on the page are the most voices there can be
-        transcriber.limit_speakers(self.meeting_participants(&target, block).len());
+        let expected_names = self.meeting_participants(&target, block);
+        let expected = expected_names.len();
+        transcriber.limit_speakers(other_voices(expected, source == notecraft_meeting::Source::Both));
+        if self.prefs.meeting.remember_voices {
+            transcriber.use_book(notecraft_meeting::book::Book::load(), expected_names.clone());
+        }
         let title = format!("{} {}", self.t("meeting_default_title"), now_label());
         let mut key = String::new();
         self.edit_page(&target, |b| {
@@ -966,6 +1268,13 @@ impl NcApp {
             wav_mic,
             wav_sys,
             window: (0.0, 0, 0.0, 0, 0.0),
+            expected: expected_names,
+            voices: Vec::new(),
+            names: Vec::new(),
+            bound: Vec::new(),
+            offers: Vec::new(),
+            said: Vec::new(),
+            prints: Vec::new(),
         });
     }
 
@@ -1009,7 +1318,10 @@ impl NcApp {
                 }
             };
             let end = blocks::subtree_end(b, j);
-            b.insert(end, Block::paragraph(text).with_depth(depth + 1));
+            // each track delivers on its own: the line goes back to its place in the order of the recording
+            let said: Vec<&str> = b[j + 1..end].iter().map(|x| x.text.as_str()).collect();
+            let at = j + 1 + notecraft_meeting::lines::place_of(&said, &text);
+            b.insert(at, Block::paragraph(text).with_depth(depth + 1));
         });
     }
 
@@ -1324,9 +1636,22 @@ impl NcApp {
                 match ev {
                     Event::Ready => s.ready = true,
                     Event::Text(t) => {
+                        let t = relabel(&t, &s.names);
+                        for label in labels_in(&t) {
+                            s.hear(&label);
+                        }
                         s.parts.push(t.clone());
                         texts.push(t);
+                        s.said = notecraft_meeting::names::suggest(&s.parts, &s.expected);
                     }
+                    Event::Suggest(n, name, score) => {
+                        let label = format!("{} {n}", s.others);
+                        s.note(&format!("voice book: {label} looks like {name} ({score:.2})"));
+                        if !s.offers.iter().any(|(l, _)| *l == label) {
+                            s.offers.push((label, name));
+                        }
+                    }
+                    Event::Prints(p) => s.prints = p,
                     Event::Chunk(mut c) => {
                         c.track = s.tracks.pop_front().unwrap_or("mixed").to_string();
                         s.trace.chunks.push(c);
@@ -1386,6 +1711,17 @@ impl NcApp {
         if done {
             let Some(mut s) = self.meeting.session.take() else { return };
             s.save_trace();
+            if self.prefs.meeting.remember_voices && !s.bound.is_empty() {
+                let mut book = notecraft_meeting::book::Book::load();
+                for (n, name) in &s.bound {
+                    let Some(Some(k)) = s.speaker_map.get(n - 1) else { continue };
+                    if let Some((_, v, secs)) = s.prints.iter().find(|p| p.0 == *k) {
+                        book.learn(name, v, *secs);
+                    }
+                }
+                let _ = book.save();
+                self.meeting.book_cache.set(None);
+            }
             if s.parts.is_empty() {
                 self.meeting.error = Some(self.t("meeting_nothing_heard").into());
                 return;
@@ -1717,7 +2053,10 @@ impl NcApp {
             me: self.t("speaker_me").to_string(),
             others: self.t("speaker_others").to_string(),
             vad: self.prefs.meeting.vad,
-            speakers: self.meeting_participants(&d.target, d.block).len(),
+            speakers: other_voices(
+                self.meeting_participants(&d.target, d.block).len(),
+                self.prefs.meeting.source == "both",
+            ),
         };
         let (dir, recordings) = (trace::meeting_dir(&d.key), d.recordings.clone());
         let progress = Arc::new(replay::Progress::default());
@@ -1967,6 +2306,45 @@ fn due_chunks(pending: &mut Vec<f32>) -> Vec<Vec<f32>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_person_recording_is_not_counted_among_the_other_voices() {
+        assert_eq!(other_voices(7, true), 6);
+        assert_eq!(other_voices(7, false), 7);
+        assert_eq!((other_voices(0, true), other_voices(1, true)), (0, 1));
+    }
+
+    #[test]
+    fn a_voice_named_while_recording_is_called_by_its_name_in_the_next_lines_only() {
+        let names = vec![("Speaker 2".to_string(), "Paul".to_string())];
+        let text = "[00:10] Speaker 2 : Hello everyone\n\n[00:14] Me : Hi Paul\n\n[00:20] Speaker 3 : Hello";
+        let out = relabel(text, &names);
+        assert_eq!(labels_in(&out), vec!["Paul", "Me", "Speaker 3"]);
+        assert!(out.contains("[00:10] Paul : Hello everyone"));
+        // a line that only mentions the label is left alone
+        assert_eq!(relabel("[00:30] Me : Speaker 2 : is back", &names), "[00:30] Me : Speaker 2 : is back");
+        assert_eq!(relabel("Speaker 2 : no time tag", &names), "Paul : no time tag");
+    }
+
+    #[test]
+    fn a_situation_sets_what_is_recorded_and_unknown_ones_fall_back_to_automatic() {
+        let mut p = MeetingPrefs::default();
+        p.apply_situation("room");
+        assert_eq!((p.source.as_str(), p.room_voices, p.situation.as_str()), ("mic", true, "room"));
+        p.apply_situation("hybrid");
+        assert_eq!((p.source.as_str(), p.room_voices, p.situation.as_str()), ("both", true, "hybrid"));
+        p.apply_situation("headset");
+        assert_eq!((p.source.as_str(), p.room_voices), ("both", false));
+        p.apply_situation("nonsense");
+        assert_eq!((p.situation.as_str(), p.source.as_str()), ("auto", "both"));
+    }
+
+    #[test]
+    fn older_settings_files_get_the_new_options_switched_off() {
+        let p: MeetingPrefs = serde_json::from_str(r#"{"language":"fr","source":"mic"}"#).unwrap();
+        assert!(!p.remember_voices);
+        assert_eq!(p.language, "fr");
+    }
+
     #[test]
     fn a_retired_speech_model_is_replaced_once() {
         let mut p = MeetingPrefs { model: "small".into(), rev: 1, ..MeetingPrefs::default() };

@@ -30,7 +30,7 @@ fn main() {
             Event::Note(n) => eprintln!("note: {n}"),
             Event::Chunk(c) => eprintln!("chunk {:.1}s {} {} {} chars", c.at, c.engine, c.language, c.chars),
             Event::Text(t) => println!("TEXT: {t}"),
-            Event::Speakers(_) => {}
+            Event::Speakers(_) | Event::Suggest(..) | Event::Prints(_) => {}
             Event::Done => break,
             Event::Failed(e) => panic!("{e}"),
         }

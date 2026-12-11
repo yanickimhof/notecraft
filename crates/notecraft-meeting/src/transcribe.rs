@@ -15,6 +15,10 @@ pub enum Event {
     /// What happened to one chunk: sent once for every chunk pushed, in order, before its text. The track is
     /// left empty: the caller knows which track it pushed.
     Chunk(crate::trace::ChunkTrace),
+    /// A voice of this meeting sounds like a person of the voice book: (voice number from 1, name, closeness).
+    Suggest(usize, String, f32),
+    /// Sent with `Speakers`: the voice of each final number (from 0), with the seconds heard.
+    Prints(Vec<(usize, Vec<f32>, f32)>),
     /// Sent just before `Done`: who each voice number given during the meeting is in the end (`None`: the person
     /// recording), after the voices were put together over the whole meeting.
     Speakers(Vec<Option<usize>>),
@@ -47,6 +51,8 @@ enum Job {
     Finish(bool),
     /// How many people are expected at most (0 = unknown): the voices are joined down to it when the meeting ends.
     Limit(usize),
+    /// The voice book to look in, and the names of the people expected (empty = anyone of the book).
+    Book(crate::book::Book, Vec<String>),
 }
 
 /// Handle to the worker thread. Drop it to stop the worker.
@@ -131,6 +137,10 @@ impl Transcriber {
     }
 
     /// How many people are expected at most; the voices are joined down to that number when the meeting ends.
+    pub fn use_book(&self, book: crate::book::Book, among: Vec<String>) {
+        let _ = self.tx.send(Job::Book(book, among));
+    }
+
     pub fn limit_speakers(&self, n: usize) {
         let _ = self.tx.send(Job::Limit(n));
     }
@@ -501,12 +511,8 @@ pub fn vocabulary_terms(raw: &str) -> Vec<String> {
     out
 }
 
-/// What a recognition engine keeps writing for a word of the domain: replaced whole, whatever the case.
-/// Words that are also ordinary words (Chine, Sion) are left out on purpose: the person can add them.
-pub const DEFAULT_ALIASES: &[(&str, &[&str])] = &[];
-
-/// The terms and their wrong spellings: the lines "Term = variant / variant" of the vocabulary, plus
-/// `DEFAULT_ALIASES` for the terms that are in the vocabulary.
+/// The terms and their wrong spellings: the lines "Term = variant / variant" of the vocabulary. The words of
+/// a field are the person's own and live in their settings, never in the code.
 pub fn vocabulary_aliases(raw: &str) -> Vec<(String, Vec<String>)> {
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for line in raw.lines() {
@@ -519,13 +525,6 @@ pub fn vocabulary_aliases(raw: &str) -> Vec<(String, Vec<String>)> {
             .collect();
         if !term.is_empty() && !variants.is_empty() {
             out.push((term, variants));
-        }
-    }
-    let terms = vocabulary_terms(raw);
-    for (term, variants) in DEFAULT_ALIASES {
-        if terms.iter().any(|t| t.eq_ignore_ascii_case(term)) && !out.iter().any(|(t, _)| t.eq_ignore_ascii_case(term))
-        {
-            out.push((term.to_string(), variants.iter().map(|v| v.to_string()).collect()));
         }
     }
     out
@@ -609,11 +608,21 @@ pub fn is_noise(text: &str) -> bool {
     // "...", "…", "-": nothing was said
     let no_words = !t.chars().any(char::is_alphanumeric);
     no_words
+        || only_numbers(t)
         || bracketed
         || is_looping(t)
         || HALLUCINATIONS.iter().any(|p| lower.contains(p))
         || custom_hallucinations().iter().any(|p| lower.contains(p.as_str()))
 }
+
+/// "4. 5. 5. 6. 6. 7.": four numbers or more and nothing else is what a model writes on silence.
+fn only_numbers(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).collect();
+    words.len() >= 4 && words.iter().all(|w| w.chars().all(|c| !c.is_alphabetic()))
+}
+
+/// Mean log-probability of the words of a piece under which it is thrown away on the microphone.
+const MIN_LOGPROB: f32 = -1.0;
 
 /// Phrases the person added to the list of hallucinations: one per line in `hallucinations.txt` in the app's
 /// data folder, in lower case or not. Read once.
@@ -909,12 +918,18 @@ fn worker(
         Err(e) => return fail(e.to_string()),
     };
     let _ = etx.send(Event::Ready);
+    let mut silero = vad
+        .and_then(Path::to_str)
+        .and_then(|p| whisper_rs::WhisperVadContext::new(p, whisper_rs::WhisperVadContextParams::new()).ok());
     let mut diarizer = crate::diarize::Diarizer::new();
     let known_voice = crate::voice::load();
     diarizer.set_me(known_voice.as_ref().map(|v| (v.vector.clone(), v.secs)));
     let mut echo = Echo::default();
     let mut repeats = Repeats::default();
     let mut limit = 0usize;
+    let mut book = crate::book::Book::default();
+    let mut among: Vec<String> = Vec::new();
+    let mut offered: std::collections::HashSet<usize> = std::collections::HashSet::new();
     // In auto mode the language is looked at on every piece, among a few languages only (French and English by
     // default), and changed only when the new one clearly wins: see `LanguagePick`.
     let mut pick = LanguagePick::new(language);
@@ -926,14 +941,30 @@ fn worker(
     let aliases = vocabulary_aliases(vocabulary);
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
     while let Ok(job) = rx.recv() {
+        // a voice with enough speech that sounds like someone of the voice book is offered their name once
+        if !book.entries.is_empty() {
+            for (i, v, secs) in diarizer.voices() {
+                if secs >= 6.0 && offered.insert(i) {
+                    if let Some((name, c)) = book.recognise(&v, &among) {
+                        let _ = etx.send(Event::Suggest(i + 1, name.to_string(), c));
+                    }
+                }
+            }
+        }
         match job {
             Job::Limit(n) => limit = n,
+            Job::Book(b, a) => {
+                book = b;
+                among = a;
+            }
             Job::Finish(learn) => {
                 for e in echo.release(true) {
                     let _ = etx.send(e);
                 }
                 // the voices found one stretch at a time, put together over the whole meeting
-                let _ = etx.send(Event::Speakers(diarizer.consolidate(limit)));
+                let map = diarizer.consolidate(limit);
+                let _ = etx.send(Event::Prints(diarizer.final_prints(&map)));
+                let _ = etx.send(Event::Speakers(map));
                 // what this meeting taught about the voice of the person recording, kept for the next ones;
                 // only from a call, where the other people have their own track and cannot be taken for them
                 if learn && diarizer.remote_seen {
@@ -976,6 +1007,33 @@ fn worker(
                         let _ = etx.send(e);
                     }
                     continue; // silence: nothing to transcribe
+                }
+                // who speaks, and where: no voice, no engine (Whisper and Parakeet alike)
+                let regions = silero
+                    .as_mut()
+                    .and_then(|v| {
+                        let mut vp = whisper_rs::WhisperVadParams::new();
+                        vp.set_threshold(VAD_THRESHOLD);
+                        vp.set_min_silence_duration(VAD_SILENCE_MS);
+                        vp.set_speech_pad(VAD_PAD_MS);
+                        let found = v.segments_from_samples(vp, &samples).ok()?;
+                        // times come in hundredths of a second
+                        let at = |cs: f32| (cs.max(0.0) * crate::SAMPLE_RATE as f32 / 100.0) as usize;
+                        Some(
+                            (0..found.num_segments())
+                                .filter_map(|i| found.get_segment(i))
+                                .map(|s| (at(s.start), at(s.end)))
+                                .collect::<crate::speech::Regions>(),
+                        )
+                    })
+                    .unwrap_or_else(|| crate::speech::voiced_regions(&samples, gate));
+                if regions.is_empty() {
+                    info.dropped.push("no voice".into());
+                    let _ = etx.send(Event::Chunk(info));
+                    for e in moved(&mut echo) {
+                        let _ = etx.send(e);
+                    }
+                    continue;
                 }
                 if pick.detects() && (samples.len() >= 2 * crate::SAMPLE_RATE || pick.current.is_none()) {
                     let n = threads as usize;
@@ -1041,6 +1099,10 @@ fn worker(
                             }
                             continue;
                         }
+                        if !crate::speech::heard(&regions, at(tok.start), at(tok.end), crate::SAMPLE_RATE / 2) {
+                            info.dropped.push("no voice".into());
+                            continue;
+                        }
                         if repeats.too_many(&track_key, start + tok.start.max(0.0), &s) {
                             info.dropped.push("repeat".into());
                             continue;
@@ -1090,7 +1152,13 @@ fn worker(
                     info.engine = if vad_path.is_some() { "whisper+vad" } else { "whisper" }.into();
                     for seg in state.as_iter() {
                         let s = seg.to_string();
-                        let silent = is_silence(&s, seg.no_speech_probability());
+                        let mut silent = is_silence(&s, seg.no_speech_probability());
+                        // words the model itself finds improbable, on the microphone, are not kept
+                        if matches!(who, Speaker::Mic(..)) && seg.n_tokens() > 0 {
+                            let sum: f32 =
+                                (0..seg.n_tokens()).filter_map(|i| seg.get_token(i)).map(|t| t.token_data().plog).sum();
+                            silent |= sum / (seg.n_tokens() as f32) < MIN_LOGPROB;
+                        }
                         if is_noise(&s) && !s.trim().is_empty() {
                             info.dropped.push(drop_reason(&s).into());
                         } else if silent {
@@ -1235,6 +1303,13 @@ mod tests {
         assert!(!r.too_many("r:", 31.0, "Je ne suis pas content"));
         assert!(!r.too_many("m:", 32.0, "On commence par le budget"));
         assert!(!r.too_many("m:", 120.0, "Je ne suis pas content"));
+    }
+
+    #[test]
+    fn a_run_of_numbers_alone_is_not_speech_but_a_sentence_with_numbers_is() {
+        assert!(is_noise("4. 5. 5. 6. 6. 7."));
+        assert!(!is_noise("On a 4 sites et 5 clients."));
+        assert!(!is_noise("12, 15."));
     }
 
     #[test]
@@ -1410,7 +1485,14 @@ mod tests {
                 Ok(Event::Text(x)) => texts.push(x),
                 Ok(Event::Done) => break,
                 Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                Ok(Event::Ready | Event::Chunk(_) | Event::Note(_) | Event::Speakers(_)) => {}
+                Ok(
+                    Event::Ready
+                    | Event::Chunk(_)
+                    | Event::Note(_)
+                    | Event::Speakers(_)
+                    | Event::Suggest(..)
+                    | Event::Prints(_),
+                ) => {}
                 Err(_) => panic!("no answer after {:?}", start.elapsed()),
             }
         }
@@ -1468,7 +1550,14 @@ mod tests {
                     }
                     Ok(Event::Done) => break,
                     Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                    Ok(Event::Ready | Event::Chunk(_) | Event::Note(_) | Event::Speakers(_)) => {}
+                    Ok(
+                        Event::Ready
+                        | Event::Chunk(_)
+                        | Event::Note(_)
+                        | Event::Speakers(_)
+                        | Event::Suggest(..)
+                        | Event::Prints(_),
+                    ) => {}
                     Err(_) => panic!("no answer"),
                 }
             }
@@ -1598,7 +1687,14 @@ mod tests {
                 Ok(Event::Text(x)) => texts.push(x),
                 Ok(Event::Done) => break,
                 Ok(Event::Failed(e)) => panic!("transcription failed: {e}"),
-                Ok(Event::Ready | Event::Chunk(_) | Event::Note(_) | Event::Speakers(_)) => {}
+                Ok(
+                    Event::Ready
+                    | Event::Chunk(_)
+                    | Event::Note(_)
+                    | Event::Speakers(_)
+                    | Event::Suggest(..)
+                    | Event::Prints(_),
+                ) => {}
                 Err(_) => panic!("no answer"),
             }
         }

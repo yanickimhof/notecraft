@@ -167,6 +167,16 @@ impl NcApp {
                 (m.tag.clone(), sub)
             })
             .collect();
+        // the note of each model, to help choose the best one for this Mac
+        let french = matches!(lang, crate::i18n::Lang::Fr);
+        let notes: Vec<(String, String)> = self
+            .semantic
+            .catalog
+            .chat_for(u32::MAX)
+            .into_iter()
+            .filter(|m| !m.note(french).is_empty())
+            .map(|m| (m.tag.clone(), m.note(french).to_string()))
+            .collect();
         let mut delete_model: Option<String> = None;
         let list = local && can_pick;
         if list {
@@ -198,6 +208,11 @@ impl NcApp {
                     }
                     None if *installed => tr(lang, "chat_installed").to_string(),
                     None => size.clone(),
+                };
+                let sub = match notes.iter().find(|(t, _)| tag.starts_with(t.as_str())) {
+                    Some((_, n)) if !sub.is_empty() => format!("{sub} \u{b7} {n}"),
+                    Some((_, n)) => n.clone(),
+                    None => sub,
                 };
                 if let Some(now) = model_row(ui, &pal, tag, &sub, None, tr(lang, "chat_model_tip"), on) {
                     request = Some((tag.clone(), now, *installed));

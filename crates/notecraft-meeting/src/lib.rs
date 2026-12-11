@@ -2,15 +2,18 @@
 //! Nothing here talks to the network except the one-time download of a speech model.
 
 pub mod audio;
+pub mod book;
 pub mod chunker;
 pub mod diarize;
 pub mod lines;
 pub mod models;
 pub mod names;
+pub mod ocr;
 pub mod permission;
 pub mod replay;
 #[cfg(target_os = "macos")]
 pub mod speaker_net;
+pub mod speech;
 pub mod trace;
 pub mod transcribe;
 pub mod voice;
