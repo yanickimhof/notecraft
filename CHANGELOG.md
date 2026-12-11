@@ -2,6 +2,10 @@
 
 New features by version. Bug fixes are not itemised.
 
+## 0.8.5 (2026-12-11)
+
+- Meetings: long lists of participants now wrap cleanly on the card, and initials read from a screenshot are no longer taken for a person
+
 ## 0.8.4 (2026-12-11)
 
 - Meetings: a simpler meeting card, with one Record button, a choice between Automatic, Call, Room and Hybrid, the participants as small chips, a single status line and the few settings that matter folded under Settings

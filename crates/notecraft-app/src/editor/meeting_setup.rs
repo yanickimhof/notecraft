@@ -225,15 +225,20 @@ pub(super) fn idle(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
         faint(ui, pal, tr(lang, "meeting_people"));
-        for p in &people {
-            egui::Frame::NONE
-                .fill(pal.bg)
-                .stroke(Stroke::new(1.0, pal.border))
-                .corner_radius(egui::CornerRadius::same(12))
-                .inner_margin(egui::Margin::symmetric(9, 3))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(p).size(12.5).color(pal.text));
-                });
+        // chips are single widgets, so they wrap to the next line as a whole and never squeeze their text
+        const SHOWN: usize = 12;
+        for p in people.iter().take(SHOWN) {
+            ui.add(
+                egui::Button::new(RichText::new(p).size(12.5).color(pal.text))
+                    .fill(pal.bg)
+                    .stroke(Stroke::new(1.0, pal.border))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .sense(egui::Sense::hover())
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            );
+        }
+        if people.len() > SHOWN {
+            faint(ui, pal, &format!("+{}", people.len() - SHOWN));
         }
         let add = egui::Button::new(RichText::new("+").size(13.0).color(pal.text_secondary))
             .fill(egui::Color32::TRANSPARENT)

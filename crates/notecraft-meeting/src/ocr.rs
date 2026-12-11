@@ -82,6 +82,10 @@ pub fn names_in(lines: &[String]) -> Vec<String> {
             continue;
         }
         let name = words.join(" ");
+        // initials such as the avatar of a room are not a person
+        if words.len() == 1 && (name.chars().count() < 3 || name.chars().all(char::is_uppercase)) {
+            continue;
+        }
         if !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
             out.push(name);
         }
