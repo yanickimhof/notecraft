@@ -28,6 +28,25 @@ const NOT_NAMES: &[&str] = &[
     "reactions",
     "more",
     "apps",
+    "activities",
+    "activity",
+    "activité",
+    "chat",
+    "chát",
+    "calendar",
+    "calls",
+    "files",
+    "search",
+    "share",
+    "leave",
+    "closed",
+    "rooms",
+    "room",
+    "manage",
+    "assign",
+    "preview",
+    "microsoft",
+    "breakout",
     "record",
     "recording",
     "settings",
@@ -61,36 +80,56 @@ const NOT_NAMES: &[&str] = &[
 pub fn names_in(lines: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in lines {
-        // a line may hold the name followed by a role in brackets or after a dash
-        let mut line = raw.split(['(', '[', '\u{2013}', '\u{2014}', '|', ',']).next().unwrap_or("").trim().to_string();
-        if let Some((head, _)) = line.split_once(" - ") {
-            line = head.trim().to_string();
-        }
-        let words: Vec<&str> = line.split_whitespace().collect();
-        if words.is_empty() || words.len() > 4 {
-            continue;
-        }
-        let letters = |w: &&str| w.chars().all(|c| c.is_alphabetic() || c == '\'' || c == '-' || c == '.');
-        if !words.iter().all(letters) || !words.iter().any(|w| w.chars().count() >= 2) {
-            continue;
-        }
-        if words.iter().any(|w| NOT_NAMES.contains(&w.to_lowercase().trim_matches('.').to_string().as_str())) {
-            continue;
-        }
-        // a name starts with a capital letter
-        if !words.iter().all(|w| w.chars().next().is_some_and(char::is_uppercase)) {
-            continue;
-        }
-        let name = words.join(" ");
-        // initials such as the avatar of a room are not a person
-        if words.len() == 1 && (name.chars().count() < 3 || name.chars().all(char::is_uppercase)) {
-            continue;
-        }
-        if !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-            out.push(name);
+        // a line of three or more comma separated items is a list of people ("Serena, Aadi, Ray, +16")
+        let parts: Vec<&str> = raw.split(',').collect();
+        let items: Vec<&str> = if parts.len() >= 3 { parts } else { vec![raw.as_str()] };
+        for item in items {
+            if let Some(name) = candidate(item) {
+                if !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                    out.push(name);
+                }
+            }
         }
     }
     out
+}
+
+/// One name out of one piece of text, or nothing when it is not a person.
+fn candidate(raw: &str) -> Option<String> {
+    // a piece may hold the name followed by a role in brackets or after a dash
+    let mut line = raw.split(['(', '[', '\u{2013}', '\u{2014}', '|', ',']).next().unwrap_or("").trim().to_string();
+    if let Some((head, _)) = line.split_once(" - ") {
+        line = head.trim().to_string();
+    }
+    let mut words: Vec<&str> = line.split_whitespace().collect();
+    // a microphone or status icon is often read as a lone character after the name
+    while words.len() > 1 && words.last().is_some_and(|w| w.chars().count() <= 1) {
+        words.pop();
+    }
+    if words.is_empty() || words.len() > 4 {
+        return None;
+    }
+    let letters = |w: &&str| w.chars().all(|c| c.is_alphabetic() || c == '\'' || c == '-' || c == '.');
+    if !words.iter().all(letters) || !words.iter().any(|w| w.chars().count() >= 2) {
+        return None;
+    }
+    if words.iter().any(|w| NOT_NAMES.contains(&w.to_lowercase().trim_matches('.').to_string().as_str())) {
+        return None;
+    }
+    // text cut short by the screenshot ("Mig...", "Andre.") is not a whole name
+    if line.contains("..") || words.iter().any(|w| w.ends_with('.') && w.chars().count() > 4) {
+        return None;
+    }
+    // a name starts with a capital letter
+    if !words.iter().all(|w| w.chars().next().is_some_and(char::is_uppercase)) {
+        return None;
+    }
+    let name = words.join(" ");
+    // initials such as the avatar of a room are not a person
+    if words.len() == 1 && (name.chars().count() < 3 || name.chars().all(char::is_uppercase)) {
+        return None;
+    }
+    Some(name)
 }
 
 /// The lines of text of an image file, recognised by the system (empty when it cannot be read).
@@ -155,11 +194,26 @@ mod tests {
             "Participants (4)",
             "12:30",
             "Nina, Acme",
+            "Serena, Aadi, Ray, +16",
+            "Lynne Robbins L",
             "share screen now please",
             "Marc",
             "Luc-Henri Roy (you)",
         ]));
-        assert_eq!(found, vec!["Julie Martin", "Marc", "Paul Durand", "Nina", "Luc-Henri Roy"]);
+        assert_eq!(
+            found,
+            vec![
+                "Julie Martin",
+                "Marc",
+                "Paul Durand",
+                "Nina",
+                "Serena",
+                "Aadi",
+                "Ray",
+                "Lynne Robbins",
+                "Luc-Henri Roy"
+            ]
+        );
     }
 
     /// Run by hand on a screenshot: `NC_OCR_IMG=/path.png cargo test -p notecraft-meeting ocr_image -- --ignored --nocapture`.
