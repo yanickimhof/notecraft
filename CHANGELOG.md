@@ -4,7 +4,7 @@ New features by version. Bug fixes are not itemised.
 
 ## 0.8.5 (2026-12-11)
 
-- Meetings: long lists of participants wrap cleanly on the card, and names are read from a screenshot much more reliably (lists of names, status icons next to a name, interface words, initials and cut-off names); the participants card has a visible drop area, a new screenshot replaces the list, and a click on a name renames or removes it; names can also be typed; the bubble of the person recording lights up as soon as they speak; each voice of the voice book can be forgotten alone
+- Meetings: long lists of participants wrap cleanly on the card, and names are read from a screenshot much more reliably (lists of names, status icons next to a name, interface words, initials and cut-off names); the participants card has a visible drop area, a new screenshot replaces the list, and a click on a name renames or removes it; names can also be typed; the bubble of the person recording lights up as soon as they speak; each voice of the voice book can be forgotten alone; a voice that is speaking and not named yet gets a one-click "who is it?" prompt with the people expected
 
 ## 0.8.4 (2026-12-11)
 

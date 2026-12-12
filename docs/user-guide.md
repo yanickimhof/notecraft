@@ -98,7 +98,7 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 - **Voice detection** (Settings, Meetings): a 1 MB download. Whisper then ignores silence and noise, which removes most invented sentences. It can be switched off.
 - By default NoteCraft records both your microphone and what the Mac plays (the call). macOS asks once for the system audio; the answer is remembered.
 - **Names heard** under the speakers: when someone introduces themselves or is called by name, the name is suggested for that speaker; click it to rename them everywhere.
-- Click a speaker under the card to type the real name. Giving two speakers the same name merges them.
+- When a voice that is not named yet speaks, the card asks who it is and offers the people expected. Click a speaker under the card to type the real name. Giving two speakers the same name merges them.
 
 **The meeting card**
 - One **Record** button. Beside it, choose how the meeting is held: **Automatic**, **Call** (video call with a headset), **Room**, or **Hybrid** (people in the room and on a call). Automatic finds out by itself; pick one if it is wrong. You can change it while recording.

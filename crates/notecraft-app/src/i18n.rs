@@ -581,6 +581,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("meeting_from_capture", "From a screenshot", "Depuis une capture"),
     ("meeting_or_type", "or type a name", "ou saisir un nom"),
     ("meeting_person_forget", "Forget", "Oublier"),
+    ("voice_who", "{n} is speaking. Who is it?", "{n} parle. Qui est-ce ?"),
+    ("voice_type_a_name", "Type a name", "Saisir un nom"),
     ("meeting_capture_none", "No names found in this image", "Aucun nom trouvé dans cette image"),
     ("meeting_capture_added", "{n} participant(s) added", "{n} participant(s) ajouté(s)"),
     (

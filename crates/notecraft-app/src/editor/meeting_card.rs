@@ -376,6 +376,28 @@ fn live_voices(
             editing = None;
         }
     }
+    // a voice that is speaking and has no name yet: ask who it is, with the people expected one click away
+    if editing.is_none() {
+        let asking =
+            v.bubbles.iter().find(|b| b.kind == 2 && b.speaking && !v.guesses.iter().any(|(w, _)| *w == b.key));
+        if let Some(b) = asking {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(
+                    RichText::new(tr(lang, "voice_who").replace("{n}", &b.shown)).size(12.0).color(pal.text_faint),
+                );
+                for n in v.free_names.iter().take(4) {
+                    let chip = egui::Button::new(RichText::new(n).size(12.5).color(pal.accent)).stroke(Stroke::NONE);
+                    if ui.add(chip).clicked() {
+                        *act = Some(crate::meeting::MeetingAction::NameVoice(bid, b.key.clone(), n.clone()));
+                    }
+                }
+                if crate::widgets::text_link(ui, pal, tr(lang, "voice_type_a_name")).clicked() {
+                    editing = Some((b.key.clone(), String::new(), true));
+                }
+            });
+        }
+    }
     if editing.is_none() && !v.guesses.is_empty() {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
