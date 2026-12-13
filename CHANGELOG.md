@@ -9,6 +9,7 @@ New features by version. Bug fixes are not itemised.
 - Highlight text in several colours, kept in PDF, Word and web exports
 - Backups hold every attachment, whatever its size
 - The version history of a page follows it through renames and moves
+- A sub-page already linked on the page is no longer listed a second time below it
 
 ## 0.8.5 (2026-12-11)
 

@@ -146,8 +146,9 @@ impl NcApp {
         let pal = self.pal;
         let lang = self.prefs.lang;
         let Some(ws) = &self.ws else { return };
-        // the `parent` field of the pages is the only source: every live child is listed, whatever the body links
-        let kids = ws.children(Some(id));
+        // the `parent` field says which pages are children; one the body already shows as a page link is not repeated
+        let body = ws.pages.get(id).map(|p| p.blocks.as_slice()).unwrap_or_default();
+        let (kids, some_in_body) = not_in_body(ws, ws.children(Some(id)), body);
         if kids.is_empty() {
             return;
         }
@@ -163,7 +164,8 @@ impl NcApp {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.add_space(GUTTER);
-            ui.label(RichText::new(tr(lang, "subpages")).size(12.5).color(pal.text_faint));
+            let heading = if some_in_body { "subpages_other" } else { "subpages" };
+            ui.label(RichText::new(tr(lang, heading)).size(12.5).color(pal.text_faint));
         });
         for k in kids {
             ui.horizontal(|ui| {
@@ -658,5 +660,55 @@ impl NcApp {
         if !out.actions.is_empty() {
             self.handle_editor_actions(out.actions);
         }
+    }
+}
+
+/// The children still to list under a page, and whether the body already links some of them. A link is followed the
+/// way a click follows it, so only the page it opens is left out.
+fn not_in_body(
+    ws: &notecraft_core::Workspace,
+    mut kids: Vec<notecraft_core::workspace::TreeItem>,
+    body: &[notecraft_core::Block],
+) -> (Vec<notecraft_core::workspace::TreeItem>, bool) {
+    let shown: std::collections::HashSet<DocId> =
+        body.iter().filter_map(crate::editor::page_link_title).filter_map(|t| ws.resolve_title(t)).collect();
+    let all = kids.len();
+    kids.retain(|k| !shown.contains(&k.doc));
+    let some = kids.len() < all;
+    (kids, some)
+}
+
+#[cfg(test)]
+mod subpage_tests {
+    use super::not_in_body;
+    use notecraft_core::blocks::Block;
+    use notecraft_core::{DocId, Workspace};
+
+    #[test]
+    fn a_sub_page_already_linked_in_the_body_is_not_repeated() {
+        let dir = std::env::temp_dir().join(format!("nc-subpages-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ws = Workspace::open(&dir).unwrap();
+        let parent = ws.create_page(None, "Parent").unwrap();
+        for t in ["Linked", "In a card", "[Tagged] In brackets", "In a sentence", "Not linked"] {
+            ws.create_page(Some(&parent), t).unwrap();
+        }
+        let mut card = Block::paragraph("💡 [[In a card]]");
+        card.kind = notecraft_core::blocks::BlockKind::Quote;
+        let body = vec![
+            Block::paragraph("  [[linked]]  "),
+            card,
+            Block::paragraph("[[[Tagged] In brackets]]"),
+            Block::paragraph("See [[In a sentence]] too."),
+        ];
+        let (kids, some) = not_in_body(&ws, ws.children(Some(&parent)), &body);
+        let titles: Vec<String> = kids.iter().map(|k| ws.title(&k.doc)).collect();
+        assert_eq!(titles, ["In a sentence", "Not linked"]);
+        assert!(some);
+        let (kids, some) = not_in_body(&ws, ws.children(Some(&parent)), &[]);
+        assert_eq!(kids.len(), 5);
+        assert!(!some);
+        assert!(kids.iter().all(|k| matches!(k.doc, DocId::Page(_))));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

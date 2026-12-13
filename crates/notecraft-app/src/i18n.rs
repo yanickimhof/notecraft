@@ -289,6 +289,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("ai_key_missing", "No key yet", "Pas encore de clé"),
     ("shortcuts_editing", "Editing", "Édition"),
     ("subpages", "Sub-pages", "Sous-pages"),
+    ("subpages_other", "Other sub-pages", "Autres sous-pages"),
     ("backlink", "backlink", "rétrolien"),
     ("no_pages", "No pages yet", "Aucune page"),
     // welcome

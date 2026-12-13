@@ -913,6 +913,16 @@ mod text_util;
 pub use helpers::human_size;
 use helpers::number_label;
 
+/// Title of the page a block presents as a link of its own: a line, a callout, a quote or a list item that holds only
+/// `[[Title]]`, possibly after an emoji. A mention inside a sentence or a table does not count.
+pub(crate) fn page_link_title(b: &Block) -> Option<&str> {
+    if matches!(b.kind, BlockKind::Code { .. } | BlockKind::Table) {
+        return None;
+    }
+    let start = b.text.find("[[")?;
+    b.text[..start].chars().all(|c| !c.is_alphanumeric() && c != '|').then(|| sole_mention(&b.text[start..])).flatten()
+}
+
 #[cfg(test)]
 mod tests;
 
