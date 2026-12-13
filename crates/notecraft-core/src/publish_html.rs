@@ -360,18 +360,20 @@ impl R<'_, '_> {
                 match src {
                     Some(src) => {
                         let mut css = String::new();
-                        if (10..100).contains(&b.width) {
+                        if (10..=100).contains(&b.width) {
                             css.push_str(&format!("width:{}%;", b.width));
+                        } else {
+                            css.push_str("max-width:50%;");
                         }
                         match b.align {
-                            1 => css.push_str("margin-left:0;margin-right:auto;"),
                             2 => css.push_str("margin-left:auto;margin-right:0;"),
-                            _ => {}
+                            3 => css.push_str("margin-left:auto;margin-right:auto;"),
+                            _ => css.push_str("margin-left:0;margin-right:auto;"),
                         }
                         let class = match b.align {
-                            1 => " class=\"al-l\"",
                             2 => " class=\"al-r\"",
-                            _ => "",
+                            3 => " class=\"al-c\"",
+                            _ => " class=\"al-l\"",
                         };
                         let style = if css.is_empty() { class.to_string() } else { format!("{class} style=\"{css}\"") };
                         let cap = if caption.is_empty() {
@@ -488,7 +490,7 @@ ul,ol{{margin:.1em 0;padding-left:1.6em}}li{{padding:2px 0}}ul.todo{{list-style:
 .kids{{margin-left:1.5em}}details{{margin:.15em 0}}summary{{cursor:pointer;padding:3px 2px}}details>.kids{{margin-left:1.2em}}\n\
 .callout{{display:flex;gap:.7em;border-radius:6px;padding:1em 1em 1em .9em;margin:.5em 0;background:var(--callout)}}.callout.plain{{border:1px solid var(--border);background:transparent}}.ci{{font-size:1.25em;line-height:1.3}}.cb{{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}}\n\
 hr{{border:none;border-top:1px solid var(--border);margin:.8em 0}}\n\
-figure{{margin:.7em auto}}figure.diagram{{text-align:center;overflow-x:auto}}svg.nc-diagram,svg.nc-equation{{max-width:100%;height:auto}}.eq.svg{{text-align:center;margin:.6em 0;overflow-x:auto}}figure img{{max-width:100%;height:auto;border-radius:4px;display:block;margin:0 auto}}figure.al-l img{{margin:0}}figure.al-r img{{margin:0 0 0 auto}}figcaption{{color:var(--text2);font-size:.85em;margin-top:.4em;text-align:center}}\n\
+figure{{margin:.7em auto}}figure.diagram{{text-align:center;overflow-x:auto}}svg.nc-diagram,svg.nc-equation{{max-width:100%;height:auto}}.eq.svg{{text-align:center;margin:.6em 0;overflow-x:auto}}figure img{{max-width:100%;height:auto;border-radius:4px;display:block;margin:0}}figure.al-c img{{margin:0 auto}}figure.al-r img{{margin:0 0 0 auto}}figcaption{{color:var(--text2);font-size:.85em;margin-top:.4em;text-align:center}}\n\
 .cols{{display:flex;gap:2em;margin:.3em 0}}.col{{flex:1 1 0;min-width:0}}@media (max-width:640px){{.cols{{flex-direction:column;gap:0}}}}\n\
 .tw{{overflow-x:auto;margin:.5em 0}}table{{border-collapse:collapse;width:100%;font-size:.95em}}th,td{{border:1px solid var(--border);padding:.45em .7em;text-align:left;vertical-align:top}}th{{background:var(--hover);font-weight:600}}\n\
 .bookmark{{display:block;border:1px solid var(--border);border-radius:6px;padding:.7em 1em;margin:.5em 0;text-decoration:none}}.bookmark:hover{{background:var(--hover)}}.bookmark strong{{display:block}}.bookmark span{{display:block;color:var(--text2);font-size:.8em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}\n\

@@ -144,10 +144,11 @@ pub struct Block {
     /// Text colour (`red`) or background colour (`bg-red`) of the whole block; empty for none.
     /// Saved as a trailing `<!--c:red-->` comment, which other Markdown tools ignore.
     pub color: String,
-    /// Width of an image as a percentage of its column (10 to 99); 0 for the natural size.
+    /// Width of an image as a percentage of its column (10 to 100); 0 for the default, half the column
+    /// without ever enlarging the picture.
     /// Saved as a trailing `<!--w:50-->` comment, which other Markdown tools ignore.
     pub width: u16,
-    /// Where an image sits in its column: 0 centre, 1 left, 2 right. Saved in the same comment as the width.
+    /// Where an image sits in its column: 0 or 1 left, 2 right, 3 centre. Saved in the same comment as the width.
     pub align: u8,
     /// Stable id of a meeting block, which ties it to its trace and its kept audio on this Mac; empty for
     /// every other block and for meetings recorded before 0.8. Saved as `<!--mid:...-->` after the block.
@@ -567,10 +568,11 @@ fn whole_line_link_width(s: &str) -> Option<(bool, String, String, u16, u8)> {
         if let Some(spec) = t[at + 6..].strip_suffix("-->") {
             let (w, a) = spec.split_once(':').unwrap_or((spec, ""));
             if let Ok(n) = w.parse::<u16>() {
-                let width = if n == 0 { 0 } else { n.clamp(10, 99) };
+                let width = if n == 0 { 0 } else { n.clamp(10, 100) };
                 let align = match a {
                     "l" => 1,
                     "r" => 2,
+                    "c" => 3,
                     _ => 0,
                 };
                 return whole_line_link(t[..at].trim_end()).map(|(x, y, z)| (x, y, z, width, align));
@@ -914,7 +916,140 @@ pub fn parse_markdown(body: &str) -> Vec<Block> {
             out.push(Block::paragraph(""));
         }
     }
+    lift_images(out)
+}
+
+/// A picture written inside a paragraph or a list item gets a line of its own, as an image block.
+/// The words around it stay where they were.
+fn lift_images(blocks: Vec<Block>) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::with_capacity(blocks.len());
+    for b in blocks {
+        let list = matches!(b.kind, BlockKind::Bulleted | BlockKind::Numbered | BlockKind::Todo { .. });
+        let eligible = list || matches!(b.kind, BlockKind::Paragraph | BlockKind::Quote);
+        if !eligible || !b.text.contains("![") {
+            out.push(b);
+            continue;
+        }
+        let (texts, images) = split_images(&b.text);
+        if images.is_empty() {
+            out.push(b);
+            continue;
+        }
+        // A to-do keeps its box; a numbered item holding only a picture keeps the numbering going by
+        // taking the picture as a child; a bullet holding only a picture becomes the picture.
+        let todo = matches!(b.kind, BlockKind::Todo { .. });
+        let keep_first = !texts[0].is_empty() || todo;
+        let child = list && (keep_first || matches!(b.kind, BlockKind::Numbered));
+        let depth = if child { (b.depth + 1).min(MAX_DEPTH) } else { b.depth };
+        if keep_first {
+            let mut first = b.clone();
+            first.text = texts[0].clone();
+            out.push(first);
+        }
+        for (k, mut img) in images.into_iter().enumerate() {
+            img.depth = depth;
+            out.push(img);
+            if !texts[k + 1].is_empty() {
+                out.push(Block::paragraph(texts[k + 1].clone()).with_depth(depth));
+            }
+        }
+    }
     out
+}
+
+/// Cut a text at its pictures: the pieces of text (one more than there are pictures) and the pictures.
+/// Pictures written inside backticks stay as they are. The link of a linked picture follows it as text.
+fn split_images(text: &str) -> (Vec<String>, Vec<Block>) {
+    let mut texts = Vec::new();
+    let mut images = Vec::new();
+    let mut cur = String::new();
+    let mut in_code = false;
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        if !in_code {
+            let linked = rest.starts_with("[![");
+            if (linked || rest.starts_with("![")) && !cur.ends_with('\\') {
+                let start = if linked { 1 } else { 0 };
+                if let Some((alt, url, mut used)) = link_at(&rest[start + 1..]) {
+                    used += start + 1;
+                    let mut href = None;
+                    if linked {
+                        if let Some(tail) = rest[used..].strip_prefix("](") {
+                            if let Some(close) = closing_paren(tail) {
+                                href = Some(tail[..close].to_string());
+                                used += 2 + close + 1;
+                            }
+                        }
+                    }
+                    if !linked || href.is_some() {
+                        let mut img = Block::new(BlockKind::Image { path: url }, alt);
+                        if let Some(spec) = rest[used..].strip_prefix("<!--w:") {
+                            if let Some(end) = spec.find("-->") {
+                                let (w, a) = spec[..end].split_once(':').unwrap_or((&spec[..end], ""));
+                                if let Ok(n) = w.parse::<u16>() {
+                                    img.width = if n == 0 { 0 } else { n.clamp(10, 100) };
+                                    img.align = match a {
+                                        "l" => 1,
+                                        "r" => 2,
+                                        "c" => 3,
+                                        _ => 0,
+                                    };
+                                    used += 6 + end + 3;
+                                }
+                            }
+                        }
+                        texts.push(cur.trim().to_string());
+                        cur = href.map(|h| format!("[{h}]({h}) ")).unwrap_or_default();
+                        images.push(img);
+                        i += used;
+                        continue;
+                    }
+                }
+            }
+        }
+        let c = rest.chars().next().unwrap_or(' ');
+        if c == '`' {
+            in_code = !in_code;
+        }
+        cur.push(c);
+        i += c.len_utf8();
+    }
+    texts.push(cur.trim().to_string());
+    (texts, images)
+}
+
+/// Read `[alt](url)` at the start of `s`: the alt text, the path and the length read.
+fn link_at(s: &str) -> Option<(String, String, usize)> {
+    let rest = s.strip_prefix('[')?;
+    let close = rest.find("](")?;
+    let alt = &rest[..close];
+    if alt.contains('\n') || alt.contains('[') {
+        return None;
+    }
+    let tail = &rest[close + 2..];
+    let end = closing_paren(tail)?;
+    let url = &tail[..end];
+    if url.is_empty() || (url.contains(' ') && !url.starts_with('<')) {
+        return None;
+    }
+    let url = url.trim_start_matches('<').trim_end_matches('>');
+    Some((alt.to_string(), url.to_string(), 1 + close + 2 + end + 1))
+}
+
+/// Position of the parenthesis closing a link, counting the pairs inside the address.
+fn closing_paren(s: &str) -> Option<usize> {
+    let mut open = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => open += 1,
+            ')' if open == 0 => return Some(i),
+            ')' => open -= 1,
+            '\n' => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -1054,9 +1189,10 @@ pub fn to_markdown(blocks: &[Block]) -> String {
                 let a = match b.align {
                     1 => ":l",
                     2 => ":r",
+                    3 => ":c",
                     _ => "",
                 };
-                let w = if (10..100).contains(&b.width) {
+                let w = if (10..=100).contains(&b.width) {
                     format!("<!--w:{}{a}-->", b.width)
                 } else if !a.is_empty() {
                     format!("<!--w:0{a}-->")
