@@ -237,6 +237,8 @@ pub struct NcApp {
     pub settings_fresh: bool,
     pub settings_seen_tab: u8,
     pub trash_open: bool,
+    /// The page of a tag is shown in place of the open page.
+    pub tag_view: Option<crate::tags_ui::TagView>,
     #[allow(dead_code)]
     pub settings_tab: crate::settings::Tab,
     pub vault: crate::vault_ui::VaultUi,
@@ -329,6 +331,7 @@ impl NcApp {
             reminder_edit: None,
             reminders_open: false,
             graph_open: false,
+            tag_view: None,
             graph: None,
             importing: None,
             last_reminder_check: Instant::now() - std::time::Duration::from_secs(60),
@@ -466,6 +469,7 @@ impl NcApp {
             return;
         }
         self.flush_save();
+        self.tag_view = None;
         match Workspace::open(path) {
             Ok(mut ws) => {
                 if with_sample {
@@ -583,6 +587,7 @@ impl NcApp {
         self.watcher = None;
         self.ws = None;
         self.current = None;
+        self.tag_view = None;
         self.tabs.clear();
         self.active_tab = 0;
         self.prefs.last_workspace = None;

@@ -58,6 +58,7 @@ pub mod semantic;
 pub mod snapshot;
 pub mod solve;
 pub mod sync;
+pub mod tags;
 pub mod tour;
 pub mod vault;
 pub mod watch;

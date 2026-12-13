@@ -13,6 +13,10 @@ const GUTTER: f32 = 46.0;
 
 impl NcApp {
     pub fn main_view(&mut self, ui: &mut Ui) {
+        if self.tag_view.is_some() {
+            self.tag_page_ui(ui);
+            return;
+        }
         let Some(target) = self.current.clone() else {
             ui.centered_and_justified(|ui| {
                 ui.label(RichText::new(self.t("no_pages")).color(self.pal.text_faint));
@@ -52,6 +56,10 @@ impl NcApp {
                         ui.set_width(col + GUTTER);
                         self.conflict_banner(ui, &target);
                         self.header_ui(ui, &target, !cover.is_empty());
+                        if let Target::Doc(DocId::Page(id)) = &target {
+                            let id = id.clone();
+                            self.tag_chips_ui(ui, &id);
+                        }
                         match &target {
                             Target::Doc(DocId::Database(db)) => {
                                 let db = db.clone();

@@ -53,6 +53,9 @@ pub struct PageMeta {
     /// Out of the sidebar but not in the trash; the page and what is inside it stay intact.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
+    /// Lowercase words to find the page by (see [`crate::tags`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

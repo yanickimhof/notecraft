@@ -216,6 +216,7 @@ impl NcApp {
                     }
                     self.tree(ui, &item, 0, &mut drop, &mut nav);
                 }
+                self.sidebar_tags_ui(ui);
                 ui.add_space(10.0);
                 let (tpl_open, add_tpl) = section_toggle(ui, &pal, tr(lang, "templates"), "templates", true);
                 if add_tpl {
@@ -703,7 +704,13 @@ fn nav_item(ui: &mut Ui, pal: &crate::theme::Palette, icon: Icon, label: &str, h
 
 /// A section title that folds and unfolds its list (the state is remembered), with an optional + on hover.
 /// Returns (open, + clicked).
-fn section_toggle(ui: &mut Ui, pal: &crate::theme::Palette, label: &str, key: &str, with_add: bool) -> (bool, bool) {
+pub(crate) fn section_toggle(
+    ui: &mut Ui,
+    pal: &crate::theme::Palette,
+    label: &str,
+    key: &str,
+    with_add: bool,
+) -> (bool, bool) {
     let id = Id::unique(("side-section", key));
     let mut open: bool = ui.data_mut(|d| *d.get_persisted_mut_or(id, true));
     let w = ui.available_width();
