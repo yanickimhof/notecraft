@@ -149,6 +149,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("tags_pages", "page(s)", "page(s)"),
     ("tag_name", "Tag name", "Nom du tag"),
     ("tag_remove", "Remove tag", "Retirer le tag"),
+    ("tag_rename", "Rename tag", "Renommer le tag"),
+    ("tag_renamed", "Tag renamed", "Tag renommé"),
     ("fmt_highlight", "Highlight", "Surligner"),
     ("highlight_none", "No highlight", "Aucun surlignage"),
     ("block_select", "Select", "Sélectionner"),

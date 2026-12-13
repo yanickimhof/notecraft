@@ -5,7 +5,7 @@ New features by version. Bug fixes are not itemised.
 ## 0.9.0 (2026-12-13)
 
 - Notes are plain folders and files: the folders mirror the page tree, files are named after page titles, and attachment links work in any Markdown editor. Existing notes are converted at the first opening, after a verified copy of every file; nothing is changed if anything does not match
-- Tags on pages: chips under the title, a list in the sidebar and a page per tag
+- Tags on pages: chips under the title, a list in the sidebar and a page per tag; a tag can be renamed or merged everywhere at once
 - Highlight text in several colours, kept in PDF, Word and web exports
 - Backups hold every attachment, whatever its size
 - The version history of a page follows it through renames and moves

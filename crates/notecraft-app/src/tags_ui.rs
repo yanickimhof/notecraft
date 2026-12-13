@@ -15,6 +15,8 @@ const GUTTER: f32 = 46.0;
 pub struct TagView {
     /// Selected tags (pages must carry all of them); empty = the list of every tag.
     pub selected: Vec<String>,
+    /// New name being typed for the selected tag.
+    rename: Option<String>,
 }
 
 fn pill(ui: &mut Ui, text: RichText, on: bool, pal: &theme::Palette) -> egui::Response {
@@ -30,13 +32,29 @@ fn pill(ui: &mut Ui, text: RichText, on: bool, pal: &theme::Palette) -> egui::Re
 impl NcApp {
     pub fn open_tag(&mut self, tag: Option<&str>) {
         self.flush_save();
-        self.tag_view = Some(TagView { selected: tag.map(str::to_string).into_iter().collect() });
+        self.tag_view = Some(TagView { selected: tag.map(str::to_string).into_iter().collect(), rename: None });
     }
 
     fn save_tags(&mut self, id: &str, list: Vec<String>) {
         self.flush_save();
         if let Some(Err(e)) = self.ws.as_mut().map(|w| w.set_tags(id, &list)) {
             self.notify(e.to_string());
+        }
+        self.snapshot_base();
+    }
+
+    fn rename_tag(&mut self, old: &str, new: &str) {
+        let lang = self.prefs.lang;
+        self.flush_save();
+        match self.ws.as_mut().map(|w| w.rename_tag(old, new)) {
+            Some(Ok(n)) if n > 0 => {
+                if let (Some(v), Some(new)) = (self.tag_view.as_mut(), tags::normalize(new)) {
+                    v.selected = vec![new];
+                }
+                self.notify(format!("{} ({n})", tr(lang, "tag_renamed")));
+            }
+            Some(Err(e)) => self.notify(e.to_string()),
+            _ => {}
         }
         self.snapshot_base();
     }
@@ -174,6 +192,8 @@ impl NcApp {
         let Some(view) = self.tag_view.clone() else { return };
         let Some(ws) = self.ws.as_ref() else { return };
         let selected = view.selected;
+        let mut rename = view.rename;
+        let mut renamed = None;
         let found = if selected.is_empty() { Vec::new() } else { ws.pages_tagged(&selected) };
         // tags that would narrow the list further, and those already chosen
         let mut narrow: Vec<String> = selected.clone();
@@ -215,6 +235,30 @@ impl NcApp {
                     }
                     let count = format!("{} {}", found.len(), tr(lang, "tags_pages"));
                     ui.label(RichText::new(count).color(pal.text_secondary));
+                    if let [only] = selected.as_slice() {
+                        match rename.as_mut() {
+                            None => {
+                                if crate::widgets::text_link(ui, &pal, tr(lang, "tag_rename")).clicked() {
+                                    rename = Some(only.clone());
+                                }
+                            }
+                            Some(typed) => {
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(typed)
+                                        .hint_text(tr(lang, "tag_name"))
+                                        .desired_width(220.0),
+                                );
+                                if r.lost_focus() {
+                                    if ui.input(|i| i.key_pressed(Key::Enter)) {
+                                        renamed = Some((only.clone(), typed.clone()));
+                                    }
+                                    rename = None;
+                                } else {
+                                    r.request_focus();
+                                }
+                            }
+                        }
+                    }
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         for t in &narrow {
@@ -242,8 +286,15 @@ impl NcApp {
             });
             ui.add_space(120.0);
         });
+        if let Some(v) = self.tag_view.as_mut() {
+            v.rename = rename;
+        }
+        if let Some((old, new)) = renamed {
+            self.rename_tag(&old, &new);
+        }
         if let Some(t) = toggle {
             let v = self.tag_view.get_or_insert_with(TagView::default);
+            v.rename = None;
             match v.selected.iter().position(|x| *x == t) {
                 Some(i) => {
                     v.selected.remove(i);

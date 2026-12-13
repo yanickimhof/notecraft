@@ -46,6 +46,36 @@ impl Workspace {
         self.save(&doc)
     }
 
+    /// Rename a tag on every page that carries it, archived and trashed ones included.
+    /// Renaming to a tag already in use merges the two. Nothing changes when one of
+    /// those pages is locked. Returns the number of pages changed.
+    pub fn rename_tag(&mut self, old: &str, new: &str) -> Result<usize> {
+        let new = normalize(new).ok_or_else(|| Error::Invalid("a tag needs a name".into()))?;
+        let mut docs: Vec<DocId> = self
+            .pages
+            .values()
+            .filter(|p| p.meta.tags.iter().any(|t| t == old))
+            .map(|p| DocId::Page(p.meta.id.clone()))
+            .collect();
+        if new == old || docs.is_empty() {
+            return Ok(0);
+        }
+        docs.sort_by_key(|d| d.key());
+        for d in &docs {
+            self.ensure_unlocked(d)?;
+        }
+        self.snapshot_docs(&docs, "rename tag")?;
+        for d in &docs {
+            let DocId::Page(id) = d else { continue };
+            let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.clone()))?;
+            let renamed: Vec<String> =
+                p.meta.tags.iter().map(|t| if t == old { new.clone() } else { t.clone() }).collect();
+            p.meta.tags = clean(&renamed);
+            self.save_page(id)?;
+        }
+        Ok(docs.len())
+    }
+
     /// Pages that are neither in the trash nor archived, directly or through a parent.
     fn listed_pages(&self) -> impl Iterator<Item = &crate::page::Page> {
         self.pages.values().filter(|p| {
@@ -128,5 +158,29 @@ mod tests {
         ws.trash_doc(&DocId::Page(top)).unwrap();
         assert_eq!(ws.all_tags(), vec![("ski".to_string(), 1)]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renaming_a_tag_changes_every_page_and_merges() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::open(dir.path()).unwrap();
+        let a = w.create_page(None, "A").unwrap();
+        let b = w.create_page(Some(&a), "B").unwrap();
+        w.set_tags(&a, &["ski".into(), "neige".into()]).unwrap();
+        w.set_tags(&b, &["ski".into()]).unwrap();
+        assert_eq!(w.rename_tag("ski", "#Neige").unwrap(), 2);
+        assert_eq!(w.pages[&a].meta.tags, vec!["neige".to_string()]);
+        assert_eq!(w.all_tags(), vec![("neige".to_string(), 2)]);
+        assert!(w.rename_tag("neige", "  ").is_err());
+
+        // one locked page: nothing changes anywhere
+        w.pages.get_mut(&b).unwrap().meta.locked = true;
+        w.save_page(&b).ok();
+        w.pages.get_mut(&b).unwrap().meta.locked = true;
+        assert!(w.rename_tag("neige", "hiver").is_err());
+        assert_eq!(w.pages[&a].meta.tags, vec!["neige".to_string()]);
+        drop(w);
+        let w = Workspace::open(dir.path()).unwrap();
+        assert_eq!(w.all_tags(), vec![("neige".to_string(), 2)]);
     }
 }
