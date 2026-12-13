@@ -162,3 +162,9 @@ fn the_folders_follow_renames_and_moves() {
     assert_eq!(w.pages.len(), 4);
     assert!(w.conflicts.is_empty() && w.warnings.is_empty(), "{:?}", w.warnings);
 }
+
+#[test]
+fn tildes_at_the_start_of_a_line_do_not_hide_the_links_after_them() {
+    let out = crate::layout::to_disk("~~~~<u>title</u>\n\n![](assets/a.png)\n", 2);
+    assert!(out.contains("](../../assets/a.png)"), "{out}");
+}

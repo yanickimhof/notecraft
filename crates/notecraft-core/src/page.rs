@@ -85,6 +85,8 @@ impl Page {
                 created: now.clone(),
                 updated: now,
                 parent,
+                // new pages use the whole width
+                full_width: true,
                 ..Default::default()
             },
             blocks: Vec::new(),

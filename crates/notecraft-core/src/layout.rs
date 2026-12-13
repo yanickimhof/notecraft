@@ -87,6 +87,7 @@ fn map_links(text: &str, f: impl Fn(&str) -> Option<String>) -> String {
     let mut fence: Option<(char, usize)> = None;
     for line in body.split_inclusive('\n') {
         let t = line.trim_start_matches([' ', '\t', '>']);
+        // a `~~~` fence carries at most a language name: `~~~~<u>title</u>`, left by two strikethroughs, is text
         let mark = t.chars().next().filter(|c| *c == '`' || *c == '~');
         let run = mark.map_or(0, |m| t.chars().take_while(|c| *c == m).count());
         match (fence, mark) {
@@ -99,7 +100,11 @@ fn map_links(text: &str, f: impl Fn(&str) -> Option<String>) -> String {
                 out.push_str(line);
                 continue;
             }
-            (None, Some(c)) if run >= 3 && !(c == '`' && t[run..].contains('`')) => {
+            (None, Some(c))
+                if run >= 3
+                    && !(c == '`' && t[run..].contains('`'))
+                    && !(c == '~' && t[run..].trim().contains(|c: char| !c.is_alphanumeric() && c != '-')) =>
+            {
                 fence = Some((c, run));
                 out.push_str(line);
                 continue;
