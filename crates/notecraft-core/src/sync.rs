@@ -154,7 +154,20 @@ pub fn path_hash(path: &Path) -> String {
 /// `<index base>/<hash of the workspace path>/index.db`.
 pub fn index_file_for(root: &Path) -> PathBuf {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    index_base_dir().join(path_hash(&canonical)).join("index.db")
+    index_dir_for(&canonical).join(path_hash(&canonical)).join("index.db")
+}
+
+/// Where the index of this workspace is kept. A workspace in a temporary folder (tests, a copy made to
+/// check it) keeps its index in the temporary folder too, so it never piles up next to the real ones.
+fn index_dir_for(canonical: &Path) -> PathBuf {
+    let temporary = [std::env::temp_dir(), PathBuf::from("/tmp")]
+        .iter()
+        .filter_map(|t| t.canonicalize().ok())
+        .any(|t| canonical.starts_with(t));
+    if temporary && std::env::var_os("NOTECRAFT_INDEX_DIR").is_none() {
+        return std::env::temp_dir().join("notecraft-temp-indexes");
+    }
+    index_base_dir()
 }
 
 // --------------------------------------------------------------- conflicts
@@ -336,6 +349,7 @@ mod tests {
     fn index_lives_outside_the_notes_folder() {
         let dir = tempfile::tempdir().unwrap();
         let f = index_file_for(dir.path());
+        assert!(f.starts_with(std::env::temp_dir()), "the index of a temporary workspace is temporary too");
         assert!(!f.starts_with(dir.path()));
         assert!(f.ends_with("index.db"));
         // stable for the same folder, different for another

@@ -43,6 +43,20 @@ impl Class {
     }
 }
 
+/// Why a path (relative to the home folder or to the external disks) must not be touched.
+fn off_limits(rel: &std::path::Path) -> Option<&'static str> {
+    for part in rel.components() {
+        let name = part.as_os_str().to_string_lossy();
+        if name.starts_with('.') {
+            return Some("hidden files and folders (.ssh, .aws, .config...) are off limits");
+        }
+        if name == "Library" {
+            return Some("the Library folder holds keys, cookies and application data");
+        }
+    }
+    None
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Policy {
     pub read_only: bool,
@@ -127,7 +141,14 @@ impl Policy {
             let ok = self.files_roots.iter().any(|r| canon.starts_with(r.canonicalize().unwrap_or_else(|_| r.clone())));
             return if ok { Ok(canon) } else { Err(deny("outside the folders allowed with --files-root")) };
         }
-        for tmp in ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", "/Volumes"] {
+        // another disk can hold a full copy of this Mac (a backup, a clone): the same rules apply there
+        if let Ok(rel) = canon.strip_prefix("/Volumes") {
+            return match off_limits(rel) {
+                Some(why) => Err(deny(why)),
+                None => Ok(canon),
+            };
+        }
+        for tmp in ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"] {
             if canon.starts_with(Path::new(tmp)) {
                 return Ok(canon);
             }
@@ -135,16 +156,12 @@ impl Policy {
         let home = std::env::var_os("HOME").map(PathBuf::from).and_then(|h| h.canonicalize().ok());
         let Some(home) = home else { return Err(deny("no home folder to check against")) };
         let Ok(rel) = canon.strip_prefix(&home) else { return Err(deny("outside your home folder")) };
-        let mut parts = rel.components();
-        if let Some(Component::Normal(first)) = parts.clone().next() {
-            if first == "Library" {
-                return Err(deny("the Library folder holds keys, cookies and application data"));
-            }
+        if rel.components().next().is_some_and(|c| c.as_os_str() == "Library") {
+            return Err(deny("the Library folder holds keys, cookies and application data"));
         }
-        if rel.components().any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.'))) {
-            return Err(deny("hidden files and folders (.ssh, .aws, .config...) are off limits"));
+        if let Some(why) = off_limits(rel) {
+            return Err(deny(why));
         }
-        let _ = parts.next();
         Ok(canon)
     }
 
@@ -209,5 +226,19 @@ impl Scope {
             current = ws.parent(&d);
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn a_backup_on_another_disk_keeps_its_secrets() {
+        let ws = Path::new("/nowhere");
+        for bad in ["/Volumes/Backup/Users/x/.ssh/id_rsa", "/Volumes/Backup/Users/x/Library/Keychains/login.db"] {
+            assert!(Policy::default().check_local_path(Path::new(bad), ws).is_err(), "{bad}");
+        }
     }
 }
