@@ -3,7 +3,8 @@
 //! A backup is an ordinary snapshot (see `snapshot.rs`) holding the files that changed since the
 //! previous backup, so the first one is complete and the next ones are small. Because every
 //! backup keeps the versions of the files it contains, the same snapshots give a version history
-//! for each page and a point to restore from.
+//! for each page and a point to restore from. Every file is covered whatever its size; where the file
+//! system can share data between copies (APFS), an unchanged attachment costs almost no space.
 //!
 //! The work needs only paths, so it can run on a background thread without the workspace.
 
@@ -16,9 +17,6 @@ use std::path::{Path, PathBuf};
 
 /// `reason` of the snapshots made by the scheduler.
 pub const AUTO_REASON: &str = "auto";
-
-/// Files above this size (attachments) are not copied.
-const MAX_FILE_BYTES: u64 = 5_000_000;
 
 /// Retention, in the manner of Time Machine: one automatic backup per hour for the last day,
 /// one per day for a month, one per week for a year, then one per year.
@@ -48,7 +46,7 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(PathBuf, String, u64, u64)>) {
         let Ok(meta) = e.metadata() else { continue };
         if meta.is_dir() {
             walk(&p, root, out);
-        } else if meta.is_file() && meta.len() <= MAX_FILE_BYTES {
+        } else if meta.is_file() {
             let Ok(rel) = p.strip_prefix(root) else { continue };
             let mtime = meta
                 .modified()
@@ -257,6 +255,17 @@ mod tests {
         assert_eq!(version_text(&base, &versions[0].id, "a.md").unwrap(), "one more line");
         assert_eq!(version_text(&base, &versions[0].id, "sub/b.md").unwrap(), "two");
         assert!(version_text(&base, "../x", "a.md").is_err());
+    }
+
+    #[test]
+    fn large_attachments_are_backed_up_too() {
+        let (_d, root, base) = setup();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        let big = vec![7u8; 6 * 1024 * 1024];
+        fs::write(root.join("assets/scan.pdf"), &big).unwrap();
+        let made = run_backup(&root, &base).unwrap().expect("first backup");
+        assert!(made.files.iter().any(|f| f == "assets/scan.pdf"), "{:?}", made.files);
+        assert_eq!(fs::read(base.join(&made.id).join("files/assets/scan.pdf")).unwrap(), big);
     }
 
     fn mk(base: &Path, now: i64, id: &str, age_hours: i64, reason: &str, files: &[&str]) {
