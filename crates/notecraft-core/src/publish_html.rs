@@ -189,6 +189,9 @@ impl R<'_, '_> {
                     s = format!("<span class=\"{cls}\">{s}</span>");
                 }
             }
+            if let Some(m) = st.mark.as_deref().filter(|m| crate::inline::highlight_hex(m, false).is_some()) {
+                s = format!("<mark class=\"hl-{m}\">{s}</mark>");
+            }
             if let Some(url) = &st.link {
                 if let Some(u) = safe_url(url) {
                     s = format!("<a href=\"{}\" rel=\"noopener noreferrer\">{s}</a>", escape(&u));
@@ -455,6 +458,11 @@ fn css() -> String {
         dark.push_str(&format!("--{n}:{dt};--{n}-bg:{db};"));
         classes.push_str(&format!(
             ".c-{n}{{color:var(--{n})}}.bg-{n}{{background:var(--{n}-bg)!important;border-radius:4px}}\n"
+        ));
+    }
+    for (n, l, d) in crate::inline::HIGHLIGHTS {
+        classes.push_str(&format!(
+            "mark.hl-{n}{{background:{l};color:inherit;border-radius:4px}}@media (prefers-color-scheme:dark){{mark.hl-{n}{{background:{d}}}}}\n"
         ));
     }
     format!(

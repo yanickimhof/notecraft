@@ -49,6 +49,9 @@ fn job(text: &str, size: f32, color: Color32, pal: &Palette, wrap: f32, bold: bo
         if let Some(c) = &s.color {
             f.color = pal.option_tokens(c).2;
         }
+        if let Some(fill) = s.mark.as_deref().and_then(|m| crate::theme::highlight(m, pal.dark)) {
+            f.background = fill;
+        }
         if s.mention.is_some() || s.link.is_some() {
             f.color = pal.mention;
         }

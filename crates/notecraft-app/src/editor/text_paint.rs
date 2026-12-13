@@ -66,6 +66,9 @@ pub(crate) fn inline_job(text: &str, base: &Base, pal: &Palette, wrap: f32) -> L
         if let Some(c) = &s.color {
             f.color = pal.option_tokens(c).2;
         }
+        if let Some(fill) = s.mark.as_deref().and_then(|m| theme::highlight(m, pal.dark)) {
+            f.background = fill;
+        }
         // underlines (also for links and mentions) are painted by `paint_underlines`
         if s.strike {
             f.strikethrough = Stroke::new(1.0, f.color);

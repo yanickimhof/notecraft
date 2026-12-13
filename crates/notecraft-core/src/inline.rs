@@ -1,7 +1,7 @@
 //! Inline formatting inside a block's text, stored as Markdown:
 //! `**bold**`, `*italic*`, `<u>underline</u>`, `~~strike~~` (or `~strike~`),
-//! `` `code` ``, `[text](url)`, `[[Page title]]` mentions and coloured text
-//! (`<span style="color:red">…</span>`).
+//! `` `code` ``, `[text](url)`, `[[Page title]]` mentions, coloured text
+//! (`<span style="color:red">…</span>`) and highlighted text (`<mark class="yellow">…</mark>`).
 //!
 //! [`parse`] splits a text into segments, each either a *marker* (syntax the
 //! editor dims or hides) or *content* with a style. Ranges are byte ranges.
@@ -19,6 +19,8 @@ pub struct Style {
     pub mention: Option<String>,
     /// Text colour name (`<span style="color:red">…</span>`).
     pub color: Option<String>,
+    /// Highlight name (`<mark class="yellow">…</mark>`).
+    pub mark: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +80,26 @@ pub fn set_fill(cell: &str, fill: Option<&str>) -> String {
 }
 
 const COLOR_OPEN: &str = "<span style=\"color:";
+const MARK_OPEN: &str = "<mark class=\"";
+/// Opening and closing forms of the two tags that may wrap a run of text.
+const TAGS: [(&str, &str); 2] = [(COLOR_OPEN, "</span>"), (MARK_OPEN, "</mark>")];
+
+/// Highlight names with their fill on a light and on a dark page.
+pub const HIGHLIGHTS: [(&str, &str, &str); 8] = [
+    ("green", "#d6ffb8", "#386e53"),
+    ("yellow", "#fff8a7", "#78731e"),
+    ("orange", "#ffe4cb", "#7e552a"),
+    ("blue", "#d8ecfd", "#48657d"),
+    ("pink", "#ffe4fb", "#713a66"),
+    ("red", "#fedede", "#844e4e"),
+    ("purple", "#edddff", "#58486f"),
+    ("gray", "#eaeaea", "#4f5356"),
+];
+
+/// The fill of a highlight name.
+pub fn highlight_hex(name: &str, dark: bool) -> Option<&'static str> {
+    HIGHLIGHTS.iter().find(|(n, _, _)| *n == name).map(|(_, l, d)| if dark { *d } else { *l })
+}
 
 fn find_from(text: &str, from: usize, end: usize, pat: &str) -> Option<usize> {
     text.get(from..end)?.find(pat).map(|i| i + from)
@@ -171,6 +193,25 @@ fn parse_range(text: &str, start: usize, end: usize, base: &Style, out: &mut Vec
         if rest.starts_with("</span>") && style.color != base.color {
             push(out, i..i + 7, true, &style);
             style.color = base.color.clone();
+            i += 7;
+            continue;
+        }
+        // highlight
+        if let Some(tail) = rest.strip_prefix(MARK_OPEN) {
+            if let Some(gt) = tail.find("\">") {
+                let name = &tail[..gt];
+                let open_len = MARK_OPEN.len() + gt + 2;
+                if highlight_hex(name, false).is_some() && find_from(text, i + open_len, end, "</mark>").is_some() {
+                    style.mark = Some(name.to_string());
+                    push(out, i..i + open_len, true, &style);
+                    i += open_len;
+                    continue;
+                }
+            }
+        }
+        if rest.starts_with("</mark>") && style.mark != base.mark {
+            push(out, i..i + 7, true, &style);
+            style.mark = base.mark.clone();
             i += 7;
             continue;
         }
@@ -539,22 +580,22 @@ pub fn delete_visible(text: &str, pos: usize, backward: bool) -> Option<(String,
     }
 }
 
-/// Every colour tag still open at the end of `s`, outermost first.
-fn open_color_tags(s: &str) -> Vec<String> {
+/// Every tag of one kind (`open`, `close`) still open at the end of `s`, outermost first.
+fn open_tags(s: &str, open: &str, close: &str) -> Vec<String> {
     let mut stack: Vec<String> = Vec::new();
     let mut i = 0;
     while i < s.len() {
         let rest = &s[i..];
-        if rest.starts_with(COLOR_OPEN) {
+        if rest.starts_with(open) {
             if let Some(gt) = rest.find("\">") {
                 stack.push(rest[..gt + 2].to_string());
                 i += gt + 2;
                 continue;
             }
         }
-        if rest.starts_with("</span>") {
+        if rest.starts_with(close) {
             stack.pop();
-            i += 7;
+            i += close.len();
             continue;
         }
         i += rest.chars().next().map_or(1, |c| c.len_utf8());
@@ -562,36 +603,41 @@ fn open_color_tags(s: &str) -> Vec<String> {
     stack
 }
 
-/// `text` without any colour span (the tags go, the words stay).
-pub fn strip_colors(text: &str) -> String {
+/// `text` without the tags of one kind: the words stay.
+fn strip_tags(text: &str, open: &str, close: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while !rest.is_empty() {
-        if let Some(tail) = rest.strip_prefix(COLOR_OPEN) {
+        if let Some(tail) = rest.strip_prefix(open) {
             if let Some(gt) = tail.find("\">") {
                 rest = &tail[gt + 2..];
                 continue;
             }
         }
-        if let Some(tail) = rest.strip_prefix("</span>") {
+        if let Some(tail) = rest.strip_prefix(close) {
             rest = tail;
             continue;
         }
-        let c = rest.chars().next().unwrap();
+        let Some(c) = rest.chars().next() else { break };
         out.push(c);
         rest = &rest[c.len_utf8()..];
     }
     out
 }
 
-/// Colour spans with nothing inside.
-fn drop_empty_spans(s: &str) -> String {
+/// `text` without any colour span (the tags go, the words stay).
+pub fn strip_colors(text: &str) -> String {
+    strip_tags(text, COLOR_OPEN, "</span>")
+}
+
+/// Tag pairs with nothing inside.
+fn drop_empty_tags(s: &str, open: &str, close: &str) -> String {
     let mut s = s.to_string();
-    while let Some(at) = s.find(COLOR_OPEN) {
+    while let Some(at) = s.find(open) {
         let Some(gt) = s[at..].find("\">") else { break };
         let end = at + gt + 2;
-        if s[end..].starts_with("</span>") {
-            s.replace_range(at..end + 7, "");
+        if s[end..].starts_with(close) {
+            s.replace_range(at..end + close.len(), "");
         } else {
             break;
         }
@@ -599,19 +645,19 @@ fn drop_empty_spans(s: &str) -> String {
     s
 }
 
-/// Moves the edges of a byte range out of the colour tags they fall inside: the start goes back to the
+/// Moves the edges of a byte range out of the tags they fall inside: the start goes back to the
 /// start of the tag, the end forward to the end of it.
-fn snap_out_of_color_tags(text: &str, mut start: usize, mut end: usize) -> (usize, usize) {
+fn snap_out_of_tags(text: &str, mut start: usize, mut end: usize) -> (usize, usize) {
     let mut at = 0;
     while at < text.len() {
         let rest = &text[at..];
-        let len = if rest.starts_with(COLOR_OPEN) {
-            rest.find("\">").map(|g| g + 2)
-        } else if rest.starts_with("</span>") {
-            Some(7)
-        } else {
-            None
-        };
+        let len = TAGS.iter().find_map(|(open, close)| {
+            if rest.starts_with(open) {
+                rest.find("\">").map(|g| g + 2)
+            } else {
+                rest.starts_with(close).then_some(close.len())
+            }
+        });
         match len {
             Some(l) => {
                 let (t0, t1) = (at, at + l);
@@ -629,47 +675,62 @@ fn snap_out_of_color_tags(text: &str, mut start: usize, mut end: usize) -> (usiz
     (start, end.max(start))
 }
 
-/// Colour (a name such as `red`, or `None` for the default) on a selection of chars.
-/// Colours already inside the selection are replaced; a span that the selection cuts is
-/// closed before it and reopened after it. Returns the new text and selection.
-pub fn set_color(text: &str, sel: (usize, usize), color: Option<&str>) -> (String, (usize, usize)) {
+/// Put a tag (or none, with `value` at `None`) on a selection of chars. Tags of the same kind
+/// inside the selection are replaced; one that the selection cuts is closed before it and
+/// reopened after it. Returns the new text and selection.
+fn set_tag(
+    text: &str,
+    sel: (usize, usize),
+    (open_prefix, close_tag): (&str, &str),
+    value: Option<&str>,
+) -> (String, (usize, usize)) {
     let (a, b) = if sel.0 <= sel.1 { sel } else { (sel.1, sel.0) };
-    // a selection edge never cuts through a colour tag: it moves out of it
-    let (ba, bb) = snap_out_of_color_tags(text, char_to_byte(text, a), char_to_byte(text, b));
+    // a selection edge never cuts through a tag: it moves out of it
+    let (ba, bb) = snap_out_of_tags(text, char_to_byte(text, a), char_to_byte(text, b));
     let mut before = text[..ba].to_string();
     let mut after = text[bb..].to_string();
-    let inner = strip_colors(&text[ba..bb]);
-    // spans open before the selection stop at it; spans still open at its end start again after it
-    // (the selection may cut several nested spans)
-    let mut stack = open_color_tags(&before);
+    let inner = strip_tags(&text[ba..bb], open_prefix, close_tag);
+    // tags open before the selection stop at it; tags still open at its end start again after it
+    // (the selection may cut several nested ones)
+    let mut stack = open_tags(&before, open_prefix, close_tag);
     for _ in 0..stack.len() {
-        before.push_str("</span>");
+        before.push_str(close_tag);
     }
     let mut rest = &text[ba..bb];
     while !rest.is_empty() {
-        if rest.starts_with(COLOR_OPEN) {
+        if rest.starts_with(open_prefix) {
             if let Some(gt) = rest.find("\">") {
                 stack.push(rest[..gt + 2].to_string());
                 rest = &rest[gt + 2..];
                 continue;
             }
-        } else if rest.starts_with("</span>") {
+        } else if rest.starts_with(close_tag) {
             stack.pop();
-            rest = &rest[7..];
+            rest = &rest[close_tag.len()..];
             continue;
         }
         rest = &rest[rest.chars().next().map_or(1, |c| c.len_utf8())..];
     }
     after = format!("{}{after}", stack.concat());
-    let before = drop_empty_spans(&before);
-    let after = drop_empty_spans(&after);
-    let (open, close) = match color {
-        Some(c) if !inner.is_empty() => (format!("{COLOR_OPEN}{c}\">"), "</span>".to_string()),
+    let before = drop_empty_tags(&before, open_prefix, close_tag);
+    let after = drop_empty_tags(&after, open_prefix, close_tag);
+    let (open, close) = match value {
+        Some(v) if !inner.is_empty() => (format!("{open_prefix}{v}\">"), close_tag.to_string()),
         _ => (String::new(), String::new()),
     };
     let start = before.chars().count() + open.chars().count();
     let end = start + inner.chars().count();
     (format!("{before}{open}{inner}{close}{after}"), (start, end))
+}
+
+/// Colour (a name such as `red`, or `None` for the default) on a selection of chars.
+pub fn set_color(text: &str, sel: (usize, usize), color: Option<&str>) -> (String, (usize, usize)) {
+    set_tag(text, sel, TAGS[0], color)
+}
+
+/// Highlight (a name of [`HIGHLIGHTS`], or `None` to remove it) on a selection of chars.
+pub fn set_highlight(text: &str, sel: (usize, usize), name: Option<&str>) -> (String, (usize, usize)) {
+    set_tag(text, sel, TAGS[1], name)
 }
 
 /// Inline styles that can be toggled.
@@ -1065,5 +1126,32 @@ mod fill_tests {
         assert_eq!(set_fill(&c, Some("red")), "<!--bg:red-->**a** b");
         assert_eq!(set_fill(&c, None), "**a** b");
         assert_eq!(split_fill("<!--bg:-->x"), (None, "<!--bg:-->x"));
+    }
+
+    #[test]
+    fn highlight_is_parsed_set_and_removed_alongside_colour() {
+        let t = "hello <mark class=\"yellow\">big</mark> world";
+        assert!(parse(t)
+            .iter()
+            .any(|s| !s.marker && s.style.mark.as_deref() == Some("yellow") && &t[s.range.clone()] == "big"));
+        assert_eq!(strip(t), "hello big world");
+        let (t2, sel) = set_highlight("hello big world", (6, 9), Some("green"));
+        assert_eq!(t2, "hello <mark class=\"green\">big</mark> world");
+        assert_eq!(set_highlight(&t2, sel, Some("pink")).0, "hello <mark class=\"pink\">big</mark> world");
+        assert_eq!(set_highlight(&t2, sel, None).0, "hello big world");
+        // colour and highlight live together, and removing one keeps the other
+        let (both, sel) = set_color(&t2, sel, Some("red"));
+        assert!(parse(&both).iter().any(|s| !s.marker && s.style.mark.is_some() && s.style.color.is_some()));
+        assert_eq!(strip(&set_highlight(&both, sel, None).0), "hello big world");
+        assert!(set_highlight(&both, sel, None).0.contains("color:red"));
+        // cutting a highlighted run keeps what is outside the selection highlighted
+        let (cut, _) = set_highlight("<mark class=\"blue\">abcdef</mark>", (21, 23), None);
+        assert_eq!(strip(&cut), "abcdef");
+        assert_eq!(parse(&cut).iter().filter(|s| !s.marker && s.style.mark.is_some()).count(), 2, "{cut}");
+    }
+
+    #[test]
+    fn an_unknown_highlight_stays_plain_text() {
+        assert!(parse("<mark class=\"nope\">x</mark>").iter().all(|s| !s.marker));
     }
 }

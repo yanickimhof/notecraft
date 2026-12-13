@@ -143,6 +143,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("remove_link", "Remove link", "Retirer le lien"),
     ("block_color", "Color", "Couleur"),
     ("color_default", "Default colour", "Couleur par défaut"),
+    ("fmt_highlight", "Highlight", "Surligner"),
+    ("highlight_none", "No highlight", "Aucun surlignage"),
     ("block_select", "Select", "Sélectionner"),
     ("block_copy", "Copy", "Copier"),
     ("block_cut", "Cut", "Couper"),

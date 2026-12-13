@@ -8,6 +8,7 @@ impl EditorState {
         let Some((bid, a, b, pos)) = self.fmt_bar else {
             self.bar_rect = None;
             self.fmt_colors = false;
+            self.fmt_marks = false;
             return;
         };
         let Some(i) = blocks.iter().position(|x| x.id == bid) else {
@@ -20,13 +21,19 @@ impl EditorState {
         let mut turn = false;
         let mut color_pick: Option<Option<&'static str>> = None;
         let mut toggle_colors = false;
+        let mut mark_pick: Option<Option<&'static str>> = None;
+        let mut toggle_marks = false;
+        let marks_open = self.fmt_marks;
         let colors_open = self.fmt_colors;
-        let top = (pos.y - 40.0 - if colors_open { 32.0 } else { 0.0 }).max(4.0);
+        let top = (pos.y - 40.0 - if colors_open || marks_open { 32.0 } else { 0.0 }).max(4.0);
         let area = egui::Area::new(Id::unique("nc-fmt-bar"))
             .order(egui::Order::Foreground)
             .fixed_pos(egui::pos2((pos.x - 8.0).max(4.0), top))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    if marks_open {
+                        mark_pick = crate::rich::highlight_swatches(ui, env.pal, lang);
+                    }
                     if colors_open {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
@@ -73,6 +80,12 @@ impl EditorState {
                         if r.clicked() {
                             toggle_colors = true;
                         }
+                        let r =
+                            ui.button(crate::rich::highlight_label(env.pal)).on_hover_text(tr(lang, "fmt_highlight"));
+                        crate::widgets::a11y(&r, tr(lang, "fmt_highlight"));
+                        if r.clicked() {
+                            toggle_marks = true;
+                        }
                         ui.separator();
                         let r = ui.button("🔗").on_hover_text(tr(lang, "fmt_link"));
                         crate::widgets::a11y(&r, tr(lang, "fmt_link"));
@@ -85,9 +98,23 @@ impl EditorState {
         self.bar_rect = Some(area.response.rect);
         if toggle_colors {
             self.fmt_colors = !self.fmt_colors;
+            self.fmt_marks = false;
             ctx.request_repaint();
         }
-        if let Some(pick) = color_pick {
+        if toggle_marks {
+            self.fmt_marks = !self.fmt_marks;
+            self.fmt_colors = false;
+            ctx.request_repaint();
+        }
+        if let Some(pick) = mark_pick {
+            let before = blocks.to_vec();
+            let (t, sel) = inline::set_highlight(&blocks[i].text, (a, b), pick);
+            blocks[i].text = t;
+            self.request_focus(bid, Caret::Select(sel.0, sel.1));
+            self.record(env.key, &before, None);
+            self.fmt_marks = false;
+            ctx.request_repaint();
+        } else if let Some(pick) = color_pick {
             let before = blocks.to_vec();
             let (t, sel) = inline::set_color(&blocks[i].text, (a, b), pick);
             blocks[i].text = t;

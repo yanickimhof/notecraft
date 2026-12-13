@@ -255,6 +255,8 @@ pub struct EditorState {
     fmt_bar: Option<(u64, usize, usize, egui::Pos2)>,
     /// The colour row of the formatting bar is open.
     fmt_colors: bool,
+    /// The highlight colours of the format bar are shown.
+    fmt_marks: bool,
     bar_rect: Option<Rect>,
     block_menu: Option<u64>,
     /// Sub-menu open next to the block menu: 1 = turn into, 2 = colour.
@@ -327,6 +329,7 @@ impl Default for EditorState {
             card_rect: None,
             fmt_bar: None,
             fmt_colors: false,
+            fmt_marks: false,
             bar_rect: None,
             block_menu: None,
             menu_sub: 0,

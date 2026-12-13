@@ -300,6 +300,9 @@ fn html_runs(runs: &[Run]) -> String {
         if let Some((hex, false)) = st.color.as_deref().and_then(css_color) {
             s = format!("<span style=\"color:{hex}\">{s}</span>");
         }
+        if let Some(hex) = st.mark.as_deref().and_then(|m| crate::inline::highlight_hex(m, false)) {
+            s = format!("<mark style=\"background:{hex};color:inherit\">{s}</mark>");
+        }
         if let Some(url) = st.link.as_deref().filter(|u| !has_script_scheme(u)) {
             s = format!("<a href=\"{}\">{s}</a>", escape(url));
         } else if st.mention.is_some() {
@@ -594,6 +597,9 @@ fn docx_run(text: &str, st: &Style, rel: Option<&str>, size: Option<u32>, bold: 
     }
     if let Some(s) = size {
         props.push_str(&format!("<w:sz w:val=\"{}\"/>", s * 2));
+    }
+    if let Some(hex) = st.mark.as_deref().and_then(|m| crate::inline::highlight_hex(m, false)) {
+        props.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", &hex[1..]));
     }
     let mut body = String::new();
     for (k, part) in text.split('\n').enumerate() {
