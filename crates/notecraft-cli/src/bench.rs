@@ -125,7 +125,7 @@ pub fn run(root: &Path, pages: usize, rows: usize) -> Result<(), String> {
             ..Default::default()
         };
         let page = Page { meta, blocks, path: None, cipher: None, key: None };
-        let name = format!("page-{i:06}-{}.md", page.meta.id);
+        let name = format!("{}.md", page.meta.title);
         fs::write(root.join("pages").join(name), page.render().map_err(e)?).map_err(|x| x.to_string())?;
     }
     for i in 0..rows {

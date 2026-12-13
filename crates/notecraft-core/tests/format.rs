@@ -36,7 +36,7 @@ fn a_newer_format_is_read_but_the_workspace_refuses_every_change() {
         assert!(ws.pages.contains_key(&other));
         (id.clone(), ws.pages[&id].path.clone().unwrap())
     };
-    let text = fs::read_to_string(&file).unwrap().replace("format: 1", "format: 99");
+    let text = fs::read_to_string(&file).unwrap().replace(&format!("format: {FORMAT_VERSION}"), "format: 99");
     fs::write(&file, &text).unwrap();
 
     let mut ws = open(&dir);

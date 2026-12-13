@@ -19,7 +19,8 @@ Dependencies point one way: `app`, `cli` and `mcp` depend on `core`; `app` also 
 
 ```text
 <workspace>/
-  pages/<slug>-<id>.md          one Markdown file per page
+  pages/<title>.md              one Markdown file per page
+  pages/<title>/<title>.md      the pages inside it, in a folder of the same name
   databases/<slug>-<id>/        one folder per database
     schema.json                 properties and views
     rows/<slug>-<id>.md         one file per row
@@ -32,6 +33,10 @@ The search index is a rebuildable cache stored outside the workspace, in `~/Libr
 ## File format version
 
 Every file the app writes starts with `format: <n>` (front matter of pages, rows and templates) or has `"format": <n>` as the first key of `schema.json`. The current number is `FORMAT_VERSION` in `notecraft-core`. A file without it was written before versioning and counts as format 1.
+
+Format 2 (0.9.0): the folders under `pages/` mirror the page tree, files are named after page titles (the id stays in the front matter; a number is added when two pages share a name), and attachment links are relative to the file, so they open in any Markdown editor. In memory, attachment paths stay relative to the workspace (`layout.rs`). Databases and encrypted pages remain specific to NøteCraft.
+
+The first opening of a format 1 workspace converts it (`workspace/upgrade.rs`): every file is copied to the app data folder (`upgrades/<date>`) and compared byte for byte, the new tree is built next to the old one, contents are compared, and only then are they swapped. On any failure the files stay as they were and the workspace opens read-only. An interrupted conversion is undone at the next opening. The copy is never removed by the app.
 
 - A workspace file with a **newer** format than the app knows is still read, but the whole workspace becomes read-only until the app is updated (one warning per file, error `newer format: ...`). An old app never rewrites what it does not fully understand.
 - Changing the layout of the files in a way an older version could misread means raising `FORMAT_VERSION` and adding a migration that runs on open, after an automatic snapshot (see `docs/mcp.md`, Snapshots).

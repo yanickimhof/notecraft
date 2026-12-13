@@ -45,7 +45,7 @@ fn rename_updates_file_and_mentions() {
     let old_path = w.pages[&a].path.clone().unwrap();
     w.rename(&DocId::Page(a.clone()), "New name").unwrap();
     assert!(!old_path.exists());
-    assert!(w.pages[&a].path.as_ref().unwrap().to_string_lossy().contains("new-name"));
+    assert!(w.pages[&a].path.as_ref().unwrap().to_string_lossy().contains("New name"));
     assert_eq!(w.pages[&b].blocks[0].text, "see [[New name]]");
     assert_eq!(w.backlinks(&DocId::Page(a)).len(), 1);
 }

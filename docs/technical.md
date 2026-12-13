@@ -49,7 +49,8 @@ Installing an update is manual (DMG or `scripts/install-macos.sh`). Notes are pl
 
 ```text
 <workspace>/                    only notes live here
-  pages/<slug>-<id>.md          one Markdown file per page
+  pages/<title>.md              one Markdown file per page
+  pages/<title>/<title>.md      the pages inside it, in a folder of the same name
   databases/<slug>-<id>/        one folder per database
     schema.json                 properties and views
     rows/<slug>-<id>.md         one Markdown file per row

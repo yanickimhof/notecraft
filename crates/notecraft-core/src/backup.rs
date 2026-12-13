@@ -209,6 +209,40 @@ pub fn versions_of(base: &Path, rel: &str) -> Vec<SnapshotInfo> {
     list_snapshots_in(base).into_iter().filter(|i| i.files.iter().any(|f| f == rel)).collect()
 }
 
+/// The `id:` in the front matter of a file.
+pub(crate) fn id_in_file(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let yaml = crate::frontmatter::split(&text).0?;
+    let id = yaml.lines().find_map(|l| l.strip_prefix("id:"))?.trim().trim_matches(['\'', '"']);
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+/// Versions of a document, newest first, with the path it had in each. A page
+/// (`page_id`) is followed through its renames and moves.
+pub fn versions_of_doc(base: &Path, rel: &str, page_id: Option<&str>) -> Vec<(SnapshotInfo, String)> {
+    let Some(id) = page_id else {
+        return versions_of(base, rel).into_iter().map(|i| (i, rel.to_string())).collect();
+    };
+    list_snapshots_in(base)
+        .into_iter()
+        .filter_map(|info| {
+            let files = base.join(&info.id).join("files");
+            let same = |f: &str| id_in_file(&files.join(f)).as_deref() == Some(id);
+            let found = info
+                .files
+                .iter()
+                .find(|f| *f == rel && same(f))
+                .or_else(|| {
+                    info.files
+                        .iter()
+                        .find(|f| f.starts_with(crate::workspace::PAGES_DIR) && f.ends_with(".md") && same(f))
+                })
+                .cloned()?;
+            Some((info, found))
+        })
+        .collect()
+}
+
 /// The text of `rel` as saved in snapshot `id`.
 pub fn version_text(base: &Path, id: &str, rel: &str) -> Result<String> {
     if id.contains('/') || id.contains("..") || rel.contains("..") {

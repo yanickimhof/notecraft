@@ -2,6 +2,14 @@
 
 New features by version. Bug fixes are not itemised.
 
+## 0.9.0 (2026-12-13)
+
+- Notes are plain folders and files: the folders mirror the page tree, files are named after page titles, and attachment links work in any Markdown editor. Existing notes are converted at the first opening, after a verified copy of every file; nothing is changed if anything does not match
+- Tags on pages: chips under the title, a list in the sidebar and a page per tag
+- Highlight text in several colours, kept in PDF, Word and web exports
+- Backups hold every attachment, whatever its size
+- The version history of a page follows it through renames and moves
+
 ## 0.8.5 (2026-12-11)
 
 - Meetings: long lists of participants wrap cleanly on the card, and names are read from a screenshot much more reliably (lists of names, status icons next to a name, interface words, initials and cut-off names); the participants card has a visible drop area, a new screenshot replaces the list, and a click on a name renames or removes it; names can also be typed; the bubble of the person recording lights up as soon as they speak; each voice of the voice book can be forgotten alone; a voice that is speaking and not named yet gets a one-click "who is it?" prompt with the people expected

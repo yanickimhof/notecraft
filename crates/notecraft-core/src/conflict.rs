@@ -145,7 +145,10 @@ impl Workspace {
     /// and record the conflict.
     pub(crate) fn divert_to_conflict_copy(&mut self, doc: &DocId, on_disk: &Path, mine: &str) -> Result<()> {
         let copy = sync::conflict_copy_path(on_disk);
-        atomic_write(&copy, mine.as_bytes())?;
+        match doc {
+            DocId::Database(_) => atomic_write(&copy, mine.as_bytes())?,
+            _ => self.write_text(&copy, mine)?,
+        }
         self.remember_stamp(&copy);
         let text = fs::read_to_string(on_disk)?;
         match doc {

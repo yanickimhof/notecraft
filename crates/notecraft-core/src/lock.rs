@@ -45,6 +45,9 @@ impl Workspace {
     /// Refuse every change while the workspace holds files from a newer version: an older app
     /// could rewrite them and lose what it does not understand.
     pub fn ensure_format_writable(&self) -> Result<()> {
+        if let Some(w) = self.warnings.iter().find(|w| w.starts_with(crate::UPGRADE_FAILED)) {
+            return Err(Error::Invalid(format!("the workspace is read-only until this is solved: {w}")));
+        }
         let n = self.newer_format_files().len();
         if n == 0 {
             return Ok(());

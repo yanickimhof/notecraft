@@ -42,6 +42,28 @@ pub(super) fn md_files(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// Every page file below `dir`, in its folders too.
+pub(super) fn md_tree(dir: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.filter_map(|e| e.ok()) {
+            let p = e.path();
+            if is_hidden(&p) {
+                continue;
+            }
+            match e.file_type() {
+                Ok(t) if t.is_dir() && depth < 64 => walk(&p, depth + 1, out),
+                Ok(t) if !t.is_dir() && p.extension().is_some_and(|e| e == "md") => out.push(p),
+                _ => {}
+            }
+        }
+    }
+    let mut v = Vec::new();
+    walk(dir, 0, &mut v);
+    v.sort();
+    v
+}
+
 pub(super) fn is_hidden(p: &Path) -> bool {
     p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
@@ -58,6 +80,7 @@ pub(super) fn split_duplicates<T>(
     found: Vec<(PathBuf, T)>,
     id_of: impl Fn(&T) -> String,
     doc_of: impl Fn(&str) -> DocId,
+    title_of: impl Fn(&T) -> String,
     conflicts: &mut Vec<Conflict>,
     warnings: &mut Vec<String>,
 ) -> Vec<(PathBuf, T)> {
@@ -68,7 +91,7 @@ pub(super) fn split_duplicates<T>(
     let mut kept: Vec<(PathBuf, T)> = Vec::with_capacity(groups.len());
     for (id, mut group) in groups {
         if group.len() > 1 {
-            group.sort_by_cached_key(|(path, _)| sync::original_rank(path, &id));
+            group.sort_by_cached_key(|(path, t)| sync::original_rank(path, &id, &title_of(t)));
         }
         let mut it = group.into_iter();
         let Some(first) = it.next() else { continue };
@@ -120,14 +143,16 @@ pub(super) fn load_pages(
     warnings: &mut Vec<String>,
     conflicts: &mut Vec<Conflict>,
 ) -> BTreeMap<String, Page> {
-    let files = md_files(dir);
+    let files = md_tree(dir);
     let parsed = par_map(&files, |path| {
         let mut notes = Vec::new();
+        let mut foreign = false;
         let page = fs::read_to_string(path).map_err(Error::from).and_then(|t| {
             note_newer_format(&t, path, &mut notes);
+            foreign = !crate::frontmatter::split(&t).0.is_some_and(|y| y.lines().any(|l| l.starts_with("id:")));
             Page::parse(&t, &stem(path))
         });
-        (page, notes)
+        (page.map(|p| (p, foreign)), notes)
     });
     let mut found = Vec::with_capacity(files.len());
     for (path, (page, notes)) in files.into_iter().zip(parsed) {
@@ -137,8 +162,26 @@ pub(super) fn load_pages(
             Err(e) => warnings.push(format!("{}: {e}", path.display())),
         }
     }
-    let kept =
-        split_duplicates(found, |p: &Page| p.meta.id.clone(), |id| DocId::Page(id.to_string()), conflicts, warnings);
+    // a file written by another app inside the folder of a page belongs to that page
+    let owners: std::collections::HashMap<PathBuf, String> =
+        found.iter().map(|(path, (p, _))| (path.with_extension(""), p.meta.id.clone())).collect();
+    let found: Vec<(PathBuf, Page)> = found
+        .into_iter()
+        .map(|(path, (mut p, foreign))| {
+            if foreign && p.meta.parent.is_none() {
+                p.meta.parent = path.parent().and_then(|d| owners.get(d)).cloned();
+            }
+            (path, p)
+        })
+        .collect();
+    let kept = split_duplicates(
+        found,
+        |p: &Page| p.meta.id.clone(),
+        |id| DocId::Page(id.to_string()),
+        |p: &Page| p.meta.title.clone(),
+        conflicts,
+        warnings,
+    );
     kept.into_iter()
         .map(|(path, mut p)| {
             p.path = Some(path);
@@ -180,6 +223,7 @@ pub(super) fn load_rows(
         found,
         |r: &Row| r.meta.id.clone(),
         |id| DocId::Row(db.clone(), id.to_string()),
+        |r: &Row| r.meta.title.clone(),
         conflicts,
         warnings,
     );

@@ -123,16 +123,14 @@ impl Workspace {
         for path in self.external_changes() {
             let untouched =
                 fs::read_to_string(&path).is_ok_and(|t| self.written.get(&path) == Some(&text_fingerprint(&t)));
-            let same = untouched
-                || path.exists()
-                    && self.doc_for_path(&path).is_some_and(|doc| {
-                        let mine = match &doc {
-                            DocId::Page(id) => self.pages.get(id).filter(|p| !p.meta.encrypted).map(|p| p.render()),
-                            DocId::Row(db, r) => self.dbs.get(db).and_then(|d| d.rows.get(r)).map(|r| r.render()),
-                            DocId::Database(_) => None,
-                        };
-                        matches!((mine, fs::read_to_string(&path)), (Some(Ok(a)), Ok(b)) if a == b)
-                    });
+            let same = untouched || path.exists() && self.doc_for_path(&path).is_some_and(|doc| {
+                let mine = match &doc {
+                    DocId::Page(id) => self.pages.get(id).filter(|p| !p.meta.encrypted).map(|p| p.render()),
+                    DocId::Row(db, r) => self.dbs.get(db).and_then(|d| d.rows.get(r)).map(|r| r.render()),
+                    DocId::Database(_) => None,
+                };
+                matches!((mine, fs::read_to_string(&path)), (Some(Ok(a)), Ok(b)) if a == crate::layout::from_disk(&b))
+            });
             if same {
                 self.remember_stamp(&path);
             } else {
