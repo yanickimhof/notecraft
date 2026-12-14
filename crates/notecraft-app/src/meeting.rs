@@ -557,6 +557,11 @@ pub struct MeetingState {
 }
 
 impl MeetingState {
+    /// Recording, or writing into a page: the vault must not lock under it.
+    pub fn busy(&self) -> bool {
+        self.session.is_some() || self.notes.is_some() || self.diagnostic.is_some()
+    }
+
     /// The count of people in the voice book is read again at the next frame.
     pub fn book_cache_reset(&self) {
         self.book_cache.set(None);

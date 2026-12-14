@@ -204,6 +204,33 @@ pub fn purge_page(base: &Path, page_id: &str) {
     }
 }
 
+/// Erase every backed up copy of these files (workspace relative paths). Used for the plain
+/// originals of attachments that have just been encrypted.
+pub fn purge_files(base: &Path, rels: &[String]) {
+    let Ok(dirs) = std::fs::read_dir(base) else { return };
+    for d in dirs.flatten() {
+        let dir = d.path();
+        let mut gone = Vec::new();
+        for rel in rels {
+            if std::fs::remove_file(dir.join("files").join(rel)).is_ok() {
+                gone.push(rel.clone());
+            }
+        }
+        if gone.is_empty() {
+            continue;
+        }
+        let manifest = dir.join("manifest.json");
+        if let Ok(text) = std::fs::read_to_string(&manifest) {
+            if let Ok(mut info) = serde_json::from_str::<crate::snapshot::SnapshotInfo>(&text) {
+                info.files.retain(|f| !gone.contains(f));
+                if let Ok(json) = serde_json::to_string_pretty(&info) {
+                    let _ = std::fs::write(&manifest, json);
+                }
+            }
+        }
+    }
+}
+
 /// Snapshots that hold a version of the file at `rel`, newest first.
 pub fn versions_of(base: &Path, rel: &str) -> Vec<SnapshotInfo> {
     list_snapshots_in(base).into_iter().filter(|i| i.files.iter().any(|f| f == rel)).collect()

@@ -1,6 +1,87 @@
 //! Encrypted pages: passphrase, lock and unlock (split out of mod.rs, unchanged).
 
 use super::*;
+use crate::vault::{VaultKey, FILE_SUFFIX};
+use std::collections::HashSet;
+
+/// What encrypting a page, or a page and its sub-pages, would touch or has touched.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct VaultReport {
+    /// Ids of the pages concerned.
+    pub pages: Vec<String>,
+    /// Attachments of those pages, as workspace relative paths.
+    pub files: Vec<String>,
+    /// Attachments also used by another document: their plain copy stays readable there.
+    pub shared: Vec<String>,
+    /// Databases inside the tree: their rows cannot be encrypted.
+    pub databases: usize,
+}
+
+/// Every string inside a property value.
+fn strings(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
+        serde_json::Value::Object(o) => o.values().for_each(|v| strings(v, out)),
+        _ => {}
+    }
+}
+
+fn unlock_first() -> Error {
+    Error::Invalid("unlock the encrypted page first: what goes into it is encrypted".into())
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| char::from(c).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+/// Is `rel` linked in `text` (and not merely the start of a longer name)?
+fn linked(text: &str, rel: &str) -> bool {
+    text.match_indices(rel).any(|(i, _)| ends_link(&text[i + rel.len()..]))
+}
+
+/// Whether `text` names the file `rel` somewhere, links or not. `longer` are the other files
+/// whose name starts with `rel`: an occurrence that is the start of one of them does not count,
+/// unless the link clearly ends there.
+fn names(text: &str, rel: &str, longer: &[&String]) -> bool {
+    text.match_indices(rel)
+        .any(|(i, _)| ends_link(&text[i + rel.len()..]) || !longer.iter().any(|l| text[i..].starts_with(l.as_str())))
+}
+
+/// Whether a link target can end where `rest` starts.
+fn ends_link(rest: &str) -> bool {
+    rest.chars().next().is_none_or(|c| matches!(c, ')' | '>' | '"' | '\'' | ']' | '|' | '\n' | '\r'))
+}
+
+/// Every file under `dir`, hidden ones left out.
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if e.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if e.path().is_dir() {
+            files_under(&e.path(), out);
+        } else {
+            out.push(e.path());
+        }
+    }
+}
 
 impl Workspace {
     // ------------------------------------------------------------------ vault
@@ -25,6 +106,9 @@ impl Workspace {
 
     /// Check a passphrase against an existing encrypted page (true when there is none yet).
     pub(super) fn passphrase_fits(&self, pass: &str) -> bool {
+        if let Some(known) = &self.vault_pass {
+            return known == pass;
+        }
         match self.pages.values().find_map(|p| p.cipher.as_ref().filter(|_| p.meta.encrypted)) {
             Some(cipher) => crate::vault::open(pass, cipher).is_ok(),
             None => true,
@@ -33,6 +117,14 @@ impl Workspace {
 
     /// Unlock one encrypted page with the passphrase; the passphrase is kept for the session.
     pub fn unlock_page(&mut self, id: &str, pass: &str) -> Result<()> {
+        // an open page is left alone: the text it was loaded with is older than what it holds
+        if self.pages.get(id).is_some_and(|p| p.meta.encrypted && p.key.is_some()) {
+            if !self.passphrase_fits(pass) {
+                return Err(Error::Invalid("wrong passphrase".into()));
+            }
+            self.vault_pass = Some(pass.to_string());
+            return Ok(());
+        }
         let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         let Some(cipher) = p.cipher.clone().filter(|_| p.meta.encrypted) else { return Ok(()) };
         let (text, key) = crate::vault::open(pass, &cipher)?;
@@ -53,45 +145,403 @@ impl Workspace {
         }
     }
 
-    /// Encrypt a page: its body becomes unreadable without the passphrase. Earlier plain
-    /// copies of the page in the automatic backups are erased. The first encrypted page
+    /// Encrypt a page: its body and its attachments become unreadable without the passphrase.
+    /// Earlier plain copies in the automatic backups are erased. The first encrypted page
     /// sets the passphrase; later ones must use the same.
     pub fn encrypt_page(&mut self, id: &str, pass: &str) -> Result<()> {
-        if pass.chars().count() < 8 {
-            return Err(Error::Invalid("the passphrase needs at least 8 characters".into()));
-        }
+        self.check_passphrase(pass)?;
         if self.is_encrypted(id) {
             return Ok(());
         }
-        if !self.passphrase_fits(pass) {
-            return Err(Error::Invalid("wrong passphrase".into()));
+        self.encrypt_with(id, pass, VaultKey::new(pass)?)?;
+        self.scrub_index();
+        Ok(())
+    }
+
+    /// The key for something placed in `parent`: `None` when that is not an encrypted page. An
+    /// error when it is one and no passphrase is known, so that nothing lands there in clear.
+    pub(super) fn inherited_key(&mut self, parent: Option<&str>) -> Result<Option<VaultKey>> {
+        let Some(p) = parent.and_then(|id| self.pages.get(id)).filter(|p| p.meta.encrypted) else {
+            return Ok(None);
+        };
+        if let Some(key) = &p.key {
+            return Ok(Some(key.clone()));
+        }
+        let pass = self.vault_pass.as_deref().ok_or_else(unlock_first)?;
+        Ok(Some(VaultKey::new(pass)?))
+    }
+
+    /// The pages a move of `doc` under `parent` has to encrypt.
+    pub(super) fn pages_to_encrypt_on_move(&self, doc: &DocId, parent: Option<&str>) -> Result<Vec<String>> {
+        let DocId::Page(id) = doc else { return Ok(Vec::new()) };
+        if !parent.and_then(|p| self.pages.get(p)).is_some_and(|p| p.meta.encrypted) {
+            return Ok(Vec::new());
+        }
+        let pages: Vec<String> = self.page_tree(id).into_iter().filter(|p| !self.is_encrypted(p)).collect();
+        if pages.is_empty() {
+            return Ok(pages);
+        }
+        if self.vault_pass.is_none() {
+            return Err(unlock_first());
+        }
+        for p in &pages {
+            self.ensure_unlocked(&DocId::Page(p.clone()))?;
+        }
+        Ok(pages)
+    }
+
+    pub(super) fn encrypt_moved(&mut self, pages: &[String]) -> Result<()> {
+        let Some(pass) = self.vault_pass.clone().filter(|_| !pages.is_empty()) else { return Ok(()) };
+        let key = VaultKey::new(&pass)?;
+        let done = pages.iter().try_for_each(|p| self.encrypt_with(p, &pass, key.clone()));
+        self.scrub_index();
+        done
+    }
+
+    /// Open every encrypted page the passphrase of this session opens.
+    pub(super) fn open_all_encrypted(&mut self) {
+        let Some(pass) = self.vault_pass.clone() else { return };
+        let closed: Vec<String> =
+            self.pages.values().filter(|p| p.meta.encrypted && p.is_locked()).map(|p| p.meta.id.clone()).collect();
+        for id in closed {
+            if let Err(e) = self.unlock_page(&id, &pass) {
+                crate::log::warn(&format!("could not open an encrypted page: {e}"));
+            }
+        }
+    }
+
+    fn scrub_index(&mut self) {
+        if let Err(e) = self.index.scrub() {
+            crate::log::warn(&format!("could not clean the search index: {e}"));
+        }
+    }
+
+    fn encrypt_with(&mut self, id: &str, pass: &str, key: VaultKey) -> Result<()> {
+        if self.is_encrypted(id) {
+            return Ok(());
         }
         self.ensure_unlocked(&DocId::Page(id.to_string()))?;
-        let key = crate::vault::VaultKey::new(pass)?;
+        let before = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?.clone();
         let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         p.meta.encrypted = true;
         p.key = Some(key);
         p.touch();
         self.vault_pass = Some(pass.to_string());
-        self.save_page(id)?;
+        if let Err(e) = self.save_page(id) {
+            // the file still holds the plain page: the page in memory says so too
+            self.pages.insert(id.to_string(), before);
+            return Err(e);
+        }
+        // the file changed elsewhere: our version went to a conflicted copy and the page file is
+        // still plain, so its history must stay
+        let written = self.pages.get(id).and_then(|p| p.path.as_ref()).and_then(|f| fs::read_to_string(f).ok());
+        if !written.is_some_and(|t| t.contains(crate::vault::BEGIN)) {
+            self.pages.insert(id.to_string(), before);
+            return Err(Error::Invalid("the page changed outside the app: reload it, then encrypt".into()));
+        }
         crate::backup::purge_page(&self.snapshot_dir(), id);
+        let _ = self.index.emb_remove(&DocId::Page(id.to_string()).key());
         Ok(())
     }
 
-    /// Remove the encryption of an unlocked page (it is stored as plain Markdown again).
+    fn check_passphrase(&self, pass: &str) -> Result<()> {
+        if pass.chars().count() < 8 {
+            return Err(Error::Invalid("the passphrase needs at least 8 characters".into()));
+        }
+        if !self.passphrase_fits(pass) {
+            return Err(Error::Invalid("wrong passphrase".into()));
+        }
+        Ok(())
+    }
+
+    /// The passphrase of this session, when the vault is open.
+    pub fn session_passphrase(&self) -> Option<String> {
+        self.vault_pass.clone()
+    }
+
+    /// The page and every page inside it, parents first.
+    pub(super) fn page_tree(&self, id: &str) -> Vec<String> {
+        let top = DocId::Page(id.to_string());
+        let mut out = vec![id.to_string()];
+        out.extend(self.descendants(&top).into_iter().filter_map(|d| match d {
+            DocId::Page(p) => Some(p),
+            _ => None,
+        }));
+        out
+    }
+
+    /// What encrypting this page (and, with `subpages`, the pages inside it) would touch.
+    pub fn encryption_preview(&self, id: &str, subpages: bool) -> VaultReport {
+        let pages = if subpages { self.page_tree(id) } else { vec![id.to_string()] };
+        let mut r = VaultReport { pages, ..Default::default() };
+        if subpages {
+            r.databases = self
+                .descendants(&DocId::Page(id.to_string()))
+                .iter()
+                .filter(|d| matches!(d, DocId::Database(_)))
+                .count();
+        }
+        for pid in &r.pages {
+            for f in self.page_attachments(pid) {
+                if !r.files.contains(&f) {
+                    r.files.push(f);
+                }
+            }
+        }
+        let inside: Vec<PathBuf> = r.pages.iter().filter_map(|p| self.pages.get(p)?.path.clone()).collect();
+        r.shared = self.used_outside(&r.files, &inside);
+        r
+    }
+
+    /// Encrypt a page and every page inside it. Nothing is changed when one of them is protected.
+    pub fn encrypt_tree(&mut self, id: &str, pass: &str) -> Result<VaultReport> {
+        self.check_passphrase(pass)?;
+        let report = self.encryption_preview(id, true);
+        for pid in &report.pages {
+            self.ensure_unlocked(&DocId::Page(pid.clone()))?;
+        }
+        let key = VaultKey::new(pass)?;
+        let done = report.pages.iter().try_for_each(|pid| self.encrypt_with(pid, pass, key.clone()));
+        self.scrub_index();
+        done?;
+        Ok(report)
+    }
+
+    /// Remove the encryption of a page and of every page inside it.
+    pub fn decrypt_tree(&mut self, id: &str, pass: &str) -> Result<usize> {
+        let ids: Vec<String> = self.page_tree(id).into_iter().filter(|p| self.is_encrypted(p)).collect();
+        // open everything before writing anything
+        for pid in &ids {
+            self.ensure_unlocked(&DocId::Page(pid.clone()))?;
+            if self.is_page_locked(pid) {
+                self.unlock_page(pid, pass)?;
+            }
+        }
+        for pid in &ids {
+            self.decrypt_page(pid)?;
+        }
+        Ok(ids.len())
+    }
+
+    /// Remove the encryption of an unlocked page (body and attachments are stored plain again).
     pub fn decrypt_page(&mut self, id: &str) -> Result<()> {
-        let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
+        let p = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?;
         if !p.meta.encrypted {
             return Ok(());
         }
         if p.key.is_none() {
             return Err(Error::Invalid("unlock the page first".into()));
         }
-        p.meta.encrypted = false;
-        p.key = None;
-        p.cipher = None;
-        p.touch();
-        self.save_page(id)
+        let sealed: Vec<String> = self.page_attachments(id).into_iter().filter(|f| f.ends_with(FILE_SUFFIX)).collect();
+        // decrypt every attachment before changing the page: a damaged one stops here
+        let mut plain = Vec::new();
+        for rel in &sealed {
+            let (name, bytes) = self.open_sealed(rel)?;
+            plain.push((rel.clone(), self.add_asset_bytes(&name, &bytes)?));
+        }
+        let before = self.pages[id].clone();
+        if let Some(p) = self.pages.get_mut(id) {
+            relink(p, &plain);
+            p.meta.encrypted = false;
+            p.key = None;
+            p.cipher = None;
+            p.touch();
+        }
+        if let Err(e) = self.save_page(id) {
+            self.pages.insert(id.to_string(), before);
+            return Err(e);
+        }
+        // the encrypted files stay: versions of the page in the history still link to them
+        Ok(())
+    }
+
+    /// Attachments linked by a page (nothing for a page that is locked).
+    pub fn page_attachments(&self, id: &str) -> Vec<String> {
+        let Some(p) = self.pages.get(id) else { return Vec::new() };
+        let text = format!("{}\n{})", blocks::to_markdown(&p.blocks), p.meta.cover);
+        if !text.contains("assets/") {
+            return Vec::new();
+        }
+        let mut all = Vec::new();
+        files_under(&self.root.join(ASSETS_DIR), &mut all);
+        let mut found: Vec<String> =
+            all.iter().map(|f| rel_string(&self.root, f)).filter(|rel| linked(&text, rel)).collect();
+        for b in &p.blocks {
+            let (blocks::BlockKind::Image { path } | blocks::BlockKind::File { path }) = &b.kind else { continue };
+            let inside = path.starts_with("assets/") && !path.contains("..");
+            if inside && !found.contains(path) && self.root.join(path).is_file() {
+                found.push(path.clone());
+            }
+        }
+        found
+    }
+
+    /// The text of every document file except `skip`, encrypted pages opened when the vault is.
+    fn texts_except(&self, skip: &[PathBuf]) -> Vec<String> {
+        let mut files = Vec::new();
+        files_under(&self.root.join(PAGES_DIR), &mut files);
+        files_under(&self.root.join(DBS_DIR), &mut files);
+        let mut out: Vec<String> = files
+            .iter()
+            .filter(|f| !skip.contains(f))
+            .filter_map(|f| fs::read_to_string(f).ok())
+            .map(|t| layout::from_disk(&t))
+            .collect();
+        for p in self.pages.values().filter(|p| p.meta.encrypted) {
+            if p.path.as_ref().is_some_and(|f| skip.contains(f)) {
+                continue;
+            }
+            if !p.is_locked() {
+                out.push(blocks::to_markdown(&p.blocks));
+            } else if let (Some(pw), Some(c)) = (&self.vault_pass, &p.cipher) {
+                if let Ok((text, _)) = crate::vault::open(pw, c) {
+                    out.push(text);
+                }
+            }
+        }
+        out
+    }
+
+    /// Those of `rels` that a document outside `skip` mentions. Erring on this side only keeps a
+    /// file: a different spelling of the same name (letter case, accent form, `%20`, YAML quoting)
+    /// still counts.
+    fn used_outside(&self, rels: &[String], skip: &[PathBuf]) -> Vec<String> {
+        if rels.is_empty() {
+            return Vec::new();
+        }
+        let mut texts = self.texts_except(skip);
+        // loaded values, free of any quoting done by the file format
+        for db in self.dbs.values() {
+            texts.push(db.schema.cover.clone());
+            for row in db.rows.values().chain(db.templates.values()) {
+                texts.push(row.meta.cover.clone());
+                texts.push(blocks::to_markdown(&row.blocks));
+                if let Ok(v) = serde_json::to_value(&row.meta.properties) {
+                    strings(&v, &mut texts);
+                }
+            }
+        }
+        for p in self.pages.values().filter(|p| !p.path.as_ref().is_some_and(|f| skip.contains(f))) {
+            texts.push(p.meta.cover.clone());
+            texts.push(blocks::to_markdown(&p.blocks));
+        }
+        let mut mentioned = HashSet::new();
+        for t in &texts {
+            for (i, _) in t.match_indices("assets/") {
+                let tail = t[i..].split(['\n', '\r']).next().unwrap_or_default();
+                for (end, _) in tail.match_indices([')', '>', '"', '\'', ']', '|']) {
+                    mentioned.insert(tail[..end].to_string());
+                }
+                mentioned.insert(tail.trim_end().to_string());
+            }
+        }
+        let mentioned: Vec<PathBuf> = mentioned
+            .into_iter()
+            .flat_map(|m| [percent_decode(&m), m])
+            .map(|m| self.root.join(m))
+            .filter(|p| p.is_file())
+            .collect();
+        texts.extend(texts.iter().filter(|t| t.contains('%')).map(|t| percent_decode(t)).collect::<Vec<_>>());
+        let mut all = Vec::new();
+        files_under(&self.root.join(ASSETS_DIR), &mut all);
+        let all: Vec<String> = all.iter().map(|f| rel_string(&self.root, f)).collect();
+        rels.iter()
+            .filter(|rel| {
+                let file = self.root.join(rel);
+                let longer: Vec<&String> =
+                    all.iter().filter(|o| o.len() > rel.len() && o.starts_with(rel.as_str())).collect();
+                texts.iter().any(|t| names(t, rel, &longer)) || mentioned.iter().any(|m| fsutil::same_file(m, &file))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Delete files no document other than page `id` links to, and their backed up copies.
+    fn drop_unused(&mut self, rels: &[String], id: &str) {
+        let own = self.pages.get(id).and_then(|p| p.path.clone());
+        let mut kept = self.used_outside(rels, own.as_slice());
+        if let Some(p) = self.pages.get(id) {
+            let text = format!("{}\n{})", blocks::to_markdown(&p.blocks), p.meta.cover);
+            kept.extend(rels.iter().filter(|rel| linked(&text, rel)).cloned());
+        }
+        let unused: Vec<String> = rels.iter().filter(|rel| !kept.contains(rel)).cloned().collect();
+        for rel in &unused {
+            let _ = fs::remove_file(self.root.join(rel));
+        }
+        crate::backup::purge_files(&self.snapshot_dir(), &unused);
+    }
+
+    /// Encrypt the plain attachments of an open encrypted page and point the page at the
+    /// encrypted files. Each one is read back before use. Returns the plain files to drop once
+    /// the page itself is written.
+    pub(super) fn seal_attachments(&mut self, id: &str) -> Result<Vec<String>> {
+        let Some(key) = self.pages.get(id).filter(|p| p.meta.encrypted).and_then(|p| p.key.clone()) else {
+            return Ok(Vec::new());
+        };
+        let plain: Vec<String> = self.page_attachments(id).into_iter().filter(|f| !f.ends_with(FILE_SUFFIX)).collect();
+        let mut moved = Vec::new();
+        for rel in &plain {
+            let path = self.root.join(rel);
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+            let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
+            let bytes = fs::read(&path)?;
+            let sealed = format!("{ASSETS_DIR}/enc-{}{ext}{FILE_SUFFIX}", crate::ids::new_id());
+            let target = self.root.join(&sealed);
+            atomic_write(&target, &key.seal_file(&name, &bytes)?)?;
+            if key.open_file(&fs::read(&target)?)?.1 != bytes {
+                let _ = fs::remove_file(&target);
+                return Err(Error::Invalid(format!("could not verify the encrypted copy of {name}")));
+            }
+            moved.push((rel.clone(), sealed));
+        }
+        if let Some(p) = self.pages.get_mut(id) {
+            relink(p, &moved);
+        }
+        if !moved.is_empty() {
+            self.relinked.push(id.to_string());
+        }
+        Ok(plain)
+    }
+
+    /// Pages whose attachment links changed while saving (an editor must forget its undo steps).
+    pub fn take_relinked(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.relinked)
+    }
+
+    pub(super) fn drop_plain_originals(&mut self, plain: &[String], id: &str) {
+        if !plain.is_empty() {
+            self.drop_unused(plain, id);
+        }
+    }
+
+    fn open_sealed(&self, rel: &str) -> Result<(String, Vec<u8>)> {
+        let data = fs::read(self.root.join(rel))?;
+        // the key of an open page does: no second derivation from the passphrase
+        if let Some(key) = self.pages.values().filter_map(|p| p.key.as_ref()).find(|k| k.fits_file(&data)) {
+            if let Ok(found) = key.open_file(&data) {
+                return Ok(found);
+            }
+        }
+        let pass = self.vault_pass.as_deref().ok_or_else(|| Error::Invalid("the vault is closed".into()))?;
+        VaultKey::for_file(pass, &data)?.open_file(&data)
+    }
+
+    /// The content of an attachment, decrypted when it is an encrypted one. `rel` may also name
+    /// the plain form of an encrypted file (`assets/x.png` for `assets/x.png.ncenc`).
+    pub fn read_asset(&self, rel: &str) -> Result<Vec<u8>> {
+        if rel.ends_with(FILE_SUFFIX) {
+            return Ok(self.open_sealed(rel)?.1);
+        }
+        let path = self.root.join(rel);
+        if !path.exists() && self.root.join(format!("{rel}{FILE_SUFFIX}")).exists() {
+            return Ok(self.open_sealed(&format!("{rel}{FILE_SUFFIX}"))?.1);
+        }
+        Ok(fs::read(path)?)
+    }
+
+    /// The content of an encrypted attachment with the name it had before encryption.
+    pub fn read_sealed_asset(&self, rel: &str) -> Result<(String, Vec<u8>)> {
+        self.open_sealed(rel)
     }
 
     /// Forget the passphrase and close every encrypted page. Unsaved text must be saved first.
@@ -374,4 +824,42 @@ fn text_fingerprint(text: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut h);
     h.finish()
+}
+
+/// Point the links of a page at the new paths.
+fn relink(p: &mut crate::page::Page, moves: &[(String, String)]) {
+    // whole links only: `assets/a` must not touch `assets/a b.pdf`
+    fn walk(text: &mut String, moves: &[(String, String)]) {
+        for (from, to) in moves {
+            let mut out = String::with_capacity(text.len());
+            let mut done = 0;
+            for (i, _) in text.match_indices(from.as_str()) {
+                let end = i + from.len();
+                if ends_link(&text[end..]) {
+                    out.push_str(&text[done..i]);
+                    out.push_str(to);
+                    done = end;
+                }
+            }
+            out.push_str(&text[done..]);
+            *text = out;
+        }
+    }
+    if moves.is_empty() {
+        return;
+    }
+    // through Markdown, so that every kind of link (image, file, table cell, caption) follows
+    let ids: Vec<_> = p.blocks.iter().map(|b| b.id).collect();
+    let mut md = blocks::to_markdown(&p.blocks);
+    walk(&mut md, moves);
+    let mut new = blocks::from_markdown(&md);
+    for (b, id) in new.iter_mut().zip(ids) {
+        b.id = id;
+    }
+    p.blocks = new;
+    for (from, to) in moves {
+        if &p.meta.cover == from {
+            p.meta.cover = to.clone();
+        }
+    }
 }

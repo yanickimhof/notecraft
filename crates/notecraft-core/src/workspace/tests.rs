@@ -483,3 +483,185 @@ fn semantic_vectors_follow_the_documents() {
     w.semantic_clear();
     assert_eq!(w.semantic_count("m"), (0, 0));
 }
+
+fn page_with_files(w: &mut Workspace, parent: Option<&str>, title: &str, md: &str) -> String {
+    let id = w.create_page(parent, title).unwrap();
+    w.pages.get_mut(&id).unwrap().blocks = blocks::from_markdown(md);
+    w.save_page(&id).unwrap();
+    id
+}
+
+#[test]
+fn attachments_are_encrypted_with_their_page_and_come_back() {
+    let (dir, mut w) = ws();
+    let pdf = w.add_asset_bytes("Passeport (Mila).pdf", b"PDFSECRET123").unwrap();
+    let img = w.add_asset_bytes("scan.png", b"IMGSECRET456").unwrap();
+    let id = page_with_files(&mut w, None, "ID", &format!("[📎 passport](<{pdf}>)\n\n![](<{img}>)\n"));
+    w.pages.get_mut(&id).unwrap().meta.cover = img.clone();
+    w.save_page(&id).unwrap();
+    crate::backup::run_backup(&w.root, &w.snapshot_dir()).unwrap();
+    w.encrypt_page(&id, "a long enough phrase").unwrap();
+
+    assert!(!dir.path().join(&pdf).exists() && !dir.path().join(&img).exists(), "plain originals gone");
+    let files = w.page_attachments(&id);
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|f| f.ends_with(".ncenc")), "{files:?}");
+    for f in &files {
+        let raw = std::fs::read(dir.path().join(f)).unwrap();
+        assert!(!raw.windows(6).any(|x| x == b"SECRET"), "no plain content");
+        assert!(!f.contains("Passeport"), "no name leak");
+    }
+    assert!(w.pages[&id].meta.cover.ends_with(".ncenc"));
+    assert!(!w.snapshot_dir().join("x").exists());
+    let mut backed = Vec::new();
+    for s in crate::snapshot::list_snapshots_in(&w.snapshot_dir()) {
+        backed.extend(s.files);
+    }
+    assert!(!backed.contains(&pdf) && !backed.contains(&img), "plain copies purged");
+
+    let mut w2 = Workspace::open(dir.path()).unwrap();
+    let sealed = w2.pages[&id].meta.cover.clone();
+    assert!(w2.read_asset(&sealed).is_err(), "closed vault reads nothing");
+    w2.unlock_page(&id, "a long enough phrase").unwrap();
+    assert_eq!(w2.read_asset(&sealed).unwrap(), b"IMGSECRET456");
+    w2.decrypt_page(&id).unwrap();
+    let back = w2.page_attachments(&id);
+    let mut content: Vec<Vec<u8>> = back.iter().map(|f| std::fs::read(dir.path().join(f)).unwrap()).collect();
+    content.sort();
+    assert_eq!(content, vec![b"IMGSECRET456".to_vec(), b"PDFSECRET123".to_vec()]);
+    assert!(back.iter().all(|f| !f.ends_with(".ncenc")));
+    assert!(back.iter().any(|f| f.contains("Passeport")), "original name restored: {back:?}");
+}
+
+#[test]
+fn a_tree_is_encrypted_at_once_and_shared_files_are_reported_and_kept() {
+    let (dir, mut w) = ws();
+    let shared = w.add_asset_bytes("shared.pdf", b"SHARED").unwrap();
+    let own = w.add_asset_bytes("own.pdf", b"OWN").unwrap();
+    let both = w.add_asset_bytes("both.pdf", b"BOTH").unwrap();
+    let top = page_with_files(&mut w, None, "Top", &format!("[📎 s]({shared})\n\n[📎 b]({both})\n"));
+    let child = page_with_files(&mut w, Some(&top), "Child", &format!("[📎 o]({own})\n\n[📎 b]({both})\n"));
+    let other = page_with_files(&mut w, None, "Other", &format!("[📎 s]({shared})\n"));
+    let preview = w.encryption_preview(&top, true);
+    assert_eq!((preview.pages.len(), preview.files.len()), (2, 3));
+    assert_eq!(preview.shared, vec![shared.clone()]);
+    w.encrypt_tree(&top, "a long enough phrase").unwrap();
+    assert!(w.is_encrypted(&top) && w.is_encrypted(&child) && !w.is_encrypted(&other));
+    assert!(dir.path().join(&shared).exists(), "still used by a plain page");
+    assert!(!dir.path().join(&own).exists());
+    assert!(!dir.path().join(&both).exists(), "shared only inside the tree: no plain copy left");
+    w.lock_vault();
+    assert_eq!(w.decrypt_tree(&top, "a long enough phrase").unwrap(), 2);
+    for id in [&top, &child] {
+        for f in w.page_attachments(id) {
+            assert!(!f.ends_with(".ncenc"));
+        }
+    }
+}
+
+#[test]
+fn a_file_added_later_or_a_duplicate_stays_encrypted() {
+    let (dir, mut w) = ws();
+    let id = page_with_files(&mut w, None, "Vault", "text\n");
+    w.encrypt_page(&id, "a long enough phrase").unwrap();
+    let late = w.add_asset_bytes("late.pdf", b"LATESECRET").unwrap();
+    w.pages.get_mut(&id).unwrap().blocks = blocks::from_markdown(&format!("[📎 l]({late})\n"));
+    w.save_page(&id).unwrap();
+    assert!(!dir.path().join(&late).exists());
+    assert_eq!(w.take_relinked(), vec![id.clone()]);
+    let copy = w.duplicate_page(&id).unwrap();
+    assert!(w.is_encrypted(&copy));
+    assert!(!std::fs::read_to_string(w.pages[&copy].path.clone().unwrap()).unwrap().contains("📎"));
+    w.lock_vault();
+    assert!(w.duplicate_page(&id).is_err(), "a locked page is not copied as an empty one");
+}
+
+#[test]
+fn an_outside_edit_stops_encryption_without_losing_anything() {
+    let (dir, mut w) = ws();
+    let pdf = w.add_asset_bytes("keep.pdf", b"KEEP").unwrap();
+    let id = page_with_files(&mut w, None, "Edited", &format!("[📎 k]({pdf})\n"));
+    crate::backup::run_backup(&w.root, &w.snapshot_dir()).unwrap();
+    let file = w.pages[&id].path.clone().unwrap();
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("\nwritten elsewhere\n");
+    std::fs::write(&file, &text).unwrap();
+    assert!(w.encrypt_page(&id, "a long enough phrase").is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "the page file is untouched");
+    assert_eq!(std::fs::read(dir.path().join(&pdf)).unwrap(), b"KEEP");
+    let history: Vec<String> =
+        crate::snapshot::list_snapshots_in(&w.snapshot_dir()).into_iter().flat_map(|s| s.files).collect();
+    assert!(history.iter().any(|f| f.ends_with("Edited.md")), "history kept");
+}
+
+#[test]
+fn only_whole_links_are_rewritten() {
+    let (dir, mut w) = ws();
+    std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+    std::fs::write(dir.path().join("assets/a"), b"ONE").unwrap();
+    std::fs::write(dir.path().join("assets/a (2) é.pdf"), b"TWO").unwrap();
+    let secret = page_with_files(&mut w, None, "S", "[📎 one](assets/a)\n");
+    let plain = page_with_files(&mut w, None, "P", "[📎 two](<assets/a (2) é.pdf>)\n");
+    w.encrypt_page(&secret, "a long enough phrase").unwrap();
+    assert_eq!(std::fs::read(dir.path().join("assets/a (2) é.pdf")).unwrap(), b"TWO");
+    assert_eq!(w.page_attachments(&plain), vec!["assets/a (2) é.pdf".to_string()]);
+}
+
+/// Encrypt then decrypt every page of a copy of a real workspace and check nothing is lost.
+/// `NOTECRAFT_CHECK_COPY=/path/to/a/COPY cargo test -p notecraft-core --release round_trip_of_a_copy -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a copy of a workspace"]
+fn round_trip_of_a_copy() {
+    use std::collections::BTreeMap;
+    let Ok(root) = std::env::var("NOTECRAFT_CHECK_COPY") else { return };
+    let root = std::path::PathBuf::from(root);
+    assert!(root.to_string_lossy().contains("copy"), "give a copy, its path must contain `copy`");
+    let index = tempfile::tempdir().unwrap();
+    let mut w = Workspace::open_at(&root, index.path().join("i.db")).unwrap();
+    // text with attachment links replaced by the content they lead to
+    let picture = |w: &Workspace, id: &str| -> (String, Vec<Vec<u8>>, BTreeMap<&'static str, String>) {
+        let mut text = blocks::to_markdown(&w.pages[id].blocks);
+        let mut content = Vec::new();
+        let mut files = w.page_attachments(id);
+        files.sort_by_key(|f| std::cmp::Reverse(f.len()));
+        for (n, f) in files.iter().enumerate() {
+            text = text.replace(f.as_str(), &format!("@{n}@"));
+            content.push(w.read_asset(f).unwrap());
+        }
+        content.sort();
+        // the numbers depend on the file names: keep only that a file was there
+        for n in (0..files.len()).rev() {
+            text = text.replace(&format!("@{n}@"), "@file@");
+        }
+        let m = &w.pages[id].meta;
+        let meta = BTreeMap::from([
+            ("title", m.title.clone()),
+            ("icon", m.icon.clone()),
+            ("created", m.created.clone()),
+            ("tags", m.tags.join(",")),
+            ("parent", m.parent.clone().unwrap_or_default()),
+        ]);
+        (text, content, meta)
+    };
+    let ids: Vec<String> =
+        w.pages.iter().filter(|(_, p)| !p.meta.encrypted && !p.meta.locked).map(|(i, _)| i.clone()).collect();
+    let before: Vec<_> = ids.iter().map(|i| picture(&w, i)).collect();
+    let pass = "copy check passphrase";
+    for id in &ids {
+        w.encrypt_page(id, pass).unwrap_or_else(|e| panic!("{}: {e}", w.pages[id].meta.title));
+    }
+    println!("encrypted {} pages", ids.len());
+    drop(w);
+    let mut w = Workspace::open_at(&root, index.path().join("i2.db")).unwrap();
+    for (id, was) in ids.iter().zip(&before) {
+        w.unlock_page(id, pass).unwrap();
+        assert_eq!(&picture(&w, id), was, "encrypted: {}", was.2["title"]);
+    }
+    for id in &ids {
+        w.decrypt_page(id).unwrap();
+    }
+    for (id, was) in ids.iter().zip(&before) {
+        assert_eq!(&picture(&w, id), was, "decrypted: {}", was.2["title"]);
+    }
+    println!("all {} pages identical after the round trip", ids.len());
+}

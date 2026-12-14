@@ -31,6 +31,11 @@ impl Workspace {
         let id = crate::ids::new_id();
         let mut p = Page::new(id.clone(), title, parent.map(String::from));
         p.meta.order = self.next_order(parent);
+        // a page born inside an encrypted page is encrypted too
+        if let Some(key) = self.inherited_key(parent)? {
+            p.meta.encrypted = true;
+            p.key = Some(key);
+        }
         self.pages.insert(id.clone(), p);
         self.save_page(&id)?;
         Ok(id)
@@ -78,6 +83,8 @@ impl Workspace {
     }
 
     pub(super) fn rewrite_mentions(&mut self, old: &str, new: &str) -> Result<()> {
+        // with the passphrase at hand, encrypted pages are opened so that their mentions follow too
+        self.open_all_encrypted();
         // Locked documents keep their text: a stale mention is better than a rewritten contract.
         let locked_pages: Vec<String> =
             self.pages.keys().filter(|id| self.is_locked(&DocId::Page((*id).clone()))).cloned().collect();
@@ -189,6 +196,8 @@ impl Workspace {
                 return Err(Error::Invalid("pages cannot be placed inside a database".into()));
             }
         }
+        // checked before anything moves: what arrives in an encrypted page gets encrypted
+        let to_encrypt = self.pages_to_encrypt_on_move(doc, new_parent)?;
         let mut siblings: Vec<DocId> =
             self.children(new_parent).into_iter().map(|t| t.doc).filter(|d| d != doc).collect();
         let index = index.min(siblings.len());
@@ -217,6 +226,7 @@ impl Workspace {
                 self.save(d)?;
             }
         }
+        self.encrypt_moved(&to_encrypt)?;
         Ok(())
     }
 
@@ -224,11 +234,17 @@ impl Workspace {
     pub fn duplicate_page(&mut self, id: &str) -> Result<String> {
         let src = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?.clone();
         self.ensure_parent_unlocked(src.meta.parent.as_deref())?;
+        // the copy of an encrypted page is encrypted too, never a plain (or empty) page
+        if src.is_locked() {
+            return Err(Error::Invalid("unlock the page first".into()));
+        }
         let new_id = crate::ids::new_id();
         let mut p = Page::new(new_id.clone(), &src.meta.title, src.meta.parent.clone());
         p.meta.icon = src.meta.icon.clone();
         p.meta.cover = src.meta.cover.clone();
         p.meta.order = src.meta.order + 0.5;
+        p.meta.encrypted = src.meta.encrypted;
+        p.key = src.key.clone();
         p.blocks = src.blocks.iter().map(|b| Block { id: blocks::next_block_id(), ..b.clone() }).collect();
         self.pages.insert(new_id.clone(), p);
         self.save_page(&new_id)?;

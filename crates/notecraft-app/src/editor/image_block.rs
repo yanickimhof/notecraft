@@ -16,7 +16,6 @@ impl EditorState {
         let out = &mut *sink.out;
         let pal = env.pal;
         let bid = blocks[i].id;
-        let abs = env.root.join(path);
         let blocks_width = blocks[i].width;
         let blocks_align = blocks[i].align;
         let mut new_align: Option<u8> = None;
@@ -28,12 +27,11 @@ impl EditorState {
         let r = ui.vertical(|ui| {
             ui.set_width(width);
             let column = ui.max_rect();
-            if abs.is_file() {
-                let uri = format!("file://{}", abs.display());
-                let mut img = egui::Image::new(uri).corner_radius(CornerRadius::same(6)).sense(Sense::click());
+            if let Some((picture, dims)) = crate::sealed::picture(env.root, path) {
+                let mut img = picture.corner_radius(CornerRadius::same(6)).sense(Sense::click());
                 // explicit size from the file header: never depends on the decode state of the loader
                 let mut shown = Vec2::new(width, 0.0);
-                if let Some((iw, ih)) = image_dims(&abs) {
+                if let Some((iw, ih)) = dims {
                     let (iw, ih) = (iw as f32, ih as f32);
                     let pct = blocks_width;
                     let k = if (10..=100).contains(&pct) {

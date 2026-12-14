@@ -84,7 +84,7 @@ NøteCraft never syncs by itself. Keep the workspace in a synced folder (iCloud 
 
 ## Private pages
 
-A page with `encrypted: true` stores its body as an armored ChaCha20-Poly1305 block, with the key derived from one workspace passphrase by Argon2id. Titles stay readable, bodies are never indexed, earlier plain copies are erased from the backups when a page is encrypted, and there is no recovery if the passphrase is lost. Details in [architecture.md](architecture.md#encrypted-pages).
+A page with `encrypted: true` stores its body as an armored ChaCha20-Poly1305 block, with the key derived from one workspace passphrase by Argon2id. Titles stay readable, bodies are never indexed, images and attached files are sealed with the same key into `assets/enc-*.ncenc`, earlier plain copies are erased from the backups when a page is encrypted, and there is no recovery if the passphrase is lost. Details in [architecture.md](architecture.md#encrypted-pages).
 
 ## Assistants (MCP)
 
@@ -186,3 +186,5 @@ Zip extraction (`import_zip.rs`) refuses paths that leave the target folder and 
 - Reminders only fire while the app is running. Memory grows by roughly 6 MB per full reload at 25 000 documents (cause not established).
 - Local AI answers are streamed; cloud answers arrive whole. A request cannot be cancelled once sent.
 - Images are previewed; PDFs and other files open in their default app.
+
+A page created or moved under an encrypted page is encrypted as well (refused while the passphrase is unknown). Encrypting removes the old text from the search index (secure delete, segment merge, vacuum) and the page passages kept for search by meaning.

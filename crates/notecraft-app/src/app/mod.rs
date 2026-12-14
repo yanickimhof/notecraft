@@ -246,6 +246,12 @@ pub struct NcApp {
     #[allow(dead_code)]
     pub settings_tab: crate::settings::Tab,
     pub vault: crate::vault_ui::VaultUi,
+    /// Plain copies made to open encrypted files.
+    pub open_copies: crate::sealed::OpenCopies,
+    /// Last time the person did something, for the automatic lock of encrypted pages.
+    pub last_input: std::time::SystemTime,
+    /// The window, to forget decrypted pictures when the vault locks.
+    pub egui_ctx: Option<egui::Context>,
     pub backup: crate::backups::BackupUi,
     pub backup_started: Instant,
     pub show_backlinks: bool,
@@ -293,6 +299,7 @@ impl NcApp {
         // zoom follows our own rules (below), not egui's built-in steps
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        crate::sealed::OpenCopies::remove_stale();
         let mut prefs: Prefs = if args.screenshot.is_some() {
             Prefs::default()
         } else {
@@ -360,6 +367,9 @@ impl NcApp {
             trash_open: false,
             settings_tab: Default::default(),
             vault: Default::default(),
+            open_copies: Default::default(),
+            last_input: std::time::SystemTime::now(),
+            egui_ctx: None,
             backup: Default::default(),
             backup_started: Instant::now(),
             show_backlinks: false,
@@ -672,6 +682,10 @@ impl NcApp {
             Target::Template(db, tpl) => ws.save_template(db, tpl),
         };
         let new_conflict = ws.conflicts.len() > conflicts_before;
+        // attachments just encrypted: older undo steps would link to files that are gone
+        for id in ws.take_relinked() {
+            self.editor.forget_history(Some(&DocId::Page(id).key()));
+        }
         if let Err(e) = r {
             self.notify_error("save", &e);
         } else if new_conflict {
@@ -799,6 +813,14 @@ impl NcApp {
                 }
                 Action::OpenUrl(u) => open_external(&u),
                 Action::SolveEquation(bid) => self.solve_equation(bid),
+                Action::OpenFile(rel) if crate::sealed::is_sealed(&rel) => {
+                    let copy = self.ws.as_ref().map(|ws| self.open_copies.write(ws, &rel));
+                    match copy {
+                        Some(Ok(p)) => open_external(&p.display().to_string()),
+                        Some(Err(e)) => self.notify(e.to_string()),
+                        None => {}
+                    }
+                }
                 Action::OpenFile(rel) => {
                     if let Some(ws) = &self.ws {
                         // only files inside the workspace: a `../` link must not reach elsewhere
@@ -992,6 +1014,16 @@ impl NcApp {
 impl eframe::App for NcApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let _timer = FrameTimer::start();
+        if self.egui_ctx.is_none() {
+            self.egui_ctx = Some(ui.ctx().clone());
+        }
+        self.auto_lock(&ui.ctx().clone());
+        // attachments encrypted by any save since the last frame: older undo steps are obsolete
+        if let Some(ws) = self.ws.as_mut() {
+            for id in ws.take_relinked() {
+                self.editor.forget_history(Some(&DocId::Page(id).key()));
+            }
+        }
         notecraft_ai::set_allow_remote_ollama(self.prefs.ai.allow_remote_ollama);
         notecraft_net::set_lockdown(self.prefs.ai.network_lockdown);
         // the built-in note templates become editable pages, once

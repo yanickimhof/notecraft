@@ -94,3 +94,10 @@ for the session; each page has its own salt and a fresh nonce on every save. A l
 its stored ciphertext untouched when saved. Encrypted bodies are never indexed, two encrypted
 versions of one page are never merged (the conflict copy is kept), and encrypting a page erases its
 earlier plain copies from the automatic backups. There is no recovery mechanism.
+
+Attachments of an encrypted page are sealed with the page key into `assets/enc-<id>.<ext>.ncenc`
+(`NCFILE1`, Argon2id parameters, salt, nonce, ciphertext holding the original name and content).
+`write_page` is the single place where this happens: the sealed file is written and read back, then
+the page, and only then is the plain original removed, unless another document mentions it. Removing
+the encryption writes plain files again and keeps the sealed ones, which older versions of the page
+still link to.

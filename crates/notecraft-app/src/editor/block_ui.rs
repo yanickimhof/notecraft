@@ -77,8 +77,16 @@ impl EditorState {
                 path,
             ),
             BlockKind::File { path } => {
-                let name = if blocks[i].text.is_empty() { path.clone() } else { blocks[i].text.clone() };
-                let size = std::fs::metadata(env.root.join(path)).map(|m| m.len()).unwrap_or(0);
+                let sealed = crate::sealed::about(path);
+                let name = match (&sealed, blocks[i].text.is_empty()) {
+                    (_, false) => blocks[i].text.clone(),
+                    (Some((name, _)), true) => name.clone(),
+                    (None, true) => path.clone(),
+                };
+                let size = match sealed {
+                    Some((_, size)) => size,
+                    None => std::fs::metadata(env.root.join(path)).map(|m| m.len()).unwrap_or(0),
+                };
                 let resp = ui
                     .add(
                         egui::Button::new(RichText::new(format!("📎  {name}")).size(15.0).color(pal.text))

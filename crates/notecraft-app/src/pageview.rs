@@ -202,10 +202,9 @@ impl NcApp {
             let (a, b) = COVERS[n % COVERS.len()];
             theme::paint_gradient(ui.painter(), rect, a, b);
         } else if let Some(ws) = &self.ws {
-            let abs = ws.root.join(cover);
-            if abs.is_file() {
+            crate::sealed::prime(ws, std::iter::once(cover));
+            if let Some((base, _)) = crate::sealed::picture(&ws.root, cover) {
                 // cover the banner: scale to fill, crop the overflow around the centre
-                let base = egui::Image::new(format!("file://{}", abs.display()));
                 let mut uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                 if let Ok(poll) = base.load_for_size(ui.ctx(), rect.size()) {
                     if let Some(sz) = poll.size() {
@@ -604,6 +603,14 @@ impl NcApp {
         let Some(ws) = self.ws.as_mut() else { return };
         let Some(blocks_ref) = NcApp::blocks_mut(ws, target) else { return };
         let mut blocks = std::mem::take(blocks_ref);
+        crate::sealed::prime(
+            ws,
+            blocks.iter().filter_map(|b| match &b.kind {
+                notecraft_core::blocks::BlockKind::Image { path }
+                | notecraft_core::blocks::BlockKind::File { path } => Some(path.as_str()),
+                _ => None,
+            }),
+        );
         let titles = title_map(ws);
         let root = ws.root.clone();
         let mut db_titles: Vec<String> =

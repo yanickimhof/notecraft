@@ -12,6 +12,7 @@ Brings together 0.8.1 to 0.9.0.
 - Meetings: a simpler card with one Record button; say whether it is a call, a room or a hybrid; one bubble per person, names applied to the whole transcript; participants read from a screenshot; an optional voice book kept on this Mac
 - Local models: a note to help choose, and larger models
 - Backups hold every file, whatever its size
+- Encrypted pages now protect their images and files too, can include their sub-pages at once, and lock by themselves after 10 minutes without activity
 - A clear warning when an assistant runs another version of the MCP server, with a button to update the connection, and when the notes were written by a newer version
 - Bug fixes: meeting transcription and notes, pictures and links, sub-pages, security hardening
 

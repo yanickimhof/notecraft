@@ -588,6 +588,16 @@ impl EditorState {
         }
     }
 
+    /// Drop the undo steps of one document, or of all of them: they hold its text.
+    pub fn forget_history(&mut self, key: Option<&str>) {
+        match key {
+            Some(k) => {
+                self.histories.remove(k);
+            }
+            None => self.histories.clear(),
+        }
+    }
+
     pub fn reset_for_doc(&mut self) {
         self.slash = None;
         self.selected = None;

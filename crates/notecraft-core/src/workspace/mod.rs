@@ -24,10 +24,13 @@ pub(crate) mod marker;
 mod upgrade;
 mod vault;
 use loading::*;
+pub use vault::VaultReport;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_layout;
+#[cfg(test)]
+mod tests_vault;
 
 /// Which document something refers to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -104,6 +107,8 @@ pub struct Workspace {
     pub conflicts: Vec<Conflict>,
     /// The vault passphrase while the session is unlocked (never written anywhere).
     vault_pass: Option<String>,
+    /// Pages whose attachment links changed while saving (see `take_relinked`).
+    relinked: Vec<String>,
 }
 
 pub const PAGES_DIR: &str = "pages";
@@ -208,6 +213,7 @@ impl Workspace {
             index_file,
             conflicts,
             vault_pass: None,
+            relinked: Vec::new(),
         };
         let t0 = std::time::Instant::now();
         ws.stamps = sync::scan_stamps(&ws.root);
@@ -759,6 +765,8 @@ impl Workspace {
     }
 
     pub(crate) fn write_page(&mut self, id: &str, force: bool) -> Result<()> {
+        // an open encrypted page never keeps a plain attachment
+        let plain = self.seal_attachments(id)?;
         let (target, current, text) = {
             let p = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?;
             (self.page_path(p), p.path.clone(), p.render()?)
@@ -775,6 +783,8 @@ impl Workspace {
         self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?.path = Some(target.clone());
         self.note_written(&target);
         self.reindex_doc(&DocId::Page(id.into()));
+        // only now that the page points at the encrypted files
+        self.drop_plain_originals(&plain, id);
         Ok(())
     }
 
