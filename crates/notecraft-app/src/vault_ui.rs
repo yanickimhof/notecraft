@@ -53,7 +53,7 @@ impl NcApp {
         // the wall clock also counts the time the computer slept
         let idle = now.duration_since(self.last_input).unwrap_or_default();
         let open = self.ws.as_ref().is_some_and(|w| w.vault_is_open());
-        if open && idle >= AUTO_LOCK && !self.meeting.busy() {
+        if open && idle >= AUTO_LOCK && !self.busy_writing() {
             self.lock_vault_now();
         }
         if ctx.input(|i| !i.events.is_empty()) {
@@ -63,21 +63,57 @@ impl NcApp {
         }
     }
 
-    /// Forget the passphrase and close every encrypted page.
-    pub fn lock_vault_now(&mut self) {
-        self.flush_save();
-        if let Some(ws) = self.ws.as_mut() {
-            ws.lock_vault();
+    /// A recording or an AI request is still writing into a page.
+    fn busy_writing(&self) -> bool {
+        self.meeting.busy() || self.ai.running.is_some()
+    }
+
+    /// Encrypt again what another application changed in an opened file.
+    pub(crate) fn save_open_copies(&mut self) {
+        let Some(ws) = self.ws.as_mut() else { return };
+        let (saved, failed) = self.open_copies.save_back(ws);
+        if let (false, Some(ctx)) = (saved.is_empty(), &self.egui_ctx) {
+            crate::sealed::forget(ctx);
         }
-        // nothing decrypted stays behind: undo steps, pictures, temporary copies
+        if let Some(e) = failed.first() {
+            self.notify_error("save", e);
+        }
+    }
+
+    /// Put away everything decrypted: undo steps, pictures, drafts, temporary copies.
+    pub(crate) fn forget_decrypted(&mut self) {
+        self.save_open_copies();
         self.editor.forget_history(None);
         self.editor.reset_for_doc();
         if let Some(ctx) = &self.egui_ctx {
             crate::sealed::forget(ctx);
         }
-        self.open_copies.clear();
+        let unsaved = self.open_copies.clear();
+        if let Some(path) = unsaved.first() {
+            let msg = format!("{} {}", tr(self.prefs.lang, "vault_unsaved_copy"), path.display());
+            self.notify(msg);
+        }
+        self.base = None;
+        self.ai.draft = None;
+        self.ai.ctx = None;
+        self.ai.review_kept.clear();
+        self.ai.review_md.clear();
         self.present = None;
         self.vault.close();
+    }
+
+    /// Forget the passphrase and close every encrypted page.
+    pub fn lock_vault_now(&mut self) {
+        if self.busy_writing() {
+            self.notify(tr(self.prefs.lang, "vault_busy").to_string());
+            return;
+        }
+        self.flush_save();
+        self.forget_decrypted();
+        if let Some(ws) = self.ws.as_mut() {
+            ws.lock_vault();
+        }
+        self.snapshot_base();
         self.notify(tr(self.prefs.lang, "vault_locked_now").to_string());
     }
 

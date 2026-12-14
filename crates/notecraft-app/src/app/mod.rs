@@ -511,6 +511,7 @@ impl NcApp {
             return;
         }
         self.flush_save();
+        self.forget_decrypted();
         self.tag_view = None;
         match Workspace::open(path) {
             Ok(mut ws) => {
@@ -626,6 +627,7 @@ impl NcApp {
 
     pub fn close_workspace(&mut self) {
         self.flush_save();
+        self.forget_decrypted();
         self.watcher = None;
         self.ws = None;
         self.current = None;
@@ -1018,6 +1020,10 @@ impl eframe::App for NcApp {
             self.egui_ctx = Some(ui.ctx().clone());
         }
         self.auto_lock(&ui.ctx().clone());
+        // files opened elsewhere are encrypted again as soon as they are saved
+        if ui.input(|i| i.focused) {
+            self.save_open_copies();
+        }
         // attachments encrypted by any save since the last frame: older undo steps are obsolete
         if let Some(ws) = self.ws.as_mut() {
             for id in ws.take_relinked() {
@@ -1148,6 +1154,7 @@ impl eframe::App for NcApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.flush_save();
+        self.save_open_copies();
         if self.shot.is_none() {
             self.remember_tabs();
             eframe::set_value(storage, "prefs", &self.prefs);

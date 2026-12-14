@@ -79,6 +79,30 @@ pub fn forget(ctx: &egui::Context) {
 #[derive(Default)]
 pub struct OpenCopies {
     dir: Option<PathBuf>,
+    files: Vec<OpenCopy>,
+}
+
+/// One plain copy, and what it held when it was last in step with the encrypted file.
+struct OpenCopy {
+    root: PathBuf,
+    rel: String,
+    path: PathBuf,
+    stamp: Stamp,
+    hash: u64,
+}
+
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+fn digest(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
 }
 
 impl OpenCopies {
@@ -99,14 +123,63 @@ impl OpenCopies {
         private_dir(&own)?;
         let name = Path::new(&name).file_name().map(PathBuf::from).unwrap_or_else(|| "file".into());
         let path = own.join(name);
-        std::fs::write(&path, bytes)?;
+        std::fs::write(&path, &bytes)?;
+        let held = OpenCopy {
+            root: ws.root.clone(),
+            rel: rel.to_string(),
+            path: path.clone(),
+            stamp: stamp(&path),
+            hash: digest(&bytes),
+        };
+        self.files.push(held);
         Ok(path)
     }
 
-    pub fn clear(&mut self) {
-        if let Some(dir) = self.dir.take() {
-            let _ = std::fs::remove_dir_all(dir);
+    /// Encrypt again the copies that another application has changed. Returns the files written
+    /// and, for those that could not be, the error.
+    pub fn save_back(&mut self, ws: &mut Workspace) -> (Vec<String>, Vec<notecraft_core::Error>) {
+        let (mut saved, mut failed) = (Vec::new(), Vec::new());
+        let root = ws.root.clone();
+        for f in self.files.iter_mut().filter(|f| f.root == root) {
+            let now = stamp(&f.path);
+            if now.is_none() || now == f.stamp {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&f.path) else { continue };
+            let hash = digest(&bytes);
+            if hash != f.hash {
+                if let Err(e) = ws.reseal_asset(&f.rel, &bytes) {
+                    // reported once; tried again when the file is saved again
+                    f.stamp = now;
+                    failed.push(e);
+                    continue;
+                }
+                f.hash = hash;
+                saved.push(f.rel.clone());
+            }
+            f.stamp = now;
         }
+        (saved, failed)
+    }
+
+    /// Delete the plain copies. One holding changes that could not be encrypted is left where it
+    /// is (returned): better a file to recover than work lost.
+    pub fn clear(&mut self) -> Vec<PathBuf> {
+        let mut unsaved = Vec::new();
+        for f in self.files.drain(..) {
+            let changed = std::fs::read(&f.path).is_ok_and(|b| digest(&b) != f.hash);
+            if changed {
+                unsaved.push(f.path);
+            } else if let Some(own) = f.path.parent() {
+                let _ = std::fs::remove_dir_all(own);
+            }
+        }
+        if unsaved.is_empty() {
+            if let Some(dir) = self.dir.take() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+        unsaved
     }
 
     /// Copies left by a session that did not end normally.
@@ -122,7 +195,7 @@ impl OpenCopies {
 
 impl Drop for OpenCopies {
     fn drop(&mut self) {
-        self.clear();
+        let _ = self.clear();
     }
 }
 
@@ -162,5 +235,37 @@ mod tests {
         forget(&egui::Context::default());
         w.lock_vault();
         assert!(picture(&w.root, &sealed).is_none() && about(&sealed).is_none());
+    }
+}
+
+#[cfg(test)]
+mod edited_copy_tests {
+    use super::*;
+
+    #[test]
+    fn what_another_application_saves_is_encrypted_again_before_the_copy_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path()).unwrap();
+        let id = ws.create_page(None, "A").unwrap();
+        let rel = ws.add_asset_bytes("lettre.docx", b"version one").unwrap();
+        ws.pages.get_mut(&id).unwrap().blocks = notecraft_core::blocks::from_markdown(&format!("[x]({rel})\n"));
+        ws.save_page(&id).unwrap();
+        ws.encrypt_page(&id, "correct horse battery staple").unwrap();
+        let sealed = ws.page_attachments(&id).remove(0);
+        let mut copies = OpenCopies::default();
+        let plain = copies.write(&ws, &sealed).unwrap();
+        std::fs::write(&plain, b"version two, longer").unwrap();
+        let (saved, failed) = copies.save_back(&mut ws);
+        assert_eq!((saved.len(), failed.len()), (1, 0));
+        assert!(copies.clear().is_empty() && !plain.exists());
+        assert_eq!(ws.read_sealed_asset(&sealed).unwrap().1, b"version two, longer");
+        // changes that cannot be encrypted keep their file
+        let plain = copies.write(&ws, &sealed).unwrap();
+        std::fs::write(&plain, b"version three").unwrap();
+        ws.lock_vault();
+        assert_eq!(copies.save_back(&mut ws).1.len(), 1);
+        assert_eq!(copies.clear(), vec![plain.clone()]);
+        assert!(plain.exists());
+        std::fs::remove_dir_all(plain.parent().unwrap().parent().unwrap()).unwrap();
     }
 }

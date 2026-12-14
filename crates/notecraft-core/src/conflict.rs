@@ -72,6 +72,9 @@ impl Workspace {
                         let old = self.pages.get(id).ok_or_else(|| Error::NotFound(id.clone()))?;
                         blocks::adopt_ids(&old.blocks, &mut other.blocks);
                         other.path = old.path.clone();
+                        if old.meta.encrypted {
+                            self.keep_encrypted(&mut other)?;
+                        }
                         self.pages.insert(id.clone(), other);
                         self.force_save(doc)?;
                     }
@@ -106,6 +109,9 @@ impl Workspace {
                             other.meta.order = o.meta.order + 0.5;
                         }
                         other.path = None;
+                        if self.is_encrypted(id) {
+                            self.keep_encrypted(&mut other)?;
+                        }
                         let nid = other.meta.id.clone();
                         self.pages.insert(nid.clone(), other);
                         self.save_page(&nid)?;

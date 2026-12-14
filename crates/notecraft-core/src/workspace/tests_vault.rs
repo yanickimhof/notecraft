@@ -491,3 +491,150 @@ fn a_link_spelled_with_percent_is_encrypted_too() {
     assert_eq!(w.read_asset(&file).unwrap(), b"SECRETFILE");
     assert!(blocks::to_markdown(&w.pages[&id].blocks).contains(&blocks::link_target(&file)));
 }
+
+/// A workspace with one page "A" holding a sentence, and the path of its file.
+fn one_page() -> (tempfile::TempDir, Workspace, String, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Workspace::open(dir.path()).unwrap();
+    let a = w.create_page(None, "A").unwrap();
+    w.pages.get_mut(&a).unwrap().blocks = blocks::from_markdown("SECRETBODY first\n");
+    w.save_page(&a).unwrap();
+    let file = w.pages[&a].path.clone().unwrap();
+    (dir, w, a, file)
+}
+
+fn edit_outside(file: &Path, line: &str) {
+    let mut text = fs::read_to_string(file).unwrap();
+    text.push_str(line);
+    fs::write(file, text).unwrap();
+}
+
+#[test]
+fn a_page_encrypted_elsewhere_is_never_merged_or_overwritten() {
+    for unlocked_here in [false, true] {
+        let (dir, mut here, a, file) = one_page();
+        if unlocked_here {
+            let other = here.create_page(None, "Other").unwrap();
+            here.encrypt_page(&other, PASS).unwrap();
+        }
+        let base = here.pages[&a].blocks.clone();
+        let mut there = Workspace::open(dir.path()).unwrap();
+        there.encrypt_page(&a, PASS).unwrap();
+        let sealed = fs::read_to_string(&file).unwrap();
+        here.pages.get_mut(&a).unwrap().blocks = blocks::from_markdown("SECRETBODY first\n\ntyped here\n");
+        assert!(!here.merge_external(&DocId::Page(a.clone()), &base).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), sealed, "the encrypted page is untouched");
+        assert_eq!(here.conflicts.len(), 1);
+        let copy = fs::read_to_string(&here.conflicts[0].copy).unwrap();
+        assert_eq!(copy.contains("typed here"), !unlocked_here, "encrypted when the passphrase is known");
+        if unlocked_here {
+            here.resolve_conflict(&DocId::Page(a.clone()), crate::conflict::Resolution::KeepOther).unwrap();
+            assert!(!fs::read_to_string(&file).unwrap().contains("typed here"));
+            here.unlock_page(&a, PASS).unwrap();
+            assert!(blocks::to_markdown(&here.pages[&a].blocks).contains("typed here"));
+        }
+    }
+}
+
+#[test]
+fn a_locked_page_refuses_new_text() {
+    let (_dir, mut w, a, file) = one_page();
+    w.encrypt_page(&a, PASS).unwrap();
+    w.lock_vault();
+    let sealed = fs::read_to_string(&file).unwrap();
+    w.pages.get_mut(&a).unwrap().blocks.push(Block::paragraph("a quick note"));
+    assert!(w.save_page(&a).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), sealed);
+    assert!(w.pages[&a].blocks.is_empty());
+    w.save_page(&a).unwrap();
+}
+
+#[test]
+fn nothing_is_encrypted_or_decrypted_over_a_change_made_outside() {
+    let (_dir, mut w, a, file) = one_page();
+    edit_outside(&file, "\nwritten by another program\n");
+    assert!(w.encrypt_page(&a, PASS).is_err());
+    assert!(w.encrypt_tree(&a, PASS).is_err());
+    w.reload().unwrap();
+    assert!(blocks::to_markdown(&w.pages[&a].blocks).contains("another program"));
+    w.encrypt_page(&a, PASS).unwrap();
+    edit_outside(&file, "\n");
+    assert!(w.decrypt_page(&a).is_err());
+    assert!(w.decrypt_tree(&a, PASS).is_err());
+    let dir = file.parent().unwrap();
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        assert!(!fs::read_to_string(e.path()).unwrap_or_default().contains("SECRETBODY"), "no plain copy");
+    }
+}
+
+#[test]
+fn a_page_with_two_versions_is_settled_before_it_is_encrypted() {
+    let (_dir, mut w, a, file) = one_page();
+    edit_outside(&file, "\nfrom the other Mac\n");
+    w.pages.get_mut(&a).unwrap().blocks.push(Block::paragraph("mine"));
+    w.save_page(&a).unwrap();
+    assert_eq!(w.conflicts.len(), 1);
+    assert!(w.encrypt_page(&a, PASS).is_err());
+    w.resolve_conflict(&DocId::Page(a.clone()), crate::conflict::Resolution::KeepThis).unwrap();
+    w.encrypt_page(&a, PASS).unwrap();
+}
+
+#[test]
+fn an_interrupted_cleanup_is_finished_at_the_next_unlock() {
+    let (dir, mut w, a, _file) = one_page();
+    let rel = w.add_asset_bytes("scan.png", b"SECRETFILE").unwrap();
+    w.pages.get_mut(&a).unwrap().blocks = blocks::from_markdown(&format!("![x]({rel})\n"));
+    w.save_page(&a).unwrap();
+    w.encrypt_page(&a, PASS).unwrap();
+    let journal = dir.path().join(".notecraft/pending-cleanup.json");
+    assert!(!journal.exists(), "nothing left after a normal run");
+    // as if the app had stopped right after sealing: the plain file is still there
+    fs::write(dir.path().join(&rel), b"SECRETFILE").unwrap();
+    fs::write(&journal, format!("{{\"plain\":[\"{rel}\"],\"pages\":[\"{a}\"]}}")).unwrap();
+    drop(w);
+    let mut w = Workspace::open(dir.path()).unwrap();
+    w.unlock_page(&a, PASS).unwrap();
+    assert!(!dir.path().join(&rel).exists(), "the plain file is erased");
+    assert!(!journal.exists());
+}
+
+#[test]
+fn no_database_is_put_inside_an_encrypted_page() {
+    let (_dir, mut w, a, _file) = one_page();
+    let db = w.create_database(None, "Table").unwrap();
+    w.encrypt_page(&a, PASS).unwrap();
+    assert!(w.create_database(Some(&a), "Inside").is_err());
+    assert!(w.move_to(&DocId::Database(db.clone()), Some(&a), 0).is_err());
+    let holder = w.create_page(None, "Holder").unwrap();
+    w.move_to(&DocId::Database(db), Some(&holder), 0).unwrap();
+    assert!(w.move_to(&DocId::Page(holder), Some(&a), 0).is_err());
+}
+
+#[test]
+fn an_edited_attachment_is_sealed_again() {
+    let (_dir, mut w, a, _file) = one_page();
+    let rel = w.add_asset_bytes("lettre.docx", b"version one").unwrap();
+    w.pages.get_mut(&a).unwrap().blocks = blocks::from_markdown(&format!("[x]({rel})\n"));
+    w.save_page(&a).unwrap();
+    w.encrypt_page(&a, PASS).unwrap();
+    let sealed = w.page_attachments(&a).remove(0);
+    w.reseal_asset(&sealed, b"version two").unwrap();
+    assert_eq!(w.read_asset(&sealed).unwrap(), b"version two");
+    assert_eq!(w.read_sealed_asset(&sealed).unwrap().0, "lettre.docx");
+    w.lock_vault();
+    assert!(w.reseal_asset(&sealed, b"three").is_err());
+}
+
+#[test]
+fn a_page_changed_outside_is_not_moved_into_an_encrypted_one() {
+    let (_dir, mut w, a, file) = one_page();
+    let vault = w.create_page(None, "Vault").unwrap();
+    w.encrypt_page(&vault, PASS).unwrap();
+    edit_outside(&file, "\nfrom elsewhere\n");
+    assert!(w.move_to(&DocId::Page(a.clone()), Some(&vault), 0).is_err());
+    assert_eq!(w.pages[&a].meta.parent, None, "nothing moved");
+    w.reload().unwrap();
+    w.unlock_page(&vault, PASS).unwrap();
+    w.move_to(&DocId::Page(a.clone()), Some(&vault), 0).unwrap();
+    assert!(!fs::read_to_string(&w.pages[&a].path.clone().unwrap()).unwrap().contains("SECRETBODY"));
+}

@@ -35,8 +35,13 @@ fn reshapes(blocks: &[blocks::Block]) -> bool {
     shape(blocks) != shape(&blocks::from_markdown(&blocks::to_markdown(blocks)))
 }
 
+/// Whether the text of a page file is that of an encrypted page.
+fn is_encrypted_file(text: &str) -> bool {
+    crate::page::Page::parse(text, "").is_ok_and(|p| p.meta.encrypted)
+}
+
 /// Cleaning put off while many pages are encrypted.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct PutOff {
     pages: Vec<String>,
     plain: Vec<String>,
@@ -158,26 +163,15 @@ impl Workspace {
         let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         let Some(cipher) = p.cipher.clone().filter(|_| p.meta.encrypted) else { return Ok(()) };
         let known = self.vault_pass.as_deref() == Some(pass);
-        let cached = self
-            .vault_keys
-            .iter()
-            .filter(|_| known)
-            .find_map(|k| crate::vault::open_with(k, &cipher).ok().map(|t| (t, k.clone())));
-        let (text, key) = match cached {
-            Some(found) => found,
-            None => {
-                let (text, key) = crate::vault::open(pass, &cipher)?;
-                if !known {
-                    self.vault_keys.clear();
-                }
-                self.vault_keys.push(key.clone());
-                (text, key)
-            }
-        };
+        if !known {
+            self.keys().clear();
+        }
+        let (text, key) = self.open_cached(pass, &cipher)?;
         let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         p.blocks = blocks::from_markdown(&text);
         p.key = Some(key);
         self.vault_pass = Some(pass.to_string());
+        self.replay_pending();
         Ok(())
     }
 
@@ -221,6 +215,14 @@ impl Workspace {
 
     /// The pages a move of `doc` under `parent` has to encrypt.
     pub(super) fn pages_to_encrypt_on_move(&self, doc: &DocId, parent: Option<&str>) -> Result<Vec<String>> {
+        let has_database =
+            matches!(doc, DocId::Database(_)) || self.descendants(doc).iter().any(|d| matches!(d, DocId::Database(_)));
+        let into_encrypted = parent.and_then(|p| self.pages.get(p)).is_some_and(|p| p.meta.encrypted);
+        let was_inside =
+            matches!(self.parent(doc), Some(DocId::Page(p)) if self.pages.get(&p).is_some_and(|p| p.meta.encrypted));
+        if has_database && into_encrypted && !was_inside {
+            self.refuse_database_inside(parent)?;
+        }
         let DocId::Page(id) = doc else { return Ok(Vec::new()) };
         if !parent.and_then(|p| self.pages.get(p)).is_some_and(|p| p.meta.encrypted) {
             return Ok(Vec::new());
@@ -234,6 +236,7 @@ impl Workspace {
         }
         for p in &pages {
             self.ensure_unlocked(&DocId::Page(p.clone()))?;
+            self.ensure_current(p)?;
         }
         Ok(pages)
     }
@@ -260,20 +263,23 @@ impl Workspace {
     /// for one derivation from the passphrase and not one per page. Each item has its own nonce.
     fn session_key(&mut self, pass: &str) -> Result<VaultKey> {
         if self.vault_pass.as_deref() != Some(pass) {
-            self.vault_keys.clear();
+            self.keys().clear();
             self.vault_pass = Some(pass.to_string());
         }
-        if let Some(key) = self.vault_keys.first() {
+        if let Some(key) = self.keys().first() {
             return Ok(key.clone());
         }
         let key = VaultKey::new(pass)?;
-        self.vault_keys.push(key.clone());
+        self.keys().push(key.clone());
         Ok(key)
     }
 
     /// Encrypt several pages. Old backups and plain files are cleared after every few pages: each
     /// sweep reads the whole workspace.
     fn encrypt_many(&mut self, pages: &[String], pass: &str, key: &VaultKey) -> Result<()> {
+        for p in pages.iter().filter(|p| !self.is_encrypted(p)) {
+            self.ensure_current(p)?;
+        }
         let mut done = Ok(());
         for batch in pages.chunks(50) {
             self.deferred = Some(Default::default());
@@ -290,15 +296,160 @@ impl Workspace {
     /// Do the cleaning put off during a batch.
     fn sweep(&mut self) {
         let Some(put_off) = self.deferred.take() else { return };
-        crate::backup::purge_pages(&self.snapshot_dir(), &put_off.pages);
-        if !put_off.plain.is_empty() {
-            let kept: HashSet<String> = self.used_outside(&put_off.plain, &[]).into_iter().collect();
-            let unused: Vec<String> = put_off.plain.into_iter().filter(|r| !kept.contains(r)).collect();
+        self.clean(put_off);
+    }
+
+    /// Erase the old backups of pages that are encrypted on disk, and the plain files nothing
+    /// shows any more; then strike them from the journal.
+    fn clean(&mut self, what: PutOff) {
+        let base = self.snapshot_dir();
+        let sealed: Vec<String> = what
+            .pages
+            .iter()
+            .filter(|id| {
+                let file = self.pages.get(*id).and_then(|p| p.path.as_ref());
+                file.and_then(|f| fs::read_to_string(f).ok()).is_some_and(|t| is_encrypted_file(&t))
+            })
+            .cloned()
+            .collect();
+        crate::backup::purge_pages(&base, &sealed);
+        // files that could not be checked stay in the journal for the next time
+        let mut checked = true;
+        if !what.plain.is_empty() {
+            let (kept, complete) = self.used_outside(&what.plain, &[], true);
+            checked = complete;
+            let kept: HashSet<String> = kept.into_iter().collect();
+            let unused: Vec<String> = what.plain.iter().filter(|r| !kept.contains(*r)).cloned().collect();
             for rel in &unused {
                 let _ = fs::remove_file(self.root.join(rel));
             }
-            crate::backup::purge_files(&self.snapshot_dir(), &unused);
+            crate::backup::purge_files(&base, &unused);
         }
+        self.journal(|j| {
+            j.pages.retain(|p| !what.pages.contains(p));
+            if checked {
+                j.plain.retain(|r| !what.plain.contains(r));
+            }
+        });
+    }
+
+    fn journal_path(&self) -> PathBuf {
+        self.root.join(".notecraft").join("pending-cleanup.json")
+    }
+
+    fn pending(&self) -> PutOff {
+        fs::read(self.journal_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// The list of what is still to be erased, kept on disk so that a crash does not forget it.
+    fn journal(&self, change: impl FnOnce(&mut PutOff)) {
+        let mut j = self.pending();
+        change(&mut j);
+        let path = self.journal_path();
+        if j.pages.is_empty() && j.plain.is_empty() {
+            let _ = fs::remove_file(path);
+            return;
+        }
+        let written = serde_json::to_vec(&j).map_err(Error::from).and_then(|b| {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            Ok(atomic_write(&path, &b)?)
+        });
+        if let Err(e) = written {
+            crate::log::warn(&format!("could not note what is left to erase: {e}"));
+        }
+    }
+
+    /// Finish the erasing an interrupted run left, once the passphrase is known.
+    fn replay_pending(&mut self) {
+        if self.deferred.is_some() || self.vault_pass.is_none() {
+            return;
+        }
+        let j = self.pending();
+        if !j.pages.is_empty() || !j.plain.is_empty() {
+            self.clean(j);
+        }
+    }
+
+    /// Refuse to change a page whose file was changed by someone else, or that has two versions.
+    fn ensure_current(&self, id: &str) -> Result<()> {
+        if self.conflicts.iter().any(|c| c.doc == DocId::Page(id.to_string())) {
+            return Err(Error::Invalid("this page has a conflicting copy: resolve it first".into()));
+        }
+        let file = self.pages.get(id).and_then(|p| p.path.as_deref());
+        if self.changed_underneath(file).is_some() {
+            return Err(Error::Invalid("the page changed outside the app: reload it first".into()));
+        }
+        Ok(())
+    }
+
+    pub(super) fn refuse_database_inside(&self, parent: Option<&str>) -> Result<()> {
+        if parent.and_then(|p| self.pages.get(p)).is_some_and(|p| p.meta.encrypted) {
+            return Err(Error::Invalid("databases cannot be encrypted: keep them outside encrypted pages".into()));
+        }
+        Ok(())
+    }
+
+    /// What the version of page `id` kept beside `on_disk` is written as: encrypted when the
+    /// other version is, so that sealing a page elsewhere never leaves our text in clear.
+    pub(crate) fn conflict_text(&mut self, id: &str, on_disk: &Path) -> Result<String> {
+        let theirs = fs::read_to_string(on_disk).is_ok_and(|t| is_encrypted_file(&t));
+        let mut mine = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?.clone();
+        if theirs && !mine.meta.encrypted {
+            if let Some(pass) = self.vault_pass.clone() {
+                mine.meta.encrypted = true;
+                mine.key = Some(self.session_key(&pass)?);
+            }
+        }
+        mine.render()
+    }
+
+    /// Encrypt `page`, another version of a page that is encrypted.
+    pub(crate) fn keep_encrypted(&mut self, page: &mut crate::page::Page) -> Result<()> {
+        if !page.meta.encrypted {
+            let pass = self.vault_pass.clone().ok_or_else(unlock_first)?;
+            page.meta.encrypted = true;
+            page.key = Some(self.session_key(&pass)?);
+        }
+        Ok(())
+    }
+
+    fn keys(&self) -> std::sync::MutexGuard<'_, Vec<VaultKey>> {
+        self.vault_keys.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Open a page body, trying the keys already derived before deriving one more.
+    pub(super) fn open_cached(&self, pass: &str, cipher: &str) -> Result<(String, VaultKey)> {
+        let mut keys = self.keys();
+        for k in keys.iter() {
+            if let Ok(text) = crate::vault::open_with(k, cipher) {
+                return Ok((text, k.clone()));
+            }
+        }
+        let (text, key) = crate::vault::open(pass, cipher)?;
+        keys.push(key.clone());
+        Ok((text, key))
+    }
+
+    /// Write new content into an encrypted attachment (it was edited in another application).
+    pub fn reseal_asset(&mut self, rel: &str, bytes: &[u8]) -> Result<()> {
+        if !rel.ends_with(FILE_SUFFIX) || rel.contains("..") {
+            return Err(Error::Invalid("not an encrypted file".into()));
+        }
+        let target = self.root.join(rel);
+        let data = fs::read(&target)?;
+        let (name, _) = self.open_sealed(rel)?;
+        let cached = self.keys().iter().find(|k| k.fits_file(&data)).cloned();
+        let key = match cached {
+            Some(k) => k,
+            None => VaultKey::for_file(self.vault_pass.as_deref().ok_or_else(unlock_first)?, &data)?,
+        };
+        let sealed = key.seal_file(&name, bytes)?;
+        if key.open_file(&sealed)?.1 != bytes {
+            return Err(Error::Invalid(format!("could not verify the encrypted copy of {name}")));
+        }
+        Ok(atomic_write(&target, &sealed)?)
     }
 
     fn scrub_index(&mut self) {
@@ -312,12 +463,14 @@ impl Workspace {
             return Ok(());
         }
         self.ensure_unlocked(&DocId::Page(id.to_string()))?;
+        self.ensure_current(id)?;
         let before = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?.clone();
         let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         p.meta.encrypted = true;
         p.key = Some(key);
         p.touch();
         self.vault_pass = Some(pass.to_string());
+        self.journal(|j| j.pages.push(id.to_string()));
         if let Err(e) = self.save_page(id) {
             // the file still holds the plain page: the page in memory says so too
             self.pages.insert(id.to_string(), before);
@@ -326,13 +479,19 @@ impl Workspace {
         // the file changed elsewhere: our version went to a conflicted copy and the page file is
         // still plain, so its history must stay
         let written = self.pages.get(id).and_then(|p| p.path.as_ref()).and_then(|f| fs::read_to_string(f).ok());
-        if !written.is_some_and(|t| t.contains(crate::vault::BEGIN)) {
-            self.pages.insert(id.to_string(), before);
+        if !written.is_some_and(|t| is_encrypted_file(&t)) {
+            // after a conflict the page already holds the version on disk: leave it
+            if self.pages.get(id).is_some_and(|p| p.meta.encrypted) {
+                self.pages.insert(id.to_string(), before);
+            }
             return Err(Error::Invalid("the page changed outside the app: reload it, then encrypt".into()));
         }
         match &mut self.deferred {
             Some(put_off) => put_off.pages.push(id.to_string()),
-            None => crate::backup::purge_page(&self.snapshot_dir(), id),
+            None => {
+                crate::backup::purge_page(&self.snapshot_dir(), id);
+                self.journal(|j| j.pages.retain(|p| p != id));
+            }
         }
         let _ = self.index.emb_remove(&DocId::Page(id.to_string()).key());
         Ok(())
@@ -390,7 +549,7 @@ impl Workspace {
             }
         }
         let inside: Vec<PathBuf> = r.pages.iter().filter_map(|p| self.pages.get(p)?.path.clone()).collect();
-        r.shared = self.used_outside(&r.files, &inside);
+        r.shared = self.used_outside(&r.files, &inside, false).0;
         r
     }
 
@@ -412,6 +571,7 @@ impl Workspace {
         // open everything before writing anything
         for pid in &ids {
             self.ensure_unlocked(&DocId::Page(pid.clone()))?;
+            self.ensure_current(pid)?;
             if self.is_page_locked(pid) {
                 self.unlock_page(pid, pass)?;
             }
@@ -431,6 +591,7 @@ impl Workspace {
         if p.key.is_none() {
             return Err(Error::Invalid("unlock the page first".into()));
         }
+        self.ensure_current(id)?;
         let sealed: Vec<String> = self.page_attachments(id).into_iter().filter(|f| f.ends_with(FILE_SUFFIX)).collect();
         // decrypt every attachment before changing the page: a damaged one stops here
         let mut plain = Vec::new();
@@ -484,8 +645,10 @@ impl Workspace {
         found
     }
 
-    /// The text of every document file except `skip`, encrypted pages opened when the vault is.
-    fn texts_except(&self, skip: &[PathBuf]) -> Vec<String> {
+    /// The text of every document file except `skip`, encrypted pages opened when the vault is,
+    /// and whether every one of them could be read.
+    fn texts_except(&self, skip: &[PathBuf]) -> (Vec<String>, bool) {
+        let mut complete = true;
         let mut files = Vec::new();
         files_under(&self.root.join(PAGES_DIR), &mut files);
         files_under(&self.root.join(DBS_DIR), &mut files);
@@ -501,23 +664,30 @@ impl Workspace {
             }
             if !p.is_locked() {
                 out.push(blocks::to_markdown(&p.blocks));
-            } else if let (Some(pw), Some(c)) = (&self.vault_pass, &p.cipher) {
-                if let Ok((text, _)) = crate::vault::open(pw, c) {
-                    out.push(text);
-                }
+                continue;
+            }
+            match (&self.vault_pass, &p.cipher) {
+                (Some(pw), Some(c)) => match self.open_cached(pw, c) {
+                    Ok((text, _)) => out.push(text),
+                    Err(_) => complete = false,
+                },
+                _ => complete = false,
             }
         }
-        out
+        (out, complete)
     }
 
     /// Those of `rels` that a document outside `skip` mentions. Erring on this side only keeps a
     /// file: a different spelling of the same name (letter case, accent form, `%20`, YAML quoting)
     /// still counts.
-    fn used_outside(&self, rels: &[String], skip: &[PathBuf]) -> Vec<String> {
+    fn used_outside(&self, rels: &[String], skip: &[PathBuf], deleting: bool) -> (Vec<String>, bool) {
         if rels.is_empty() {
-            return Vec::new();
+            return (Vec::new(), true);
         }
-        let mut texts = self.texts_except(skip);
+        let (mut texts, complete) = self.texts_except(skip);
+        if deleting && !complete {
+            return (rels.to_vec(), false);
+        }
         // loaded values, free of any quoting done by the file format
         for db in self.dbs.values() {
             texts.push(db.schema.cover.clone());
@@ -560,7 +730,8 @@ impl Workspace {
                 }
             }
         }
-        rels.iter()
+        let found = rels
+            .iter()
             .filter(|rel| {
                 used.contains(rel.as_str()) || {
                     let file = self.root.join(rel);
@@ -568,13 +739,14 @@ impl Workspace {
                 }
             })
             .cloned()
-            .collect()
+            .collect();
+        (found, complete)
     }
 
     /// Delete files no document other than page `id` links to, and their backed up copies.
     fn drop_unused(&mut self, rels: &[String], id: &str) {
         let own = self.pages.get(id).and_then(|p| p.path.clone());
-        let mut kept = self.used_outside(rels, own.as_slice());
+        let (mut kept, complete) = self.used_outside(rels, own.as_slice(), true);
         if let Some(p) = self.pages.get(id) {
             let text = format!("{}\n{})", blocks::to_markdown(&p.blocks), p.meta.cover);
             kept.extend(rels.iter().filter(|rel| linked(&text, rel)).cloned());
@@ -584,6 +756,9 @@ impl Workspace {
             let _ = fs::remove_file(self.root.join(rel));
         }
         crate::backup::purge_files(&self.snapshot_dir(), &unused);
+        if complete {
+            self.journal(|j| j.plain.retain(|r| !rels.contains(r)));
+        }
     }
 
     /// Encrypt the plain attachments of an open encrypted page and point the page at the
@@ -614,6 +789,7 @@ impl Workspace {
         }
         if !moved.is_empty() {
             self.relinked.push(id.to_string());
+            self.journal(|j| j.plain.extend(plain.iter().cloned()));
         }
         Ok(plain)
     }
@@ -634,8 +810,9 @@ impl Workspace {
     fn open_sealed(&self, rel: &str) -> Result<(String, Vec<u8>)> {
         let data = fs::read(self.root.join(rel))?;
         // a key already derived does: no second derivation from the passphrase
+        let cached = self.keys().iter().find(|k| k.fits_file(&data)).cloned();
         let open = self.pages.values().filter_map(|p| p.key.as_ref());
-        if let Some(key) = self.vault_keys.iter().chain(open).find(|k| k.fits_file(&data)) {
+        if let Some(key) = cached.as_ref().into_iter().chain(open).find(|k| k.fits_file(&data)) {
             if let Ok(found) = key.open_file(&data) {
                 return Ok(found);
             }
@@ -665,7 +842,7 @@ impl Workspace {
     /// Forget the passphrase and close every encrypted page. Unsaved text must be saved first.
     pub fn lock_vault(&mut self) {
         self.vault_pass = None;
-        self.vault_keys.clear();
+        self.keys().clear();
         for p in self.pages.values_mut().filter(|p| p.meta.encrypted) {
             if let Ok(text) = p.render() {
                 p.cipher = crate::frontmatter::split(&text).1.to_string().into();
@@ -738,14 +915,20 @@ impl Workspace {
         let (path, mine) = match doc {
             DocId::Page(id) => {
                 let p = self.pages.get(id).ok_or_else(|| Error::NotFound(id.clone()))?;
-                if p.meta.encrypted {
-                    // two encrypted versions cannot be merged: keep both
-                    let mine_text = p.render()?;
-                    if let Some(path) = p.path.clone().filter(|p| p.exists()) {
+                let on_disk = p.path.clone().filter(|p| p.exists());
+                let theirs_encrypted =
+                    on_disk.as_ref().and_then(|f| fs::read_to_string(f).ok()).is_some_and(|t| is_encrypted_file(&t));
+                if p.meta.encrypted || theirs_encrypted {
+                    // nothing to merge block by block: keep both
+                    if let Some(path) = on_disk {
+                        let mine_text = self.conflict_text(id, &path)?;
                         self.divert_to_conflict_copy(doc, &path, &mine_text)?;
+                    } else {
+                        self.save(doc)?;
                     }
                     return Ok(false);
                 }
+                let p = &self.pages[id];
                 (p.path.clone(), p.blocks.clone())
             }
             DocId::Row(db, r) => {

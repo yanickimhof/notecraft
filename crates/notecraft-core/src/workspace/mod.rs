@@ -108,7 +108,7 @@ pub struct Workspace {
     /// The vault passphrase while the session is unlocked (never written anywhere).
     vault_pass: Option<String>,
     /// Keys derived from the passphrase this session, forgotten on lock.
-    vault_keys: Vec<crate::vault::VaultKey>,
+    vault_keys: std::sync::Mutex<Vec<crate::vault::VaultKey>>,
     /// Set while many pages are encrypted at once.
     deferred: Option<vault::PutOff>,
     /// Pages whose attachment links changed while saving (see `take_relinked`).
@@ -217,7 +217,7 @@ impl Workspace {
             index_file,
             conflicts,
             vault_pass: None,
-            vault_keys: Vec::new(),
+            vault_keys: Default::default(),
             deferred: None,
             relinked: Vec::new(),
         };
@@ -310,11 +310,7 @@ impl Workspace {
             if let (true, Some(cipher)) = (p.meta.encrypted, p.cipher.clone()) {
                 let opened = match self.pages.get(id).and_then(|o| o.key.as_ref()) {
                     Some(k) => crate::vault::open_with(k, &cipher).map(|t| (t, k.clone())).ok(),
-                    None => self
-                        .vault_keys
-                        .iter()
-                        .find_map(|k| crate::vault::open_with(k, &cipher).ok().map(|t| (t, k.clone())))
-                        .or_else(|| self.vault_pass.as_deref().and_then(|pw| crate::vault::open(pw, &cipher).ok())),
+                    None => self.vault_pass.as_deref().and_then(|pw| self.open_cached(pw, &cipher).ok()),
                 };
                 if let Some((text, key)) = opened {
                     p.blocks = blocks::from_markdown(&text);
@@ -775,6 +771,11 @@ impl Workspace {
     }
 
     pub(crate) fn write_page(&mut self, id: &str, force: bool) -> Result<()> {
+        // a locked page is written back from its cipher text: new blocks would be silently lost
+        if let Some(p) = self.pages.get_mut(id).filter(|p| p.is_locked() && holds_text(&p.blocks)) {
+            p.blocks.clear();
+            return Err(Error::Invalid("unlock the encrypted page first".into()));
+        }
         // an open encrypted page never keeps a plain attachment
         let plain = self.seal_attachments(id)?;
         let (target, current, text) = {
@@ -783,6 +784,7 @@ impl Workspace {
         };
         if !force {
             if let Some(on_disk) = self.changed_underneath(current.as_deref()) {
+                let text = self.conflict_text(id, &on_disk).unwrap_or(text);
                 return self.divert_to_conflict_copy(&DocId::Page(id.into()), &on_disk, &text);
             }
         }
@@ -1034,6 +1036,7 @@ impl Workspace {
     // -------------------------------------------------------------- databases
 
     pub fn create_database(&mut self, parent: Option<&str>, title: &str) -> Result<String> {
+        self.refuse_database_inside(parent)?;
         self.ensure_parent_unlocked(parent)?;
         let id = crate::ids::new_id();
         let mut schema = Database::new_schema(id.clone(), title, parent.map(String::from));
@@ -1411,4 +1414,8 @@ impl PageMetaMerge {
     fn take(theirs: crate::page::PageMeta, my_title: &str) -> crate::page::PageMeta {
         crate::page::PageMeta { title: my_title.to_string(), ..theirs }
     }
+}
+
+fn holds_text(blocks: &[Block]) -> bool {
+    blocks.iter().any(|b| b.kind != crate::blocks::BlockKind::Paragraph || !b.text.is_empty())
 }
