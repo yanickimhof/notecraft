@@ -725,3 +725,36 @@ fn a_file_added_as_the_page_changes_elsewhere_is_not_left_in_clear() {
     let files = w.page_attachments(&a);
     assert_eq!(w.read_asset(&files[0]).unwrap(), b"SECRETFILE");
 }
+
+#[test]
+fn a_web_address_with_assets_in_it_is_left_alone() {
+    let (dir, mut w, a, _file) = one_page();
+    let rel = w.add_asset_bytes("image.png", b"unrelated").unwrap();
+    let md = "![x](https://example.com/assets/image.png)\n\nsee http://example.com/assets/image.png\n";
+    w.pages.get_mut(&a).unwrap().blocks = blocks::from_markdown(md);
+    w.save_page(&a).unwrap();
+    w.encrypt_page(&a, PASS).unwrap();
+    assert!(w.page_attachments(&a).is_empty());
+    assert!(dir.path().join(&rel).exists());
+    assert!(blocks::to_markdown(&w.pages[&a].blocks).contains("https://example.com/assets/image.png"));
+}
+
+#[test]
+fn keeping_my_version_of_a_page_encrypted_elsewhere_keeps_its_files() {
+    let (dir, mut here, a, _file) = one_page();
+    let rel = here.add_asset_bytes("scan.png", b"SECRETFILE").unwrap();
+    here.pages.get_mut(&a).unwrap().blocks = blocks::from_markdown(&format!("![x]({rel})\n"));
+    here.save_page(&a).unwrap();
+    let other = here.create_page(None, "Other").unwrap();
+    here.encrypt_page(&other, PASS).unwrap();
+    let base = here.pages[&a].blocks.clone();
+    let mut there = Workspace::open(dir.path()).unwrap();
+    there.encrypt_page(&a, PASS).unwrap();
+    assert!(!dir.path().join(&rel).exists());
+    here.pages.get_mut(&a).unwrap().blocks.push(Block::paragraph("typed here"));
+    assert!(!here.merge_external(&DocId::Page(a.clone()), &base).unwrap());
+    here.resolve_conflict(&DocId::Page(a.clone()), crate::conflict::Resolution::KeepOther).unwrap();
+    here.unlock_page(&a, PASS).unwrap();
+    let files = here.page_attachments(&a);
+    assert_eq!(here.read_asset(&files[0]).unwrap(), b"SECRETFILE");
+}

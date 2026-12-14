@@ -92,9 +92,21 @@ fn ends_link(rest: &str) -> bool {
         || rest.chars().next().is_none_or(|c| matches!(c, ')' | '>' | '"' | '\'' | ']' | '|' | '#' | '?' | '\n' | '\r'))
 }
 
+/// Whether the `assets/` found at `i` is part of a web address, which is not a file of ours.
+fn in_web_address(text: &str, i: usize) -> bool {
+    let before = &text[..i];
+    let start = before
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace() || matches!(c, '(' | '<' | '"' | '\'' | '[' | '|'))
+        .map_or(0, |(n, c)| n + c.len_utf8());
+    let token = before[start..].to_ascii_lowercase();
+    token.contains("http://") || token.contains("https://")
+}
+
 /// Every `assets/…` path in `text` that stops where a link target can stop.
 fn link_ends(text: &str) -> impl Iterator<Item = &str> {
-    text.match_indices("assets/").flat_map(move |(i, _)| {
+    text.match_indices("assets/").filter(move |(i, _)| !in_web_address(text, *i)).flat_map(move |(i, _)| {
         let tail = text[i..].split(['\n', '\r']).next().unwrap_or_default();
         tail.match_indices([')', '>', '"', '\'', ']', '|', '#', '?'])
             .map(move |(n, _)| tail[..n].trim_end())
@@ -433,12 +445,38 @@ impl Workspace {
         }
         // files just added to our version are encrypted with it; the plain ones are erased at
         // the next unlock, once every version has been looked at
+        // files the other version already encrypted (the plain ones are gone) are followed there
+        if theirs {
+            let moves = self.sealed_by_name(on_disk);
+            relink(&mut mine, &moves);
+        }
         self.pages.insert(id.to_string(), mine);
         let sealed = self.seal_attachments(id);
         let text = self.pages[id].render();
         self.pages.insert(id.to_string(), original);
         sealed?;
         text
+    }
+
+    /// For each encrypted file of the page written at `file`, the plain link it replaced, when
+    /// that plain file is gone.
+    fn sealed_by_name(&self, file: &Path) -> Vec<(String, String)> {
+        let Some(pass) = self.vault_pass.as_deref() else { return Vec::new() };
+        let page = fs::read_to_string(file).ok().and_then(|t| crate::page::Page::parse(&t, "").ok());
+        let Some(mut page) = page else { return Vec::new() };
+        let Some(Ok((body, _))) = page.cipher.as_deref().map(|c| self.open_cached(pass, c)) else {
+            return Vec::new();
+        };
+        page.blocks = blocks::from_markdown(&body);
+        let mut moves = Vec::new();
+        for sealed in self.attachments_of(&page).into_iter().filter(|f| f.ends_with(FILE_SUFFIX)) {
+            let Ok((name, _)) = self.open_sealed(&sealed) else { continue };
+            let plain = format!("{ASSETS_DIR}/{name}");
+            if !self.root.join(&plain).exists() {
+                moves.push((plain, sealed));
+            }
+        }
+        moves
     }
 
     /// Encrypt `page`, another version of a page that is encrypted.
@@ -1230,7 +1268,7 @@ fn relink(p: &mut crate::page::Page, moves: &[(String, String)]) {
         let mut out = String::with_capacity(text.len());
         let mut done = 0;
         for (i, _) in text.match_indices("assets/") {
-            if i < done {
+            if i < done || in_web_address(text, i) {
                 continue;
             }
             let tail = text[i..].split(['\n', '\r']).next().unwrap_or_default();

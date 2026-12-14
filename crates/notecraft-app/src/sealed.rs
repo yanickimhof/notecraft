@@ -42,7 +42,8 @@ pub fn prime<'a>(ws: &Workspace, paths: impl Iterator<Item = &'a str>) {
                     .and_then(|r| r.into_dimensions().ok())
                     .filter(|(w, h)| *w > 0 && *h > 0);
                 cache.insert(rel.to_string(), Sealed { name, bytes: bytes.into(), dims });
-            } else {
+            } else if ws.vault_is_open() {
+                // (while locked, as for a cover on a locked page, it is simply not possible yet)
                 FAILED.with_borrow_mut(|f| f.insert(rel.to_string()));
             }
         }
@@ -324,6 +325,14 @@ mod tests {
         let sealed = w.page_attachments(&id).remove(0);
         prime(&w, std::iter::once(sealed.as_str()));
         assert_eq!(about(&sealed), Some(("report.pdf".to_string(), 7)));
+        assert!(picture(&w.root, &sealed).is_some());
+
+        // asked while locked (the cover of a locked page), shown once unlocked
+        forget(&egui::Context::default());
+        w.lock_vault();
+        prime(&w, std::iter::once(sealed.as_str()));
+        w.unlock_page(&id, "a long enough phrase").unwrap();
+        prime(&w, std::iter::once(sealed.as_str()));
         assert!(picture(&w.root, &sealed).is_some());
 
         let mut copies = OpenCopies::default();
