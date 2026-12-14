@@ -162,6 +162,14 @@ fn prune_auto_at(base: &Path, now: i64) -> usize {
 /// Erase every backed up plain copy of the page with this id (used when a page becomes
 /// encrypted, so no readable copy stays behind). `base` is the snapshots folder.
 pub fn purge_page(base: &Path, page_id: &str) {
+    purge_pages(base, &[page_id.to_string()]);
+}
+
+/// [`purge_page`] for several pages, reading the backups once.
+pub fn purge_pages(base: &Path, page_ids: &[String]) {
+    if page_ids.is_empty() {
+        return;
+    }
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         for e in rd.flatten() {
@@ -173,7 +181,7 @@ pub fn purge_page(base: &Path, page_id: &str) {
             }
         }
     }
-    let needle = format!("id: {page_id}");
+    let needles: std::collections::HashSet<String> = page_ids.iter().map(|id| format!("id: {id}")).collect();
     let Ok(dirs) = std::fs::read_dir(base) else { return };
     for d in dirs.flatten() {
         let dir = d.path();
@@ -184,7 +192,7 @@ pub fn purge_page(base: &Path, page_id: &str) {
         for f in all.into_iter().filter(|f| f.extension().is_some_and(|e| e == "md")) {
             let Ok(text) = std::fs::read_to_string(&f) else { continue };
             let head = crate::frontmatter::split(&text).0.unwrap_or("");
-            if head.lines().any(|l| l.trim() == needle) {
+            if head.lines().any(|l| needles.contains(l.trim())) {
                 let _ = std::fs::remove_file(&f);
                 gone.push(crate::fsutil::rel_string(&files_dir, &f));
             }

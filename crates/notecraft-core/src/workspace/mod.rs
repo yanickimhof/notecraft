@@ -107,6 +107,10 @@ pub struct Workspace {
     pub conflicts: Vec<Conflict>,
     /// The vault passphrase while the session is unlocked (never written anywhere).
     vault_pass: Option<String>,
+    /// Keys derived from the passphrase this session, forgotten on lock.
+    vault_keys: Vec<crate::vault::VaultKey>,
+    /// Set while many pages are encrypted at once.
+    deferred: Option<vault::PutOff>,
     /// Pages whose attachment links changed while saving (see `take_relinked`).
     relinked: Vec<String>,
 }
@@ -213,6 +217,8 @@ impl Workspace {
             index_file,
             conflicts,
             vault_pass: None,
+            vault_keys: Vec::new(),
+            deferred: None,
             relinked: Vec::new(),
         };
         let t0 = std::time::Instant::now();
@@ -304,7 +310,11 @@ impl Workspace {
             if let (true, Some(cipher)) = (p.meta.encrypted, p.cipher.clone()) {
                 let opened = match self.pages.get(id).and_then(|o| o.key.as_ref()) {
                     Some(k) => crate::vault::open_with(k, &cipher).map(|t| (t, k.clone())).ok(),
-                    None => self.vault_pass.as_deref().and_then(|pw| crate::vault::open(pw, &cipher).ok()),
+                    None => self
+                        .vault_keys
+                        .iter()
+                        .find_map(|k| crate::vault::open_with(k, &cipher).ok().map(|t| (t, k.clone())))
+                        .or_else(|| self.vault_pass.as_deref().and_then(|pw| crate::vault::open(pw, &cipher).ok())),
                 };
                 if let Some((text, key)) = opened {
                     p.blocks = blocks::from_markdown(&text);

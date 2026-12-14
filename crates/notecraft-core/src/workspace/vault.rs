@@ -35,6 +35,13 @@ fn reshapes(blocks: &[blocks::Block]) -> bool {
     shape(blocks) != shape(&blocks::from_markdown(&blocks::to_markdown(blocks)))
 }
 
+/// Cleaning put off while many pages are encrypted.
+#[derive(Default)]
+pub(super) struct PutOff {
+    pages: Vec<String>,
+    plain: Vec<String>,
+}
+
 /// Every string inside a property value.
 fn strings(v: &serde_json::Value, out: &mut Vec<String>) {
     match v {
@@ -73,17 +80,22 @@ fn linked(text: &str, rel: &str) -> bool {
     text.match_indices(rel).any(|(i, _)| ends_link(&text[i + rel.len()..]))
 }
 
-/// Whether `text` names the file `rel` somewhere, links or not. `longer` are the other files
-/// whose name starts with `rel`: an occurrence that is the start of one of them does not count,
-/// unless the link clearly ends there.
-fn names(text: &str, rel: &str, longer: &[&String]) -> bool {
-    text.match_indices(rel)
-        .any(|(i, _)| ends_link(&text[i + rel.len()..]) || !longer.iter().any(|l| text[i..].starts_with(l.as_str())))
-}
-
 /// Whether a link target can end where `rest` starts.
 fn ends_link(rest: &str) -> bool {
     rest.chars().next().is_none_or(|c| matches!(c, ')' | '>' | '"' | '\'' | ']' | '|' | '\n' | '\r'))
+}
+
+/// Every `assets/…` path in `text` that stops where a link target can stop.
+fn link_ends(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("assets/").flat_map(move |(i, _)| {
+        let tail = text[i..].split(['\n', '\r']).next().unwrap_or_default();
+        tail.match_indices([')', '>', '"', '\'', ']', '|']).map(move |(n, _)| &tail[..n]).chain(std::iter::once(tail))
+    })
+}
+
+/// Whether `rel` names an attachment of this workspace.
+fn is_asset(root: &Path, rel: &str) -> bool {
+    rel.len() < 1024 && !rel.contains("..") && !rel.contains("/.") && root.join(rel).is_file()
 }
 
 /// Every file under `dir`, hidden ones left out.
@@ -145,7 +157,24 @@ impl Workspace {
         }
         let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         let Some(cipher) = p.cipher.clone().filter(|_| p.meta.encrypted) else { return Ok(()) };
-        let (text, key) = crate::vault::open(pass, &cipher)?;
+        let known = self.vault_pass.as_deref() == Some(pass);
+        let cached = self
+            .vault_keys
+            .iter()
+            .filter(|_| known)
+            .find_map(|k| crate::vault::open_with(k, &cipher).ok().map(|t| (t, k.clone())));
+        let (text, key) = match cached {
+            Some(found) => found,
+            None => {
+                let (text, key) = crate::vault::open(pass, &cipher)?;
+                if !known {
+                    self.vault_keys.clear();
+                }
+                self.vault_keys.push(key.clone());
+                (text, key)
+            }
+        };
+        let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         p.blocks = blocks::from_markdown(&text);
         p.key = Some(key);
         self.vault_pass = Some(pass.to_string());
@@ -171,7 +200,8 @@ impl Workspace {
         if self.is_encrypted(id) {
             return Ok(());
         }
-        self.encrypt_with(id, pass, VaultKey::new(pass)?)?;
+        let key = self.session_key(pass)?;
+        self.encrypt_with(id, pass, key)?;
         self.scrub_index();
         Ok(())
     }
@@ -185,8 +215,8 @@ impl Workspace {
         if let Some(key) = &p.key {
             return Ok(Some(key.clone()));
         }
-        let pass = self.vault_pass.as_deref().ok_or_else(unlock_first)?;
-        Ok(Some(VaultKey::new(pass)?))
+        let pass = self.vault_pass.clone().ok_or_else(unlock_first)?;
+        Ok(Some(self.session_key(&pass)?))
     }
 
     /// The pages a move of `doc` under `parent` has to encrypt.
@@ -210,10 +240,8 @@ impl Workspace {
 
     pub(super) fn encrypt_moved(&mut self, pages: &[String]) -> Result<()> {
         let Some(pass) = self.vault_pass.clone().filter(|_| !pages.is_empty()) else { return Ok(()) };
-        let key = VaultKey::new(&pass)?;
-        let done = pages.iter().try_for_each(|p| self.encrypt_with(p, &pass, key.clone()));
-        self.scrub_index();
-        done
+        let key = self.session_key(&pass)?;
+        self.encrypt_many(pages, &pass, &key)
     }
 
     /// Open every encrypted page the passphrase of this session opens.
@@ -225,6 +253,51 @@ impl Workspace {
             if let Err(e) = self.unlock_page(&id, &pass) {
                 crate::log::warn(&format!("could not open an encrypted page: {e}"));
             }
+        }
+    }
+
+    /// The key new content is sealed with: one per session, so that reopening many pages asks
+    /// for one derivation from the passphrase and not one per page. Each item has its own nonce.
+    fn session_key(&mut self, pass: &str) -> Result<VaultKey> {
+        if self.vault_pass.as_deref() != Some(pass) {
+            self.vault_keys.clear();
+            self.vault_pass = Some(pass.to_string());
+        }
+        if let Some(key) = self.vault_keys.first() {
+            return Ok(key.clone());
+        }
+        let key = VaultKey::new(pass)?;
+        self.vault_keys.push(key.clone());
+        Ok(key)
+    }
+
+    /// Encrypt several pages. Old backups and plain files are cleared after every few pages: each
+    /// sweep reads the whole workspace.
+    fn encrypt_many(&mut self, pages: &[String], pass: &str, key: &VaultKey) -> Result<()> {
+        let mut done = Ok(());
+        for batch in pages.chunks(50) {
+            self.deferred = Some(Default::default());
+            done = batch.iter().try_for_each(|p| self.encrypt_with(p, pass, key.clone()));
+            self.sweep();
+            if done.is_err() {
+                break;
+            }
+        }
+        self.scrub_index();
+        done
+    }
+
+    /// Do the cleaning put off during a batch.
+    fn sweep(&mut self) {
+        let Some(put_off) = self.deferred.take() else { return };
+        crate::backup::purge_pages(&self.snapshot_dir(), &put_off.pages);
+        if !put_off.plain.is_empty() {
+            let kept: HashSet<String> = self.used_outside(&put_off.plain, &[]).into_iter().collect();
+            let unused: Vec<String> = put_off.plain.into_iter().filter(|r| !kept.contains(r)).collect();
+            for rel in &unused {
+                let _ = fs::remove_file(self.root.join(rel));
+            }
+            crate::backup::purge_files(&self.snapshot_dir(), &unused);
         }
     }
 
@@ -257,7 +330,10 @@ impl Workspace {
             self.pages.insert(id.to_string(), before);
             return Err(Error::Invalid("the page changed outside the app: reload it, then encrypt".into()));
         }
-        crate::backup::purge_page(&self.snapshot_dir(), id);
+        match &mut self.deferred {
+            Some(put_off) => put_off.pages.push(id.to_string()),
+            None => crate::backup::purge_page(&self.snapshot_dir(), id),
+        }
         let _ = self.index.emb_remove(&DocId::Page(id.to_string()).key());
         Ok(())
     }
@@ -325,10 +401,8 @@ impl Workspace {
         for pid in &report.pages {
             self.ensure_unlocked(&DocId::Page(pid.clone()))?;
         }
-        let key = VaultKey::new(pass)?;
-        let done = report.pages.iter().try_for_each(|pid| self.encrypt_with(pid, pass, key.clone()));
-        self.scrub_index();
-        done?;
+        let key = self.session_key(pass)?;
+        self.encrypt_many(&report.pages, pass, &key)?;
         Ok(report)
     }
 
@@ -393,10 +467,13 @@ impl Workspace {
         if text.contains("%20") {
             text.push_str(&percent_decode(&text));
         }
-        let mut all = Vec::new();
-        files_under(&self.root.join(ASSETS_DIR), &mut all);
-        let mut found: Vec<String> =
-            all.iter().map(|f| rel_string(&self.root, f)).filter(|rel| linked(&text, rel)).collect();
+        let mut found: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
+        for rel in link_ends(&text) {
+            if seen.insert(rel) && is_asset(&self.root, rel) {
+                found.push(rel.to_string());
+            }
+        }
         for b in &p.blocks {
             let (blocks::BlockKind::Image { path } | blocks::BlockKind::File { path }) = &b.kind else { continue };
             let inside = path.starts_with("assets/") && !path.contains("..");
@@ -456,32 +533,39 @@ impl Workspace {
             texts.push(p.meta.cover.clone());
             texts.push(blocks::to_markdown(&p.blocks));
         }
-        let mut mentioned = HashSet::new();
-        for t in &texts {
-            for (i, _) in t.match_indices("assets/") {
-                let tail = t[i..].split(['\n', '\r']).next().unwrap_or_default();
-                for (end, _) in tail.match_indices([')', '>', '"', '\'', ']', '|']) {
-                    mentioned.insert(tail[..end].to_string());
-                }
-                mentioned.insert(tail.trim_end().to_string());
-            }
-        }
-        let mentioned: Vec<PathBuf> = mentioned
-            .into_iter()
-            .flat_map(|m| [percent_decode(&m), m])
-            .map(|m| self.root.join(m))
-            .filter(|p| p.is_file())
-            .collect();
         texts.extend(texts.iter().filter(|t| t.contains('%')).map(|t| percent_decode(t)).collect::<Vec<_>>());
         let mut all = Vec::new();
         files_under(&self.root.join(ASSETS_DIR), &mut all);
-        let all: Vec<String> = all.iter().map(|f| rel_string(&self.root, f)).collect();
+        let all: HashSet<String> = all.iter().map(|f| rel_string(&self.root, f)).collect();
+        let longest = all.iter().map(String::len).max().unwrap_or(0);
+        let mut used: HashSet<&str> = HashSet::new();
+        let mut others: Vec<PathBuf> = Vec::new();
+        for t in &texts {
+            // where a link clearly ends
+            for rel in link_ends(t) {
+                if let Some(found) = all.get(rel) {
+                    used.insert(found);
+                } else if is_asset(&self.root, rel) {
+                    others.push(self.root.join(rel));
+                }
+            }
+            // and, in running text, the longest file name that starts at each mention
+            for (i, _) in t.match_indices("assets/") {
+                let tail = &t[i..];
+                let mut ends: Vec<usize> =
+                    tail.char_indices().map(|(n, c)| n + c.len_utf8()).take_while(|n| *n <= longest).collect();
+                ends.reverse();
+                if let Some(found) = ends.into_iter().find_map(|n| all.get(&tail[..n])) {
+                    used.insert(found);
+                }
+            }
+        }
         rels.iter()
             .filter(|rel| {
-                let file = self.root.join(rel);
-                let longer: Vec<&String> =
-                    all.iter().filter(|o| o.len() > rel.len() && o.starts_with(rel.as_str())).collect();
-                texts.iter().any(|t| names(t, rel, &longer)) || mentioned.iter().any(|m| fsutil::same_file(m, &file))
+                used.contains(rel.as_str()) || {
+                    let file = self.root.join(rel);
+                    others.iter().any(|m| fsutil::same_file(m, &file))
+                }
             })
             .cloned()
             .collect()
@@ -540,15 +624,18 @@ impl Workspace {
     }
 
     pub(super) fn drop_plain_originals(&mut self, plain: &[String], id: &str) {
-        if !plain.is_empty() {
-            self.drop_unused(plain, id);
+        match &mut self.deferred {
+            Some(put_off) => put_off.plain.extend_from_slice(plain),
+            None if !plain.is_empty() => self.drop_unused(plain, id),
+            None => {}
         }
     }
 
     fn open_sealed(&self, rel: &str) -> Result<(String, Vec<u8>)> {
         let data = fs::read(self.root.join(rel))?;
-        // the key of an open page does: no second derivation from the passphrase
-        if let Some(key) = self.pages.values().filter_map(|p| p.key.as_ref()).find(|k| k.fits_file(&data)) {
+        // a key already derived does: no second derivation from the passphrase
+        let open = self.pages.values().filter_map(|p| p.key.as_ref());
+        if let Some(key) = self.vault_keys.iter().chain(open).find(|k| k.fits_file(&data)) {
             if let Ok(found) = key.open_file(&data) {
                 return Ok(found);
             }
@@ -578,6 +665,7 @@ impl Workspace {
     /// Forget the passphrase and close every encrypted page. Unsaved text must be saved first.
     pub fn lock_vault(&mut self) {
         self.vault_pass = None;
+        self.vault_keys.clear();
         for p in self.pages.values_mut().filter(|p| p.meta.encrypted) {
             if let Ok(text) = p.render() {
                 p.cipher = crate::frontmatter::split(&text).1.to_string().into();
