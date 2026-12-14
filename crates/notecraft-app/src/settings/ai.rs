@@ -586,6 +586,27 @@ impl NcApp {
             ui.label(RichText::new(tr(lang, "mcp_apps").to_uppercase()).size(11.0).color(pal.text_faint));
         });
         ui.add_space(2.0);
+        let mut fix = None;
+        for (i, stale) in self.mcp_stale.iter().enumerate() {
+            let found = match &stale.found {
+                Some(v) => format!("{} {v}", tr(lang, "mcp_stale_runs")),
+                None => tr(lang, "mcp_stale_gone").to_string(),
+            };
+            let title = format!("⚠ {} · {found}", stale.registration.client.label());
+            srow(ui, &pal, &title, tr(lang, "mcp_stale_hint"), None, |ui| {
+                if text_link(ui, &pal, tr(lang, "mcp_stale_update")).clicked() {
+                    fix = Some(i);
+                }
+            });
+        }
+        if let Some(stale) = fix.and_then(|i| self.mcp_stale.get(i)) {
+            match mcp_setup::update(&stale.registration, &bin_s) {
+                Ok(()) => self.notify(tr(lang, "mcp_desktop_done")),
+                Err(e) => self.notify(e),
+            }
+            let ctx = ui.ctx().clone();
+            self.check_mcp(&ctx);
+        }
         let (mut add, mut remove) = (false, false);
         let desktop_sub = match state {
             DesktopState::Connected | DesktopState::Different => tr(lang, "mcp_desktop_connected"),

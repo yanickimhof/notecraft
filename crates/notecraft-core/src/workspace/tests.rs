@@ -13,7 +13,7 @@ fn layout_is_created_and_the_index_lives_elsewhere() {
     for d in ["pages", "databases", "assets"] {
         assert!(dir.path().join(d).is_dir(), "{d}");
     }
-    assert!(!dir.path().join(".notecraft").exists());
+    assert!(!dir.path().join(".notecraft/index.db").exists());
     assert!(!dir.path().join(".gitignore").exists(), "the notes folder holds only notes");
     assert!(w.index_file.exists());
     assert!(!w.index_file.starts_with(dir.path()));

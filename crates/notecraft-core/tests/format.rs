@@ -51,3 +51,35 @@ fn a_newer_format_is_read_but_the_workspace_refuses_every_change() {
     assert!(matches!(ws.trash_doc(&doc), Err(Error::Newer(_))));
     assert_eq!(fs::read_to_string(&file).unwrap(), text, "the file is untouched");
 }
+
+#[test]
+fn the_workspace_carries_a_format_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    open(&dir);
+    let marker = dir.path().join("notes/.notecraft/format");
+    assert_eq!(fs::read_to_string(&marker).unwrap().trim(), FORMAT_VERSION.to_string());
+}
+
+#[test]
+fn a_newer_marker_is_seen_even_when_no_file_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = open(&dir);
+    let id = ws.create_page(None, "Unchanged").unwrap();
+    let marker = dir.path().join("notes/.notecraft/format");
+    let next = (FORMAT_VERSION + 1).to_string();
+    fs::write(&marker, &next).unwrap();
+
+    // already open: the next change is refused
+    let doc = DocId::Page(id.clone());
+    assert_eq!(ws.newer_format(), Some(FORMAT_VERSION + 1));
+    assert!(matches!(ws.save(&doc), Err(Error::Newer(_))));
+
+    // opened afterwards: read, warned, and the marker is left as it was
+    let mut ws = open(&dir);
+    assert_eq!(ws.pages[&id].meta.title, "Unchanged");
+    assert_eq!(ws.newer_format(), Some(FORMAT_VERSION + 1));
+    assert!(matches!(ws.create_page(None, "New"), Err(Error::Newer(_))));
+    ws.reload().unwrap();
+    assert!(matches!(ws.rename(&doc, "Renamed"), Err(Error::Newer(_))));
+    assert_eq!(fs::read_to_string(&marker).unwrap(), next);
+}

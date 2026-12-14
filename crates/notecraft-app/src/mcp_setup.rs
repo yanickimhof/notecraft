@@ -131,6 +131,136 @@ pub fn add_to_claude_code(bin: &str, args: &[String]) -> Result<(), String> {
     }
 }
 
+// ------------------------------------------------------- an outdated connection
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Client {
+    Desktop,
+    Code,
+}
+
+impl Client {
+    pub fn label(self) -> &'static str {
+        match self {
+            Client::Desktop => "Claude Desktop",
+            Client::Code => "Claude Code",
+        }
+    }
+}
+
+/// A NoteCraft server as an app has it registered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registration {
+    pub client: Client,
+    pub key: String,
+    pub command: String,
+    pub args: Vec<String>,
+}
+
+/// A registration that runs another version than this app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stale {
+    pub registration: Registration,
+    /// `None` when the program is gone or does not answer.
+    pub found: Option<String>,
+}
+
+fn is_our_server(command: &str) -> bool {
+    std::path::Path::new(command).file_name().is_some_and(|n| n == "notecraft-mcp")
+}
+
+/// The NoteCraft servers listed in a configuration (`claude_desktop_config.json` or `~/.claude.json`).
+pub fn registrations_in(client: Client, text: &str) -> Vec<Registration> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else { return Vec::new() };
+    let Some(servers) = v.get("mcpServers").and_then(Value::as_object) else { return Vec::new() };
+    servers
+        .iter()
+        .filter_map(|(key, e)| {
+            let command = e.get("command")?.as_str()?.to_string();
+            let args = e.get("args").and_then(Value::as_array);
+            let args =
+                args.map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            is_our_server(&command).then(|| Registration { client, key: key.clone(), command, args })
+        })
+        .collect()
+}
+
+/// What `notecraft-mcp --version` answers. Only a program of that name is ever started.
+pub fn version_of(command: &str) -> Option<String> {
+    if !is_our_server(command) {
+        return None;
+    }
+    let out = std::process::Command::new(command).arg("--version").stdin(std::process::Stdio::null()).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    out.status.success().then(|| text.split_whitespace().last().map(String::from))?
+}
+
+/// The registrations that do not run `current`.
+pub fn stale_among(
+    registrations: Vec<Registration>,
+    current: &str,
+    probe: impl Fn(&str) -> Option<String>,
+) -> Vec<Stale> {
+    registrations
+        .into_iter()
+        .filter_map(|registration| {
+            let found = probe(&registration.command);
+            (found.as_deref() != Some(current)).then_some(Stale { registration, found })
+        })
+        .collect()
+}
+
+/// Look at both apps. Starts the registered programs, so call it off the interface thread.
+pub fn outdated(current: &str) -> Vec<Stale> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let desktop = config_path().and_then(|p| std::fs::read_to_string(p).ok());
+    let code = home.and_then(|h| std::fs::read_to_string(h.join(".claude.json")).ok());
+    let mut all = Vec::new();
+    if let Some(t) = desktop {
+        all.extend(registrations_in(Client::Desktop, &t));
+    }
+    if let Some(t) = code {
+        all.extend(registrations_in(Client::Code, &t));
+    }
+    stale_among(all, current, version_of)
+}
+
+/// The Desktop configuration with only the program of one server changed: its options stay as they are.
+pub fn with_command(existing: &str, key: &str, bin: &str) -> Result<String, String> {
+    let mut root: Value = serde_json::from_str(existing).map_err(|e| e.to_string())?;
+    let server = root
+        .get_mut("mcpServers")
+        .and_then(|m| m.get_mut(key))
+        .and_then(Value::as_object_mut)
+        .ok_or("the server is not listed any more")?;
+    server.insert("command".into(), Value::String(bin.into()));
+    serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
+}
+
+/// Point a registration to this app's server, keeping its options.
+pub fn update(registration: &Registration, bin: &str) -> Result<(), String> {
+    match registration.client {
+        Client::Desktop => {
+            let path = config_path().ok_or("no home folder")?;
+            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            write_config(&with_command(&text, &registration.key, bin)?)
+        }
+        Client::Code => {
+            let claude = claude_cli().ok_or("claude not found")?;
+            let run = |args: &[&str], rest: &[String]| {
+                std::process::Command::new(&claude).args(args).args(rest).output().map_err(|e| e.to_string())
+            };
+            run(&["mcp", "remove", "--scope", "user", &registration.key], &[])?;
+            let out = run(&["mcp", "add", "--scope", "user", &registration.key, "--", bin], &registration.args)?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +288,45 @@ mod tests {
         let back: Value = serde_json::from_str(&without_entry(&t).unwrap()).unwrap();
         assert!(back["mcpServers"].get("notecraft").is_none());
         assert_eq!(back["mcpServers"]["other"]["command"], "o");
+    }
+
+    #[test]
+    fn another_version_or_a_missing_program_is_outdated() {
+        let text = r#"{"mcpServers":{"notecraft":{"command":"/old/notecraft-mcp","args":["--read-only"]},
+            "gone":{"command":"/gone/notecraft-mcp"},"same":{"command":"/new/notecraft-mcp"},
+            "other":{"command":"/bin/sh"}}}"#;
+        let all = registrations_in(Client::Desktop, text);
+        assert_eq!(all.len(), 3, "only NoteCraft servers are looked at");
+        let stale = stale_among(all, "0.9.0", |c| match c {
+            "/old/notecraft-mcp" => Some("0.8.5".into()),
+            "/new/notecraft-mcp" => Some("0.9.0".into()),
+            _ => None,
+        });
+        let mut found: Vec<_> = stale.iter().map(|s| (s.registration.key.as_str(), s.found.as_deref())).collect();
+        found.sort();
+        assert_eq!(found, [("gone", None), ("notecraft", Some("0.8.5"))]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_version_is_read_from_the_program_itself() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("notecraft-mcp");
+        std::fs::write(&bin, "#!/bin/sh\necho notecraft-mcp 0.8.5\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(version_of(&bin.display().to_string()).as_deref(), Some("0.8.5"));
+        assert_eq!(version_of("/bin/echo"), None, "another program is never started");
+    }
+
+    #[test]
+    fn updating_changes_the_program_and_keeps_the_options() {
+        let old =
+            r#"{"mcpServers":{"notecraft":{"command":"/old/notecraft-mcp","args":["--read-only"],"env":{"A":"1"}}}}"#;
+        let v: Value = serde_json::from_str(&with_command(old, "notecraft", "/new/notecraft-mcp").unwrap()).unwrap();
+        assert_eq!(v["mcpServers"]["notecraft"]["command"], "/new/notecraft-mcp");
+        assert_eq!(v["mcpServers"]["notecraft"]["args"][0], "--read-only");
+        assert_eq!(v["mcpServers"]["notecraft"]["env"]["A"], "1");
     }
 
     #[test]

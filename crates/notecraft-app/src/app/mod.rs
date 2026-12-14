@@ -217,6 +217,10 @@ pub struct NcApp {
         >,
     >,
     pub last_reminder_check: Instant,
+    /// Assistants connected to another version of the server than this app's.
+    pub mcp_stale: Vec<crate::mcp_setup::Stale>,
+    pub mcp_check: Option<std::sync::mpsc::Receiver<Vec<crate::mcp_setup::Stale>>>,
+    pub mcp_checked: bool,
     pub active_tab: usize,
     pub editor: EditorState,
     pub dbui: DbUi,
@@ -335,6 +339,9 @@ impl NcApp {
             graph: None,
             importing: None,
             last_reminder_check: Instant::now() - std::time::Duration::from_secs(60),
+            mcp_stale: Vec::new(),
+            mcp_check: None,
+            mcp_checked: false,
             active_tab: 0,
             forward: Vec::new(),
             editor: EditorState::default(),
@@ -458,6 +465,31 @@ impl NcApp {
 
     pub fn notify(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    /// Ask the registered MCP servers for their version, off the interface thread.
+    pub fn check_mcp(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::mcp_setup::outdated(notecraft_core::version()));
+            ctx.request_repaint();
+        });
+        self.mcp_check = Some(rx);
+        self.mcp_checked = true;
+    }
+
+    fn poll_mcp_check(&mut self, ctx: &egui::Context) {
+        if !self.mcp_checked && self.shot.is_none() {
+            self.check_mcp(ctx);
+        }
+        let Some(stale) = self.mcp_check.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
+        self.mcp_check = None;
+        if !stale.is_empty() {
+            let msg = self.t("mcp_stale_notice").to_string();
+            self.notify(msg);
+        }
+        self.mcp_stale = stale;
     }
 
     // ------------------------------------------------------------- workspace
@@ -1001,6 +1033,7 @@ impl eframe::App for NcApp {
         self.poll_import(&ctx);
         self.poll_publish(&ctx);
         self.poll_update(&ctx);
+        self.poll_mcp_check(&ctx);
         self.subdomain_window(&ctx);
         self.pub_guard_window(&ctx);
         self.demo_window(&ctx);

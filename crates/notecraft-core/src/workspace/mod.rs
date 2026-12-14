@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 mod assets;
 mod editing;
 mod loading;
+pub(crate) mod marker;
 mod upgrade;
 mod vault;
 use loading::*;
@@ -153,7 +154,11 @@ impl Workspace {
         let index_file = index_file.as_ref().to_path_buf();
         let mut warnings = Vec::new();
         let data_dir = index_file.parent().map(Path::to_path_buf).unwrap_or_else(sync::index_base_dir);
-        upgrade::upgrade_if_needed(&root, &data_dir, &mut warnings);
+        // checked first: a workspace from a newer version is read as far as possible and never touched
+        match marker::newer(&root) {
+            Some(format) => warnings.push(loading::newer_format_warning(&root, format)),
+            None => upgrade::upgrade_if_needed(&root, &data_dir, &mut warnings),
+        }
         for d in [PAGES_DIR, DBS_DIR, ASSETS_DIR] {
             fs::create_dir_all(root.join(d))?;
         }
@@ -165,6 +170,13 @@ impl Workspace {
         let mut dbs = load_databases(&root.join(DBS_DIR), &mut warnings, &mut conflicts);
         crate::formula::recompute(&mut dbs);
         profile("load databases", t0);
+        let current =
+            !warnings.iter().any(|w| w.starts_with(crate::UPGRADE_FAILED) || w.starts_with(crate::NEWER_FORMAT));
+        if current {
+            if let Err(e) = marker::write(&root) {
+                warnings.push(format!("format marker: {e}"));
+            }
+        }
         let waiting = sync::pending_downloads(&root);
         if waiting > 0 {
             warnings.push(format!("{waiting} file(s) are not downloaded yet (iCloud Drive)"));
@@ -272,6 +284,9 @@ impl Workspace {
     pub fn reload(&mut self) -> Result<()> {
         let mut warnings: Vec<String> =
             self.warnings.iter().filter(|w| w.starts_with(crate::UPGRADE_FAILED)).cloned().collect();
+        if let Some(format) = marker::newer(&self.root) {
+            warnings.push(loading::newer_format_warning(&self.root, format));
+        }
         let mut conflicts = Vec::new();
         let mut pages = load_pages(&self.root.join(PAGES_DIR), &mut warnings, &mut conflicts);
         let mut dbs = load_databases(&self.root.join(DBS_DIR), &mut warnings, &mut conflicts);

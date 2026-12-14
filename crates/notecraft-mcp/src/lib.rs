@@ -52,6 +52,17 @@ impl Server {
         Ok(Server { ws, policy, scope, audit })
     }
 
+    /// Said on top of the listings when the workspace is newer than this server: without it, what an
+    /// older version does not see looks deleted.
+    fn newer_format_notice(&self) -> Option<String> {
+        let format = self.ws.newer_format()?;
+        Some(format!(
+            "⚠ Workspace written by a newer NøteCraft (format {format}): the tree is incomplete and read-only. \
+             Nothing was deleted. Update notecraft-mcp (this one is {}).",
+            notecraft_core::version()
+        ))
+    }
+
     fn visible(&self, doc: &DocId) -> bool {
         self.scope.contains(&self.ws, doc)
     }
@@ -78,7 +89,10 @@ impl Server {
         let reply = match method.as_str() {
             "initialize" => {
                 let version = params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL_VERSION);
-                let mode = format!(" Permissions: {}.", self.policy.describe());
+                let mut mode = format!(" Permissions: {}.", self.policy.describe());
+                if let Some(notice) = self.newer_format_notice() {
+                    mode = format!("{mode} {notice}");
+                }
                 ok(
                     &id,
                     json!({
@@ -110,7 +124,12 @@ impl Server {
                     ok(&id, json!({"content": [{"type": "text", "text": t}], "isError": is_error}))
                 };
                 match result {
-                    Ok(t) => text(t, false),
+                    Ok(t) => match self.newer_format_notice() {
+                        Some(notice) if matches!(name, "list_pages" | "search" | "recent_pages") => {
+                            text(format!("{notice}\n{t}"), false)
+                        }
+                        _ => text(t, false),
+                    },
                     Err(tools::ToolError::Unknown) => error(&id, -32602, &format!("unknown tool {name}")),
                     Err(tools::ToolError::ReadOnly) => {
                         text(format!("{name} is not available: the server was started with --read-only"), true)
@@ -466,6 +485,23 @@ mod tests {
         assert!(!call(&mut s, "add_attachment", json!({"path": ok.to_string_lossy()})).0);
         let (err, msg) = call(&mut s, "add_attachment", json!({"path": no.to_string_lossy()}));
         assert!(err && msg.contains("--files-root"), "{msg}");
+    }
+
+    #[test]
+    fn listings_say_when_the_workspace_is_newer_than_the_server() {
+        let (d, mut s) = server(false);
+        call(&mut s, "create_page", json!({"title": "Kept"}));
+        let (_, before) = call(&mut s, "list_pages", json!({}));
+        assert!(!before.contains('⚠'), "{before}");
+        std::fs::write(d.path().join("notes/.notecraft/format"), "3").unwrap();
+        for (tool, args) in
+            [("list_pages", json!({})), ("search", json!({"query": "Kept"})), ("recent_pages", json!({}))]
+        {
+            let (err, out) = call(&mut s, tool, args);
+            assert!(!err && out.starts_with("⚠ Workspace written by a newer") && out.contains("format 3"), "{out}");
+        }
+        let (err, msg) = call(&mut s, "create_page", json!({"title": "No"}));
+        assert!(err, "{msg}");
     }
 
     #[test]

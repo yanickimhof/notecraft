@@ -59,7 +59,9 @@ fn an_old_workspace_is_upgraded_without_losing_anything() {
     assert!(w.ensure_format_writable().is_ok(), "{:?}", w.warnings);
     assert_eq!(w.pages.len(), 4);
     let after = all(&root);
-    assert_eq!(after.len(), before.len(), "{:?}", after.keys());
+    // every note file is still there, plus the format marker
+    assert!(after.contains_key(".notecraft/format"));
+    assert_eq!(after.len(), before.len() + 1, "{:?}", after.keys());
     for f in [
         "pages/Home.md",
         "pages/Home/Lease.md",

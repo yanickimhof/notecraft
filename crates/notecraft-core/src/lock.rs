@@ -42,6 +42,15 @@ impl Workspace {
         self.warnings.iter().filter(|w| w.starts_with(crate::NEWER_FORMAT)).map(String::as_str).collect()
     }
 
+    /// The newer format the workspace is written in, when this version does not know it. The marker is
+    /// read again each time: a newer app may have opened the folder since.
+    pub fn newer_format(&self) -> Option<u32> {
+        let number = |w: &str| w.split("(format ").nth(1)?.split(',').next()?.parse::<u32>().ok();
+        let mut formats: Vec<u32> = self.newer_format_files().into_iter().filter_map(number).collect();
+        formats.extend(crate::workspace::marker::newer(&self.root));
+        formats.into_iter().max()
+    }
+
     /// Refuse every change while the workspace holds files from a newer version: an older app
     /// could rewrite them and lose what it does not understand.
     pub fn ensure_format_writable(&self) -> Result<()> {
@@ -50,6 +59,11 @@ impl Workspace {
         }
         let n = self.newer_format_files().len();
         if n == 0 {
+            if let Some(format) = crate::workspace::marker::newer(&self.root) {
+                return Err(Error::Newer(format!(
+                    "the workspace is in format {format}; update the app. It stays read-only until then."
+                )));
+            }
             return Ok(());
         }
         Err(Error::Newer(format!(
