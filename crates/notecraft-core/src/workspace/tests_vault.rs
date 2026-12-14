@@ -3,6 +3,7 @@
 //! secret may be left in clear.
 
 use super::*;
+use crate::vault::FILE_SUFFIX;
 use std::collections::BTreeMap;
 
 const PASS: &str = "correct horse battery staple";
@@ -636,5 +637,91 @@ fn a_page_changed_outside_is_not_moved_into_an_encrypted_one() {
     w.reload().unwrap();
     w.unlock_page(&vault, PASS).unwrap();
     w.move_to(&DocId::Page(a.clone()), Some(&vault), 0).unwrap();
-    assert!(!fs::read_to_string(&w.pages[&a].path.clone().unwrap()).unwrap().contains("SECRETBODY"));
+    assert!(!fs::read_to_string(w.pages[&a].path.clone().unwrap()).unwrap().contains("SECRETBODY"));
+}
+
+#[test]
+fn a_link_written_in_any_way_follows_its_file_into_encryption_and_back() {
+    let cases = [
+        ("mon résumé.pdf", "[x](<{raw}>)"),
+        ("mon résumé.pdf", "[x](assets/mon%20r%C3%A9sum%C3%A9.pdf)"),
+        ("plan (v2).pdf", "[x](assets/plan%20%28v2%29.pdf)"),
+        ("café.pdf", "[x](assets/caf%C3%A9.pdf)"),
+        ("a&b.pdf", "[x](assets/a%26b.pdf)"),
+        ("t.pdf", "[x](assets/t.pdf \"Title\")"),
+        ("f.pdf", "A [link](assets/f.pdf#page=2) here"),
+        ("q.pdf", "A [link](assets/q.pdf?v=1) here"),
+        ("relevé #3.pdf", "![x](<{raw}>)"),
+    ];
+    for (name, link) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::open(dir.path()).unwrap();
+        let rel = w.add_asset_bytes(name, b"SECRETFILE").unwrap();
+        let id = w.create_page(None, "A").unwrap();
+        let md = format!("{}\n", link.replace("{raw}", &rel));
+        w.pages.get_mut(&id).unwrap().blocks = blocks::from_markdown(&md);
+        w.save_page(&id).unwrap();
+        w.encrypt_page(&id, PASS).unwrap_or_else(|e| panic!("{link}: {e}"));
+        let now = w.page_attachments(&id);
+        assert_eq!(now.len(), 1, "{link}: {now:?}");
+        assert!(now[0].ends_with(FILE_SUFFIX), "{link}: {now:?}");
+        assert!(!dir.path().join(&rel).exists(), "{link}: the plain file stayed");
+        assert_eq!(w.read_asset(&now[0]).unwrap(), b"SECRETFILE");
+        w.decrypt_page(&id).unwrap();
+        let back = w.page_attachments(&id);
+        let plain: Vec<_> = back.iter().filter(|f| !f.ends_with(FILE_SUFFIX)).collect();
+        assert_eq!(plain.len(), 1, "{link}: {back:?}");
+        assert_eq!(fs::read(dir.path().join(plain[0])).unwrap(), b"SECRETFILE", "{link}");
+    }
+}
+
+#[test]
+fn the_cleanup_list_cannot_erase_anything_but_plain_attachments() {
+    let outside = tempfile::tempdir().unwrap();
+    let victim = outside.path().join("victim.txt");
+    fs::write(&victim, "keep me").unwrap();
+    let (dir, mut w, a, file) = one_page();
+    w.encrypt_page(&a, PASS).unwrap();
+    let page = file.strip_prefix(dir.path()).unwrap().to_string_lossy().to_string();
+    let list = serde_json::json!({"pages": [], "plain": [victim.to_string_lossy(), page, "assets/../pages", "../x"]});
+    fs::write(dir.path().join(".notecraft/pending-cleanup.json"), list.to_string()).unwrap();
+    w.lock_vault();
+    w.unlock_page(&a, PASS).unwrap();
+    assert!(victim.exists() && file.exists());
+}
+
+#[test]
+fn a_failed_decrypt_leaves_nothing_in_clear() {
+    let (dir, mut w, a, _file) = one_page();
+    let one = w.add_asset_bytes("one.pdf", b"SECRETONE").unwrap();
+    let two = w.add_asset_bytes("two.pdf", b"SECRETTWO").unwrap();
+    w.pages.get_mut(&a).unwrap().blocks = blocks::from_markdown(&format!("[a]({one})\n\n[b]({two})\n"));
+    w.save_page(&a).unwrap();
+    w.encrypt_page(&a, PASS).unwrap();
+    let sealed = w.page_attachments(&a);
+    let mut data = fs::read(dir.path().join(&sealed[1])).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    fs::write(dir.path().join(&sealed[1]), data).unwrap();
+    assert!(w.decrypt_page(&a).is_err());
+    assert!(w.is_encrypted(&a));
+    assert!(!dir.path().join(&one).exists() && !dir.path().join(&two).exists());
+}
+
+#[test]
+fn a_file_added_as_the_page_changes_elsewhere_is_not_left_in_clear() {
+    let (dir, mut w, a, file) = one_page();
+    w.encrypt_page(&a, PASS).unwrap();
+    let base = w.pages[&a].blocks.clone();
+    let rel = w.add_asset_bytes("photo.png", b"SECRETFILE").unwrap();
+    w.pages.get_mut(&a).unwrap().blocks.push(Block::new(BlockKind::Image { path: rel.clone() }, ""));
+    edit_outside(&file, "\n");
+    assert!(!w.merge_external(&DocId::Page(a.clone()), &base).unwrap());
+    // the next unlock erases the plain file; our version keeps its encrypted one
+    w.lock_vault();
+    w.unlock_page(&a, PASS).unwrap();
+    assert!(!dir.path().join(&rel).exists());
+    w.resolve_conflict(&DocId::Page(a.clone()), crate::conflict::Resolution::KeepOther).unwrap();
+    w.unlock_page(&a, PASS).unwrap();
+    let files = w.page_attachments(&a);
+    assert_eq!(w.read_asset(&files[0]).unwrap(), b"SECRETFILE");
 }

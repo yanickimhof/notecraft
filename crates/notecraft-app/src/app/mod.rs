@@ -530,6 +530,11 @@ impl NcApp {
                 if !ws.warnings.is_empty() {
                     self.notify(ws.warnings.join("\n"));
                 }
+                let aside = crate::sealed::recovery_dir(&ws.root);
+                if std::fs::read_dir(&aside).is_ok_and(|mut d| d.next().is_some()) {
+                    let msg = format!("{} {}", self.t("vault_recovered"), aside.display());
+                    self.notify(msg);
+                }
                 self.ws = Some(ws);
                 self.migrate_group_title();
                 self.back.clear();

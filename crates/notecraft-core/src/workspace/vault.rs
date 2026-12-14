@@ -85,17 +85,38 @@ fn linked(text: &str, rel: &str) -> bool {
     text.match_indices(rel).any(|(i, _)| ends_link(&text[i + rel.len()..]))
 }
 
-/// Whether a link target can end where `rest` starts.
+/// Whether a link target can end where `rest` starts: its closing sign, a title, a fragment.
 fn ends_link(rest: &str) -> bool {
-    rest.chars().next().is_none_or(|c| matches!(c, ')' | '>' | '"' | '\'' | ']' | '|' | '\n' | '\r'))
+    rest.starts_with(" \"")
+        || rest.starts_with(" '")
+        || rest.chars().next().is_none_or(|c| matches!(c, ')' | '>' | '"' | '\'' | ']' | '|' | '#' | '?' | '\n' | '\r'))
 }
 
 /// Every `assets/…` path in `text` that stops where a link target can stop.
 fn link_ends(text: &str) -> impl Iterator<Item = &str> {
     text.match_indices("assets/").flat_map(move |(i, _)| {
         let tail = text[i..].split(['\n', '\r']).next().unwrap_or_default();
-        tail.match_indices([')', '>', '"', '\'', ']', '|']).map(move |(n, _)| &tail[..n]).chain(std::iter::once(tail))
+        tail.match_indices([')', '>', '"', '\'', ']', '|', '#', '?'])
+            .map(move |(n, _)| tail[..n].trim_end())
+            .chain(std::iter::once(tail.trim_end()))
     })
+}
+
+/// Only a plain file under `assets/` is ever erased on the word of a list kept on disk.
+fn erasable(root: &Path, rel: &str) -> bool {
+    let path = Path::new(rel);
+    let mut parts = path.components();
+    let inside = matches!(parts.next(), Some(std::path::Component::Normal(d)) if d == ASSETS_DIR)
+        && parts.clone().next().is_some()
+        && parts.all(|c| matches!(c, std::path::Component::Normal(_)));
+    if !inside || rel.ends_with(FILE_SUFFIX) {
+        return false;
+    }
+    // a folder that is a link to somewhere else is not followed
+    let file = root.join(path);
+    let real = file.parent().and_then(|p| p.canonicalize().ok());
+    let assets = root.join(ASSETS_DIR).canonicalize().ok();
+    matches!((real, assets), (Some(r), Some(a)) if r.starts_with(&a))
 }
 
 /// Whether `rel` names an attachment of this workspace.
@@ -237,6 +258,7 @@ impl Workspace {
         for p in &pages {
             self.ensure_unlocked(&DocId::Page(p.clone()))?;
             self.ensure_current(p)?;
+            self.ensure_sealable(p)?;
         }
         Ok(pages)
     }
@@ -279,6 +301,7 @@ impl Workspace {
     fn encrypt_many(&mut self, pages: &[String], pass: &str, key: &VaultKey) -> Result<()> {
         for p in pages.iter().filter(|p| !self.is_encrypted(p)) {
             self.ensure_current(p)?;
+            self.ensure_sealable(p)?;
         }
         let mut done = Ok(());
         for batch in pages.chunks(50) {
@@ -303,6 +326,7 @@ impl Workspace {
     /// shows any more; then strike them from the journal.
     fn clean(&mut self, what: PutOff) {
         let base = self.snapshot_dir();
+        let plain: Vec<String> = what.plain.iter().filter(|r| erasable(&self.root, r)).cloned().collect();
         let sealed: Vec<String> = what
             .pages
             .iter()
@@ -315,11 +339,11 @@ impl Workspace {
         crate::backup::purge_pages(&base, &sealed);
         // files that could not be checked stay in the journal for the next time
         let mut checked = true;
-        if !what.plain.is_empty() {
-            let (kept, complete) = self.used_outside(&what.plain, &[], true);
+        if !plain.is_empty() {
+            let (kept, complete) = self.used_outside(&plain, &[], true);
             checked = complete;
             let kept: HashSet<String> = kept.into_iter().collect();
-            let unused: Vec<String> = what.plain.iter().filter(|r| !kept.contains(*r)).cloned().collect();
+            let unused: Vec<String> = plain.iter().filter(|r| !kept.contains(*r)).cloned().collect();
             for rel in &unused {
                 let _ = fs::remove_file(self.root.join(rel));
             }
@@ -369,6 +393,7 @@ impl Workspace {
         let j = self.pending();
         if !j.pages.is_empty() || !j.plain.is_empty() {
             self.clean(j);
+            self.scrub_index();
         }
     }
 
@@ -395,14 +420,25 @@ impl Workspace {
     /// other version is, so that sealing a page elsewhere never leaves our text in clear.
     pub(crate) fn conflict_text(&mut self, id: &str, on_disk: &Path) -> Result<String> {
         let theirs = fs::read_to_string(on_disk).is_ok_and(|t| is_encrypted_file(&t));
-        let mut mine = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?.clone();
+        let original = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?.clone();
+        let mut mine = original.clone();
         if theirs && !mine.meta.encrypted {
             if let Some(pass) = self.vault_pass.clone() {
                 mine.meta.encrypted = true;
                 mine.key = Some(self.session_key(&pass)?);
             }
         }
-        mine.render()
+        if !mine.meta.encrypted || mine.key.is_none() {
+            return mine.render();
+        }
+        // files just added to our version are encrypted with it; the plain ones are erased at
+        // the next unlock, once every version has been looked at
+        self.pages.insert(id.to_string(), mine);
+        let sealed = self.seal_attachments(id);
+        let text = self.pages[id].render();
+        self.pages.insert(id.to_string(), original);
+        sealed?;
+        text
     }
 
     /// Encrypt `page`, another version of a page that is encrypted.
@@ -438,13 +474,8 @@ impl Workspace {
             return Err(Error::Invalid("not an encrypted file".into()));
         }
         let target = self.root.join(rel);
-        let data = fs::read(&target)?;
-        let (name, _) = self.open_sealed(rel)?;
-        let cached = self.keys().iter().find(|k| k.fits_file(&data)).cloned();
-        let key = match cached {
-            Some(k) => k,
-            None => VaultKey::for_file(self.vault_pass.as_deref().ok_or_else(unlock_first)?, &data)?,
-        };
+        // the key must open the file as it is: the passphrase of a file never changes under it
+        let (key, name, _) = self.open_keyed(&fs::read(&target)?)?;
         let sealed = key.seal_file(&name, bytes)?;
         if key.open_file(&sealed)?.1 != bytes {
             return Err(Error::Invalid(format!("could not verify the encrypted copy of {name}")));
@@ -464,6 +495,7 @@ impl Workspace {
         }
         self.ensure_unlocked(&DocId::Page(id.to_string()))?;
         self.ensure_current(id)?;
+        self.ensure_sealable(id)?;
         let before = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?.clone();
         let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         p.meta.encrypted = true;
@@ -593,24 +625,48 @@ impl Workspace {
         }
         self.ensure_current(id)?;
         let sealed: Vec<String> = self.page_attachments(id).into_iter().filter(|f| f.ends_with(FILE_SUFFIX)).collect();
-        // decrypt every attachment before changing the page: a damaged one stops here
-        let mut plain = Vec::new();
+        // decrypt every attachment before writing any: a damaged one stops here
+        let mut opened = Vec::new();
         for rel in &sealed {
-            let (name, bytes) = self.open_sealed(rel)?;
+            opened.push((rel.clone(), self.open_sealed(rel)?));
+        }
+        let mut plain = Vec::new();
+        let mut written = Vec::new();
+        let mut failed = None;
+        for (rel, (name, bytes)) in &opened {
             // a file another page already brought back is used again, not copied a second time
             let same = format!("{ASSETS_DIR}/{name}");
-            let there = !name.contains(['/', '\\']) && fs::read(self.root.join(&same)).is_ok_and(|b| b == bytes);
-            plain.push((rel.clone(), if there { same } else { self.add_asset_bytes(&name, &bytes)? }));
+            if !name.contains(['/', '\\']) && fs::read(self.root.join(&same)).is_ok_and(|b| &b == bytes) {
+                plain.push((rel.clone(), same));
+                continue;
+            }
+            match self.add_asset_bytes(name, bytes) {
+                Ok(new) => {
+                    written.push(new.clone());
+                    plain.push((rel.clone(), new));
+                }
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
         }
         let before = self.pages[id].clone();
-        if let Some(p) = self.pages.get_mut(id) {
-            relink(p, &plain);
-            p.meta.encrypted = false;
-            p.key = None;
-            p.cipher = None;
-            p.touch();
+        if failed.is_none() {
+            if let Some(p) = self.pages.get_mut(id) {
+                relink(p, &plain);
+                p.meta.encrypted = false;
+                p.key = None;
+                p.cipher = None;
+                p.touch();
+            }
+            failed = self.save_page(id).err();
         }
-        if let Err(e) = self.save_page(id) {
+        if let Some(e) = failed {
+            // nothing stays in clear for a page that is still encrypted
+            for rel in &written {
+                let _ = fs::remove_file(self.root.join(rel));
+            }
             self.pages.insert(id.to_string(), before);
             return Err(e);
         }
@@ -620,12 +676,15 @@ impl Workspace {
 
     /// Attachments linked by a page (nothing for a page that is locked).
     pub fn page_attachments(&self, id: &str) -> Vec<String> {
-        let Some(p) = self.pages.get(id) else { return Vec::new() };
+        self.pages.get(id).map(|p| self.attachments_of(p)).unwrap_or_default()
+    }
+
+    fn attachments_of(&self, p: &crate::page::Page) -> Vec<String> {
         let mut text = format!("{}\n{})", blocks::to_markdown(&p.blocks), p.meta.cover);
         if !text.contains("assets/") {
             return Vec::new();
         }
-        if text.contains("%20") {
+        if text.contains('%') {
             text.push_str(&percent_decode(&text));
         }
         let mut found: Vec<String> = Vec::new();
@@ -645,6 +704,24 @@ impl Workspace {
         found
     }
 
+    /// Refuse to encrypt a page one of whose links could not be pointed at the encrypted file:
+    /// the file would stay in clear, or the link would lead nowhere.
+    fn ensure_sealable(&self, id: &str) -> Result<()> {
+        let Some(p) = self.pages.get(id).filter(|p| !p.is_locked()) else { return Ok(()) };
+        let plain: Vec<String> = self.attachments_of(p).into_iter().filter(|f| !f.ends_with(FILE_SUFFIX)).collect();
+        if plain.is_empty() {
+            return Ok(());
+        }
+        let moves: Vec<(String, String)> =
+            plain.iter().map(|f| (f.clone(), format!("{ASSETS_DIR}/enc-check{FILE_SUFFIX}"))).collect();
+        let mut trial = p.clone();
+        relink(&mut trial, &moves);
+        match self.attachments_of(&trial).into_iter().find(|f| plain.contains(f)) {
+            Some(f) => Err(Error::Invalid(format!("a link in \"{}\" cannot be rewritten: {f}", p.meta.title))),
+            None => Ok(()),
+        }
+    }
+
     /// The text of every document file except `skip`, encrypted pages opened when the vault is,
     /// and whether every one of them could be read.
     fn texts_except(&self, skip: &[PathBuf]) -> (Vec<String>, bool) {
@@ -652,12 +729,21 @@ impl Workspace {
         let mut files = Vec::new();
         files_under(&self.root.join(PAGES_DIR), &mut files);
         files_under(&self.root.join(DBS_DIR), &mut files);
-        let mut out: Vec<String> = files
-            .iter()
-            .filter(|f| !skip.contains(f))
-            .filter_map(|f| fs::read_to_string(f).ok())
-            .map(|t| layout::from_disk(&t))
-            .collect();
+        let mut out: Vec<String> = Vec::new();
+        for f in files.iter().filter(|f| !skip.contains(f)) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            // an encrypted file that no loaded page stands for: a conflicted copy
+            if text.contains(crate::vault::BEGIN) && !self.pages.values().any(|p| p.path.as_ref() == Some(f)) {
+                let copy = crate::page::Page::parse(&text, "").ok().filter(|p| p.meta.encrypted);
+                if let Some(cipher) = copy.and_then(|p| p.cipher) {
+                    match self.vault_pass.as_deref().map(|pw| self.open_cached(pw, &cipher)) {
+                        Some(Ok((body, _))) => out.push(body),
+                        _ => complete = false,
+                    }
+                }
+            }
+            out.push(layout::from_disk(&text));
+        }
         for p in self.pages.values().filter(|p| p.meta.encrypted) {
             if p.path.as_ref().is_some_and(|f| skip.contains(f)) {
                 continue;
@@ -751,7 +837,8 @@ impl Workspace {
             let text = format!("{}\n{})", blocks::to_markdown(&p.blocks), p.meta.cover);
             kept.extend(rels.iter().filter(|rel| linked(&text, rel)).cloned());
         }
-        let unused: Vec<String> = rels.iter().filter(|rel| !kept.contains(rel)).cloned().collect();
+        let unused: Vec<String> =
+            rels.iter().filter(|rel| !kept.contains(rel) && erasable(&self.root, rel)).cloned().collect();
         for rel in &unused {
             let _ = fs::remove_file(self.root.join(rel));
         }
@@ -787,6 +874,8 @@ impl Workspace {
         if let Some(p) = self.pages.get_mut(id) {
             relink(p, &moved);
         }
+        let left = self.page_attachments(id);
+        let plain: Vec<String> = plain.into_iter().filter(|f| !left.contains(f)).collect();
         if !moved.is_empty() {
             self.relinked.push(id.to_string());
             self.journal(|j| j.plain.extend(plain.iter().cloned()));
@@ -808,17 +897,23 @@ impl Workspace {
     }
 
     fn open_sealed(&self, rel: &str) -> Result<(String, Vec<u8>)> {
-        let data = fs::read(self.root.join(rel))?;
-        // a key already derived does: no second derivation from the passphrase
-        let cached = self.keys().iter().find(|k| k.fits_file(&data)).cloned();
-        let open = self.pages.values().filter_map(|p| p.key.as_ref());
-        if let Some(key) = cached.as_ref().into_iter().chain(open).find(|k| k.fits_file(&data)) {
-            if let Ok(found) = key.open_file(&data) {
-                return Ok(found);
+        let (_, name, bytes) = self.open_keyed(&fs::read(self.root.join(rel))?)?;
+        Ok((name, bytes))
+    }
+
+    fn open_keyed(&self, data: &[u8]) -> Result<(VaultKey, String, Vec<u8>)> {
+        // a key already derived from the same salt does: deriving it again would give the same
+        let cached = self.keys().iter().find(|k| k.fits_file(data)).cloned();
+        let open = self.pages.values().filter_map(|p| p.key.as_ref()).find(|k| k.fits_file(data)).cloned();
+        let key = match cached.or(open) {
+            Some(k) => k,
+            None => {
+                let pass = self.vault_pass.as_deref().ok_or_else(|| Error::Invalid("the vault is closed".into()))?;
+                VaultKey::for_file(pass, data)?
             }
-        }
-        let pass = self.vault_pass.as_deref().ok_or_else(|| Error::Invalid("the vault is closed".into()))?;
-        VaultKey::for_file(pass, &data)?.open_file(&data)
+        };
+        let (name, bytes) = key.open_file(data)?;
+        Ok((key, name, bytes))
     }
 
     /// The content of an attachment, decrypted when it is an encrypted one. `rel` may also name
@@ -1130,32 +1225,41 @@ fn text_fingerprint(text: &str) -> u64 {
 
 /// Point the links of a page at the new paths.
 fn relink(p: &mut crate::page::Page, moves: &[(String, String)]) {
-    // whole links only: `assets/a` must not touch `assets/a b.pdf`
+    // whole links only, the longest name first: `assets/a` must not touch `assets/a b.pdf`
     fn walk(text: &mut String, moves: &[(String, String)]) {
-        for (from, to) in moves {
-            // a name with spaces may be written `<a b.png>`, bare or `a%20b.png`
-            let target = blocks::link_target(to);
-            let spellings = [(format!("<{from}>"), true), (from.clone(), false), (from.replace(' ', "%20"), false)];
-            for (n, (old, bracketed)) in spellings.iter().enumerate() {
-                if n == 2 && old == from {
-                    continue;
-                }
-                let mut out = String::with_capacity(text.len());
-                let mut done = 0;
-                for (i, _) in text.match_indices(old.as_str()) {
-                    let end = i + old.len();
-                    if i < done || (!bracketed && !ends_link(&text[end..])) {
-                        continue;
-                    }
-                    out.push_str(&text[done..i]);
-                    // a link is written the way the editor writes it, a mention stays bare
-                    out.push_str(if *bracketed || text[..i].ends_with("](") { &target } else { to });
-                    done = end;
-                }
-                out.push_str(&text[done..]);
-                *text = out;
+        let mut out = String::with_capacity(text.len());
+        let mut done = 0;
+        for (i, _) in text.match_indices("assets/") {
+            if i < done {
+                continue;
             }
+            let tail = text[i..].split(['\n', '\r']).next().unwrap_or_default();
+            let mut ends: Vec<usize> =
+                tail.char_indices().map(|(n, _)| n).filter(|n| ends_link(&tail[*n..])).chain([tail.len()]).collect();
+            ends.sort_unstable_by(|a, b| b.cmp(a));
+            // however the name is written: as it is, with `%20`, accents or signs percent encoded
+            let found = ends.into_iter().find_map(|n| {
+                let written = tail[..n].trim_end();
+                let plain = percent_decode(written);
+                moves.iter().find(|(from, _)| from == written || *from == plain).map(|m| (written.len(), m))
+            });
+            let Some((len, (_, to))) = found else { continue };
+            let (mut start, mut end) = (i, i + len);
+            let bracketed = text[..start].ends_with('<') && text[end..].starts_with('>');
+            if bracketed {
+                (start, end) = (start - 1, end + 1);
+            }
+            out.push_str(&text[done..start]);
+            // a link is written the way the editor writes it, a mention stays bare
+            if bracketed || text[..start].ends_with("](") {
+                out.push_str(&blocks::link_target(to));
+            } else {
+                out.push_str(to);
+            }
+            done = end;
         }
+        out.push_str(&text[done..]);
+        *text = out;
     }
     if moves.is_empty() {
         return;
@@ -1170,7 +1274,7 @@ fn relink(p: &mut crate::page::Page, moves: &[(String, String)]) {
     }
     p.blocks = new;
     for (from, to) in moves {
-        if &p.meta.cover == from {
+        if &p.meta.cover == from || &percent_decode(&p.meta.cover) == from {
             p.meta.cover = to.clone();
         }
     }

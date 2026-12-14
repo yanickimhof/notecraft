@@ -76,7 +76,7 @@ impl NcApp {
             crate::sealed::forget(ctx);
         }
         if let Some(e) = failed.first() {
-            self.notify_error("save", e);
+            self.notify(e.clone());
         }
     }
 
@@ -88,7 +88,7 @@ impl NcApp {
         if let Some(ctx) = &self.egui_ctx {
             crate::sealed::forget(ctx);
         }
-        let unsaved = self.open_copies.clear();
+        let unsaved = self.open_copies.clear(false);
         if let Some(path) = unsaved.first() {
             let msg = format!("{} {}", tr(self.prefs.lang, "vault_unsaved_copy"), path.display());
             self.notify(msg);
