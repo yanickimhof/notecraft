@@ -358,9 +358,12 @@ impl Workspace {
     /// Attachments linked by a page (nothing for a page that is locked).
     pub fn page_attachments(&self, id: &str) -> Vec<String> {
         let Some(p) = self.pages.get(id) else { return Vec::new() };
-        let text = format!("{}\n{})", blocks::to_markdown(&p.blocks), p.meta.cover);
+        let mut text = format!("{}\n{})", blocks::to_markdown(&p.blocks), p.meta.cover);
         if !text.contains("assets/") {
             return Vec::new();
+        }
+        if text.contains("%20") {
+            text.push_str(&percent_decode(&text));
         }
         let mut all = Vec::new();
         files_under(&self.root.join(ASSETS_DIR), &mut all);
@@ -831,18 +834,28 @@ fn relink(p: &mut crate::page::Page, moves: &[(String, String)]) {
     // whole links only: `assets/a` must not touch `assets/a b.pdf`
     fn walk(text: &mut String, moves: &[(String, String)]) {
         for (from, to) in moves {
-            let mut out = String::with_capacity(text.len());
-            let mut done = 0;
-            for (i, _) in text.match_indices(from.as_str()) {
-                let end = i + from.len();
-                if ends_link(&text[end..]) {
+            // a name with spaces may be written `<a b.png>`, bare or `a%20b.png`
+            let target = blocks::link_target(to);
+            let spellings = [(format!("<{from}>"), true), (from.clone(), false), (from.replace(' ', "%20"), false)];
+            for (n, (old, bracketed)) in spellings.iter().enumerate() {
+                if n == 2 && old == from {
+                    continue;
+                }
+                let mut out = String::with_capacity(text.len());
+                let mut done = 0;
+                for (i, _) in text.match_indices(old.as_str()) {
+                    let end = i + old.len();
+                    if i < done || (!bracketed && !ends_link(&text[end..])) {
+                        continue;
+                    }
                     out.push_str(&text[done..i]);
-                    out.push_str(to);
+                    // a link is written the way the editor writes it, a mention stays bare
+                    out.push_str(if *bracketed || text[..i].ends_with("](") { &target } else { to });
                     done = end;
                 }
+                out.push_str(&text[done..]);
+                *text = out;
             }
-            out.push_str(&text[done..]);
-            *text = out;
         }
     }
     if moves.is_empty() {

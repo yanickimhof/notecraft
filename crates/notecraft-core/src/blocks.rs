@@ -1214,7 +1214,7 @@ pub fn to_markdown(blocks: &[Block]) -> String {
     out
 }
 
-fn link_target(path: &str) -> String {
+pub(crate) fn link_target(path: &str) -> String {
     if path.contains(' ') {
         format!("<{path}>")
     } else {

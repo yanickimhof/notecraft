@@ -56,8 +56,11 @@ fn content(w: &Workspace, id: &str) -> String {
     for f in files {
         let data = w.read_asset(&f).unwrap_or_else(|e| panic!("{f} of {}: {e}", p.meta.title));
         let data = String::from_utf8(data).unwrap();
-        for link in [format!("<{f}>"), f.clone()] {
-            text = text.replace(&link, &format!("{{{data}}}"));
+        // the spelling must be the right one too: a name with spaces goes between angle brackets
+        text = text.replace(&format!("cover: {f})"), &format!("cover: {{{data}}})"));
+        text = text.replace(&format!("<{f}>"), &format!("{{{data}}}"));
+        if !f.contains(' ') {
+            text = text.replace(&f, &format!("{{{data}}}"));
         }
     }
     assert!(!text.contains("assets/"), "a link leads nowhere in {}:\n{text}", p.meta.title);
@@ -450,4 +453,41 @@ fn unlocking_an_open_page_keeps_its_newer_text_and_one_passphrase_rules() {
     assert_eq!(blocks::to_markdown(&w.pages[&a].blocks).trim(), "newer text");
     assert!(w.unlock_page(&a, "a second passphrase").is_err());
     assert!(w.encrypt_page(&b, "a second passphrase").is_err());
+}
+
+#[test]
+fn links_are_written_back_as_they_were() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Workspace::open(dir.path()).unwrap();
+    let a = w.add_asset_bytes("image.png", b"a").unwrap();
+    let b = w.add_asset_bytes("image.png", b"b").unwrap();
+    assert!(b.contains(' '), "{b}");
+    let id = w.create_page(None, "P").unwrap();
+    w.pages.get_mut(&id).unwrap().blocks = blocks::from_markdown(&format!(
+        "![]({a})\n\n![](<{b}>)\n\n- ![](<{b}>)\n\nsee [x](<{b}>)\n\n| A |\n| --- |\n| [y](<{b}>) |\n"
+    ));
+    w.save_page(&id).unwrap();
+    let path = w.pages[&id].path.clone().unwrap();
+    let body = |p: &Path| crate::frontmatter::split(&std::fs::read_to_string(p).unwrap()).1.to_string();
+    let was = body(&path);
+    w.encrypt_page(&id, PASS).unwrap();
+    w.decrypt_page(&id).unwrap();
+    assert_eq!(body(&path), was);
+}
+
+#[test]
+fn a_link_spelled_with_percent_is_encrypted_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Workspace::open(dir.path()).unwrap();
+    let rel = w.add_asset_bytes("my scan.pdf", b"SECRETFILE").unwrap();
+    let id = w.create_page(None, "P").unwrap();
+    let md = format!("see [x]({})\n", rel.replace(' ', "%20"));
+    w.pages.get_mut(&id).unwrap().blocks = blocks::from_markdown(&md);
+    w.save_page(&id).unwrap();
+    w.encrypt_page(&id, PASS).unwrap();
+    assert!(holding(&[dir.path()], "SECRETFILE").is_empty());
+    w.decrypt_page(&id).unwrap();
+    let file = w.page_attachments(&id).remove(0);
+    assert_eq!(w.read_asset(&file).unwrap(), b"SECRETFILE");
+    assert!(blocks::to_markdown(&w.pages[&id].blocks).contains(&blocks::link_target(&file)));
 }

@@ -618,21 +618,24 @@ fn round_trip_of_a_copy() {
     assert!(root.to_string_lossy().contains("copy"), "give a copy, its path must contain `copy`");
     let index = tempfile::tempdir().unwrap();
     let mut w = Workspace::open_at(&root, index.path().join("i.db")).unwrap();
-    // text with attachment links replaced by the content they lead to
-    let picture = |w: &Workspace, id: &str| -> (String, Vec<Vec<u8>>, BTreeMap<&'static str, String>) {
+    // text with every attachment link replaced by a fingerprint of the content it leads to, and the
+    // kind of each block: a picture must stay a picture
+    let picture = |w: &Workspace, id: &str| -> (String, Vec<String>, BTreeMap<&'static str, String>) {
         let mut text = blocks::to_markdown(&w.pages[id].blocks);
-        let mut content = Vec::new();
         let mut files = w.page_attachments(id);
         files.sort_by_key(|f| std::cmp::Reverse(f.len()));
-        for (n, f) in files.iter().enumerate() {
-            text = text.replace(f.as_str(), &format!("@{n}@"));
-            content.push(w.read_asset(f).unwrap());
+        for f in &files {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            w.read_asset(f).unwrap().hash(&mut h);
+            let mark = format!("@{:x}@", h.finish());
+            text = text.replace(&format!("<{f}>"), &mark).replace(f.as_str(), &mark);
         }
-        content.sort();
-        // the numbers depend on the file names: keep only that a file was there
-        for n in (0..files.len()).rev() {
-            text = text.replace(&format!("@{n}@"), "@file@");
-        }
+        let kinds = w.pages[id]
+            .blocks
+            .iter()
+            .map(|b| format!("{:?}", b.kind).split([' ', '{', '(']).next().unwrap_or_default().to_string())
+            .collect();
         let m = &w.pages[id].meta;
         let meta = BTreeMap::from([
             ("title", m.title.clone()),
@@ -641,10 +644,20 @@ fn round_trip_of_a_copy() {
             ("tags", m.tags.join(",")),
             ("parent", m.parent.clone().unwrap_or_default()),
         ]);
-        (text, content, meta)
+        (text, kinds, meta)
     };
     let ids: Vec<String> =
         w.pages.iter().filter(|(_, p)| !p.meta.encrypted && !p.meta.locked).map(|(i, _)| i.clone()).collect();
+    // the files of the pages themselves, to compare once decrypted
+    let bodies = |w: &Workspace| -> Vec<(usize, usize)> {
+        ids.iter()
+            .map(|i| {
+                let t = std::fs::read_to_string(w.pages[i].path.as_ref().unwrap()).unwrap();
+                (t.matches("](<").count(), t.matches("](").count())
+            })
+            .collect()
+    };
+    let written = bodies(&w);
     let before: Vec<_> = ids.iter().map(|i| picture(&w, i)).collect();
     let pass = "copy check passphrase";
     for id in &ids {
@@ -653,15 +666,24 @@ fn round_trip_of_a_copy() {
     println!("encrypted {} pages", ids.len());
     drop(w);
     let mut w = Workspace::open_at(&root, index.path().join("i2.db")).unwrap();
+    let mut wrong = Vec::new();
     for (id, was) in ids.iter().zip(&before) {
         w.unlock_page(id, pass).unwrap();
-        assert_eq!(&picture(&w, id), was, "encrypted: {}", was.2["title"]);
+        if &picture(&w, id) != was {
+            wrong.push(format!("encrypted: {}", was.2["title"]));
+        }
     }
     for id in &ids {
         w.decrypt_page(id).unwrap();
     }
-    for (id, was) in ids.iter().zip(&before) {
-        assert_eq!(&picture(&w, id), was, "decrypted: {}", was.2["title"]);
+    for (((id, was), now), then) in ids.iter().zip(&before).zip(bodies(&w)).zip(&written) {
+        if &picture(&w, id) != was {
+            wrong.push(format!("decrypted: {}", was.2["title"]));
+        }
+        if &now != then {
+            wrong.push(format!("links written differently {then:?} -> {now:?}: {}", was.2["title"]));
+        }
     }
     println!("all {} pages identical after the round trip", ids.len());
+    assert!(wrong.is_empty(), "{} pages differ: {:?}", wrong.len(), &wrong[..wrong.len().min(15)]);
 }
