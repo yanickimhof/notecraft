@@ -126,9 +126,10 @@ For calls, wear headphones when recording both sources. Only the transcript text
 - **Private pages**: text, images and attached files are encrypted with your passphrase (••• menu, Protect), with their sub-pages if you wish. Titles and tags stay readable. They lock after 10 minutes without activity. A lost passphrase cannot be recovered.
   - A page created in, or moved into, an encrypted page is encrypted too. While the pages are locked, nothing can be added there.
   - An export made while the pages are unlocked is readable. Git history of the folder, if any, keeps earlier plain text.
-  - Opening an encrypted file makes a temporary plain copy, removed when the pages lock or the app quits.
+  - Opening an encrypted file makes a temporary plain copy. What you save in the other application is encrypted again when you come back to the app. An unchanged copy is removed when the pages lock. Close the document before locking or quitting.
+  - A change that could not be encrypted is never thrown away: the plain file is kept on this computer, outside your notes, and the app tells you where.
   - A file also used by a page that is not encrypted keeps a readable copy there; you are told before.
-  - Database rows cannot be encrypted. Copies made earlier by Time Machine or a sync service are not changed.
+  - Database rows cannot be encrypted, so a database cannot be created in or moved into an encrypted page. Copies made earlier by Time Machine or a sync service are not changed.
 - **Read-only lock** against accidental changes.
 - **Automatic backups** and a **version history** for each page, kept outside your notes folder.
 - **No account, no telemetry.** The app checks GitHub once per launch for a new version (can be switched off in Settings, About).

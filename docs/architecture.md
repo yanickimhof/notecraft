@@ -101,3 +101,10 @@ Attachments of an encrypted page are sealed with the page key into `assets/enc-<
 the page, and only then is the plain original removed, unless another document mentions it. Removing
 the encryption writes plain files again and keeps the sealed ones, which older versions of the page
 still link to.
+
+What is left to erase (plain files, old backups) is noted in `.notecraft/pending-cleanup.json` until
+it is done, and finished at the next unlock after an interruption; only plain files under `assets/`
+are ever erased from that list. A page is not encrypted when one of its links could not be pointed at
+the sealed file. Plain copies made for another application are deleted only when they hold exactly
+what the sealed file holds; otherwise they are kept and, when the app quits, moved to the app's data
+folder for that workspace.
