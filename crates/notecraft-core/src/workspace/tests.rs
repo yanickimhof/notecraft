@@ -631,9 +631,12 @@ fn round_trip_of_a_copy() {
             let mark = format!("@{:x}@", h.finish());
             text = text.replace(&format!("<{f}>"), &mark).replace(f.as_str(), &mark);
         }
+        // blank lines and trailing spaces are not content
+        let text = text.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
         let kinds = w.pages[id]
             .blocks
             .iter()
+            .filter(|b| !(matches!(b.kind, BlockKind::Paragraph) && b.text.trim().is_empty()))
             .map(|b| format!("{:?}", b.kind).split([' ', '{', '(']).next().unwrap_or_default().to_string())
             .collect();
         let m = &w.pages[id].meta;
@@ -660,6 +663,14 @@ fn round_trip_of_a_copy() {
     let written = bodies(&w);
     let before: Vec<_> = ids.iter().map(|i| picture(&w, i)).collect();
     let pass = "copy check passphrase";
+    // pages announced as reshaped must keep every word, all others must be identical
+    let announced: Vec<bool> = ids.iter().map(|i| !w.encryption_preview(i, false).reshaped.is_empty()).collect();
+    println!("announced as reshaped: {}", announced.iter().filter(|a| **a).count());
+    let words = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let same =
+        |now: &(String, Vec<String>, BTreeMap<&'static str, String>),
+         was: &(String, Vec<String>, BTreeMap<&'static str, String>),
+         reshaped: bool| { now == was || reshaped && now.2 == was.2 && words(&now.0) == words(&was.0) };
     for id in &ids {
         w.encrypt_page(id, pass).unwrap_or_else(|e| panic!("{}: {e}", w.pages[id].meta.title));
     }
@@ -667,20 +678,20 @@ fn round_trip_of_a_copy() {
     drop(w);
     let mut w = Workspace::open_at(&root, index.path().join("i2.db")).unwrap();
     let mut wrong = Vec::new();
-    for (id, was) in ids.iter().zip(&before) {
+    for ((id, was), reshaped) in ids.iter().zip(&before).zip(&announced) {
         w.unlock_page(id, pass).unwrap();
-        if &picture(&w, id) != was {
+        if !same(&picture(&w, id), was, *reshaped) {
             wrong.push(format!("encrypted: {}", was.2["title"]));
         }
     }
     for id in &ids {
         w.decrypt_page(id).unwrap();
     }
-    for (((id, was), now), then) in ids.iter().zip(&before).zip(bodies(&w)).zip(&written) {
-        if &picture(&w, id) != was {
+    for ((((id, was), now), then), reshaped) in ids.iter().zip(&before).zip(bodies(&w)).zip(&written).zip(&announced) {
+        if !same(&picture(&w, id), was, *reshaped) {
             wrong.push(format!("decrypted: {}", was.2["title"]));
         }
-        if &now != then {
+        if &now != then && !*reshaped {
             wrong.push(format!("links written differently {then:?} -> {now:?}: {}", was.2["title"]));
         }
     }

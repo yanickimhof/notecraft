@@ -15,6 +15,24 @@ pub struct VaultReport {
     pub shared: Vec<String>,
     /// Databases inside the tree: their rows cannot be encrypted.
     pub databases: usize,
+    /// Titles of pages whose layout the editor cannot keep exactly (imported web or mail
+    /// content): the words stay, quotes or nesting may be simplified.
+    pub reshaped: Vec<String>,
+}
+
+/// Whether reading back the Markdown written for these blocks gives other blocks. Blank lines and
+/// trailing spaces do not count.
+fn reshapes(blocks: &[blocks::Block]) -> bool {
+    let shape = |b: &[blocks::Block]| -> Vec<(blocks::BlockKind, u8, String)> {
+        b.iter()
+            .filter(|b| !(matches!(b.kind, blocks::BlockKind::Paragraph) && b.text.trim().is_empty()))
+            .map(|b| {
+                let text = b.text.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect::<Vec<_>>();
+                (b.kind.clone(), b.depth, text.join("\n"))
+            })
+            .collect()
+    };
+    shape(blocks) != shape(&blocks::from_markdown(&blocks::to_markdown(blocks)))
 }
 
 /// Every string inside a property value.
@@ -281,6 +299,13 @@ impl Workspace {
                 .filter(|d| matches!(d, DocId::Database(_)))
                 .count();
         }
+        r.reshaped = r
+            .pages
+            .iter()
+            .filter_map(|p| self.pages.get(p))
+            .filter(|p| !p.meta.encrypted && reshapes(&p.blocks))
+            .map(|p| p.meta.title.clone())
+            .collect();
         for pid in &r.pages {
             for f in self.page_attachments(pid) {
                 if !r.files.contains(&f) {
@@ -337,7 +362,10 @@ impl Workspace {
         let mut plain = Vec::new();
         for rel in &sealed {
             let (name, bytes) = self.open_sealed(rel)?;
-            plain.push((rel.clone(), self.add_asset_bytes(&name, &bytes)?));
+            // a file another page already brought back is used again, not copied a second time
+            let same = format!("{ASSETS_DIR}/{name}");
+            let there = !name.contains(['/', '\\']) && fs::read(self.root.join(&same)).is_ok_and(|b| b == bytes);
+            plain.push((rel.clone(), if there { same } else { self.add_asset_bytes(&name, &bytes)? }));
         }
         let before = self.pages[id].clone();
         if let Some(p) = self.pages.get_mut(id) {

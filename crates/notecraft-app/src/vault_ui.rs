@@ -173,6 +173,12 @@ impl NcApp {
                     let text = line("vault_count_databases", p.databases);
                     ui.label(RichText::new(text).size(12.5).color(pal.danger));
                 }
+                if !p.reshaped.is_empty() {
+                    ui.label(RichText::new(tr(lang, "vault_reshaped")).size(12.5).color(pal.danger));
+                    for title in p.reshaped.iter().take(5) {
+                        ui.label(RichText::new(title).size(12.0).color(pal.text_secondary));
+                    }
+                }
                 if !p.shared.is_empty() {
                     ui.label(RichText::new(tr(lang, "vault_shared")).size(12.5).color(pal.danger));
                     for f in p.shared.iter().take(5) {

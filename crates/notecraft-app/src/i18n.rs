@@ -147,6 +147,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("vault_count_files", "Attachments", "Pièces jointes"),
     ("vault_count_databases", "Databases inside, not encrypted", "Bases de données incluses, non chiffrées"),
     ("vault_shared", "Also used by pages outside: a readable copy stays there.", "Aussi utilisés par des pages hors sélection : une copie lisible y reste."),
+    ("vault_reshaped", "Layout may be slightly simplified, no text is lost:", "Mise en forme légèrement simplifiée, aucun texte perdu :"),
     ("history", "Version history", "Historique des versions"),
     ("history_empty", "No earlier version yet. Versions appear after the next backup.", "Aucune version antérieure. Des versions apparaîtront après la prochaine sauvegarde."),
     ("history_restore", "Restore this version", "Restaurer cette version"),
