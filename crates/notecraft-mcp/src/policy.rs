@@ -159,7 +159,7 @@ impl Policy {
         let home = std::env::home_dir().and_then(|h| h.canonicalize().ok());
         let Some(home) = home else { return Err(deny("no home folder to check against")) };
         let Ok(rel) = canon.strip_prefix(&home) else { return Err(deny("outside your home folder")) };
-        let mut parts = rel.components();
+        let parts = rel.components();
         if let Some(Component::Normal(first)) = parts.clone().next() {
             if first == "Library" {
                 return Err(deny("the Library folder holds keys, cookies and application data"));
