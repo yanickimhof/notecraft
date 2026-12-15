@@ -56,6 +56,16 @@ pub struct MeetingPrefs {
     pub notes_ai: bool,
     /// Keep the notes of every stretch of a long meeting, collapsed under the summary.
     pub stretch_notes: bool,
+    /// Structured notes: two passes over the whole meeting, checked against the transcript, in one fixed layout.
+    pub structured_notes: bool,
+    /// The workspace glossary for the notes, one term per line; "wrong = right" fixes a known recognition error.
+    pub glossary: String,
+    /// Who a voice is, one per line: "Speaker 1 = Antoine".
+    pub aliases: String,
+    /// Show the "[mm:ss]" of the actions in the notes (the transcript always keeps its times).
+    pub show_times: bool,
+    /// No names of people in the notes, apart from the owner of an action.
+    pub no_names: bool,
     /// Let Whisper skip silence and noise with the voice activity model, once it is downloaded.
     pub vad: bool,
     /// How the meeting is held: "auto", "headset" (a video call with a headset), "room" (people around one
@@ -132,6 +142,11 @@ impl Default for MeetingPrefs {
             keep_audio: true,
             notes_ai: true,
             stretch_notes: true,
+            structured_notes: true,
+            glossary: String::new(),
+            aliases: String::new(),
+            show_times: false,
+            no_names: true,
             vad: true,
             situation: "auto".into(),
             remember_voices: true,
@@ -1517,6 +1532,8 @@ impl NcApp {
         let structure = notecraft_ai::notes_structure(&tpl, &custom).to_string();
         let vocabulary = prefs.vocabulary.clone();
         let stretch_notes = prefs.stretch_notes;
+        let (structured, glossary, aliases) = (prefs.structured_notes, prefs.glossary.clone(), prefs.aliases.clone());
+        let (show_times, no_names) = (prefs.show_times, prefs.no_names);
         // the "Voix : ..." line of the notes being replaced, as the person may have corrected it
         let voices = self
             .ws
@@ -1578,6 +1595,13 @@ impl NcApp {
                 vocabulary: &vocabulary,
                 voices: &voices,
                 detailed: stretch_notes,
+                enhance: notecraft_ai::pipeline::Enhance {
+                    on: structured,
+                    glossary: &glossary,
+                    aliases: &aliases,
+                    show_times,
+                    no_names,
+                },
             };
             let result = notecraft_ai::pipeline::write_notes_with(&llm, &req, &shared, single_pass).map(|o| {
                 // what may be missing from the notes goes to the log, so a cut is never silent

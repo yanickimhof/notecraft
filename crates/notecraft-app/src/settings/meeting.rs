@@ -381,6 +381,36 @@ impl NcApp {
                 },
             );
         }
+        if self.prefs.meeting.notes_ai {
+            srow_tip(ui, &pal, tr(lang, "meeting_structured"), "", None, tr(lang, "meeting_structured_hint"), |ui| {
+                toggle(ui, &pal, &mut self.prefs.meeting.structured_notes);
+            });
+            if self.prefs.meeting.structured_notes {
+                srow(ui, &pal, tr(lang, "meeting_show_times"), "", None, |ui| {
+                    toggle(ui, &pal, &mut self.prefs.meeting.show_times);
+                });
+                srow(ui, &pal, tr(lang, "meeting_no_names"), "", None, |ui| {
+                    toggle(ui, &pal, &mut self.prefs.meeting.no_names);
+                });
+                for (key, hint, text) in [
+                    ("meeting_glossary", "meeting_glossary_hint", &mut self.prefs.meeting.glossary),
+                    ("meeting_aliases", "meeting_aliases_hint", &mut self.prefs.meeting.aliases),
+                ] {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(tr(lang, key)).size(13.0).color(pal.text));
+                    });
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::TextEdit::multiline(text)
+                            .hint_text(tr(lang, hint))
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY),
+                    );
+                }
+            }
+        }
         srow_tip(ui, &pal, tr(lang, "meeting_keep_audio"), "", None, tr(lang, "meeting_keep_audio_hint"), |ui| {
             toggle(ui, &pal, &mut self.prefs.meeting.keep_audio);
         });
