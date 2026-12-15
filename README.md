@@ -21,8 +21,8 @@ No account. No tracking. No subscription. Works offline.
 | **Yours** | Every page is a plain Markdown file in a folder you choose. Sync it with iCloud Drive, Dropbox or kDrive if you like. Nothing is locked in. |
 | **Private** | No account, no telemetry. Pages, whole page trees and their attachments can be encrypted with your passphrase. |
 | **Fast** | Native app written in Rust. Thousands of pages open in under a second. |
-| **Meetings** | Record a call or a room, with a transcript, a bubble per speaker and structured notes (TL;DR, decisions, actions, summary, open points) written by your AI engine, on your Mac with a local model. Audio, voices and names stay on it; the transcript leaves it only if you pick a cloud engine. |
-| **AI, if you want it** | On your Mac with Ollama, or with your own Claude, ChatGPT or Grok key. Every change can be undone. |
+| **Meetings** | Record a call or a room, with a transcript, a bubble per speaker and structured notes (TL;DR, decisions, actions, summary, open points). Recording, transcription and voices run on your Mac, and the notes too with a local model. |
+| **Sovereign, by choice** | Everything can stay on your Mac: your files, local AI with Ollama, meetings. Cloud AI (your own Claude, ChatGPT or Grok key) and the MCP server for assistants are options you turn on yourself. Nothing leaves your Mac until you do, and you can switch them off again. Every AI change can be undone. |
 
 ## See it in action
 
