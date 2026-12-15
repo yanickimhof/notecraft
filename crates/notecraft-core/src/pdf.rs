@@ -169,6 +169,7 @@ struct Word {
     underline: bool,
     strike: bool,
     code: bool,
+    fill: Option<Rgb>,
     w: f32,
 }
 
@@ -284,6 +285,9 @@ impl Layout {
         let base = top + lead * 0.5 + size * 0.34;
         let mut cx = x;
         for w in line {
+            if let Some(fill) = w.fill {
+                self.cur.push(Cmd::Rect { x: cx, y: base - size * 0.95, w: w.w, h: size * 1.25, color: fill });
+            }
             if w.code {
                 self.cur.push(Cmd::Rect {
                     x: cx - 1.0,
@@ -472,6 +476,7 @@ fn clone_word(w: &Word) -> Word {
         underline: w.underline,
         strike: w.strike,
         code: w.code,
+        fill: w.fill,
         w: w.w,
     }
 }
@@ -499,6 +504,7 @@ fn words_of(runs: &[Run], base: F, size: f32, color: Rgb) -> Vec<Word> {
             }
         };
         let col = if r.style.link.is_some() { LINK } else { color };
+        let fill = r.style.mark.as_deref().and_then(|m| crate::inline::highlight_hex(m, false)).map(hex_rgb);
         for (k, line) in r.text.split('\n').enumerate() {
             if k > 0 {
                 out.push(Word {
@@ -509,6 +515,7 @@ fn words_of(runs: &[Run], base: F, size: f32, color: Rgb) -> Vec<Word> {
                     underline: false,
                     strike: false,
                     code: false,
+                    fill: None,
                     w: 0.0,
                 });
             }
@@ -523,6 +530,7 @@ fn words_of(runs: &[Run], base: F, size: f32, color: Rgb) -> Vec<Word> {
                         underline: r.style.underline,
                         strike: r.style.strike,
                         code: r.style.code,
+                        fill,
                     });
                 }
             }
@@ -613,6 +621,7 @@ fn layout(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec
                             underline: false,
                             strike: false,
                             code: false,
+                            fill: None,
                             w: 0.0,
                         });
                     }
@@ -626,6 +635,7 @@ fn layout(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec
                             underline: false,
                             strike: false,
                             code: false,
+                            fill: None,
                         });
                     }
                 }

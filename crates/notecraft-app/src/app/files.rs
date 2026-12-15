@@ -16,6 +16,9 @@ impl NcApp {
             return;
         }
         let Some(ws) = self.ws.as_mut() else { return };
+        if matches!(&t, Target::Doc(DocId::Page(id)) if ws.pages.get(id).is_some_and(|p| p.is_locked())) {
+            return;
+        }
         let mut new = Vec::new();
         for p in paths {
             match ws.add_asset(&p) {

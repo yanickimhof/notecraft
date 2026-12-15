@@ -16,7 +16,6 @@ impl EditorState {
         let out = &mut *sink.out;
         let pal = env.pal;
         let bid = blocks[i].id;
-        let abs = env.root.join(path);
         let blocks_width = blocks[i].width;
         let blocks_align = blocks[i].align;
         let mut new_align: Option<u8> = None;
@@ -28,30 +27,30 @@ impl EditorState {
         let r = ui.vertical(|ui| {
             ui.set_width(width);
             let column = ui.max_rect();
-            if abs.is_file() {
-                let uri = format!("file://{}", abs.display());
-                let mut img = egui::Image::new(uri).corner_radius(CornerRadius::same(6)).sense(Sense::click());
+            if let Some((picture, dims)) = crate::sealed::picture(env.root, path) {
+                let mut img = picture.corner_radius(CornerRadius::same(6)).sense(Sense::click());
                 // explicit size from the file header: never depends on the decode state of the loader
                 let mut shown = Vec2::new(width, 0.0);
-                if let Some((iw, ih)) = image_dims(&abs) {
+                if let Some((iw, ih)) = dims {
                     let (iw, ih) = (iw as f32, ih as f32);
                     let pct = blocks_width;
-                    let k = if (10..100).contains(&pct) {
+                    let k = if (10..=100).contains(&pct) {
                         width * f32::from(pct) / 100.0 / iw
                     } else {
-                        (width / iw).min(520.0 / ih).min(1.0)
+                        // half the column, without ever enlarging the picture
+                        (width * 0.5 / iw).min(520.0 / ih).min(1.0)
                     };
                     shown = Vec2::new(iw * k, ih * k);
                     img = img.fit_to_exact_size(shown);
                 } else {
-                    img = img.max_width(width).max_height(520.0);
+                    img = img.max_width(width * 0.5).max_height(520.0);
                 }
                 // left, centre or right in the column
                 ui.add_space(0.0);
                 let pad = match blocks_align {
-                    1 => 0.0,
                     2 => (width - shown.x).max(0.0),
-                    _ => ((width - shown.x) / 2.0).max(0.0),
+                    3 => ((width - shown.x) / 2.0).max(0.0),
+                    _ => 0.0,
                 };
                 geom = (shown.x, pad);
                 ui.horizontal(|ui| {
@@ -65,8 +64,9 @@ impl EditorState {
                         deferred.push(Deferred::Open(path.to_string()));
                     }
                     resp.context_menu(|ui| {
-                        for (a, key) in [(1u8, "img_left"), (0, "img_center"), (2, "img_right")] {
-                            if ui.selectable_label(blocks_align == a, tr(env.lang, key)).clicked() {
+                        for (a, key) in [(0u8, "img_left"), (3, "img_center"), (2, "img_right")] {
+                            let on = blocks_align == a || (a == 0 && blocks_align == 1);
+                            if ui.selectable_label(on, tr(env.lang, key)).clicked() {
                                 new_align = Some(a);
                                 ui.close();
                             }
@@ -91,12 +91,12 @@ impl EditorState {
                         if h.dragged() {
                             if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
                                 let w = match blocks_align {
-                                    1 => p.x - resp.rect.min.x,
                                     2 => resp.rect.max.x - p.x,
-                                    _ => 2.0 * (p.x - resp.rect.center().x),
+                                    3 => 2.0 * (p.x - resp.rect.center().x),
+                                    _ => p.x - resp.rect.min.x,
                                 };
                                 let pct = (w / width * 100.0).round().clamp(10.0, 100.0) as u16;
-                                new_width = Some(if pct >= 100 { 0 } else { pct });
+                                new_width = Some(pct);
                             }
                         }
                         if h.double_clicked() {
@@ -111,7 +111,7 @@ impl EditorState {
                         .is_some_and(|(b, r)| b == bid && pointer.is_some_and(|p| r.expand(6.0).contains(p)));
                     if resp.hovered() || self.selected == Some(bid) || active || near_bar {
                         let pos = egui::pos2(resp.rect.center().x, resp.rect.min.y + 8.0);
-                        let current = if blocks_width == 0 { 100 } else { blocks_width };
+                        let current = if blocks_width == 0 { 50 } else { blocks_width };
                         let area = egui::Area::new(ui.make_persistent_id(("img-bar", bid)))
                             .order(egui::Order::Foreground)
                             .pivot(Align2::CENTER_TOP)
@@ -121,16 +121,17 @@ impl EditorState {
                                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         for (a, key) in
-                                            [(1u8, "img_bar_left"), (0, "img_bar_center"), (2, "img_bar_right")]
+                                            [(0u8, "img_bar_left"), (3, "img_bar_center"), (2, "img_bar_right")]
                                         {
-                                            if ui.selectable_label(blocks_align == a, tr(env.lang, key)).clicked() {
+                                            let on = blocks_align == a || (a == 0 && blocks_align == 1);
+                                            if ui.selectable_label(on, tr(env.lang, key)).clicked() {
                                                 new_align = Some(a);
                                             }
                                         }
                                         ui.separator();
                                         for pct in [25u16, 50, 75, 100] {
                                             if ui.selectable_label(current == pct, format!("{pct}%")).clicked() {
-                                                new_width = Some(if pct >= 100 { 0 } else { pct });
+                                                new_width = Some(pct);
                                             }
                                         }
                                         ui.separator();
@@ -184,9 +185,9 @@ impl EditorState {
             if !blocks[i].text.is_empty() || self.caption_open == Some(bid) || has_focus {
                 let cw = geom.0.max(160.0).min(width);
                 let (pad, align) = match blocks_align {
-                    1 => (0.0, Align2::LEFT_CENTER),
                     2 => ((width - cw).max(0.0), Align2::RIGHT_CENTER),
-                    _ => (((width - cw) / 2.0).max(0.0), Align2::CENTER_CENTER),
+                    3 => (((width - cw) / 2.0).max(0.0), Align2::CENTER_CENTER),
+                    _ => (0.0, Align2::LEFT_CENTER),
                 };
                 ui.horizontal(|ui| {
                     ui.add_space(pad);

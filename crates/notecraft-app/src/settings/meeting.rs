@@ -219,6 +219,19 @@ impl NcApp {
         ui.separator();
         ui.add_space(4.0);
 
+        // how the meeting is held: sets what is recorded below
+        let mut situation = self.prefs.meeting.situation.clone();
+        srow_tip(ui, &pal, tr(lang, "meeting_situation_row"), "", None, tr(lang, "meeting_situation"), |ui| {
+            let opts: Vec<(String, Glyph, String)> =
+                [("auto", "sit_auto"), ("headset", "sit_headset"), ("room", "sit_room"), ("hybrid", "sit_hybrid")]
+                    .iter()
+                    .map(|(k, t)| (k.to_string(), Glyph::None, tr(lang, t).to_string()))
+                    .collect();
+            cycle(ui, &pal, &mut situation, &opts, true);
+        });
+        if situation != self.prefs.meeting.situation {
+            self.prefs.meeting.apply_situation(&situation);
+        }
         // what is recorded: the microphone, the system audio, or both
         srow_tip(ui, &pal, tr(lang, "meeting_source"), "", None, tr(lang, "meeting_source_hint"), |ui| {
             for (id, g, k) in [
@@ -228,6 +241,7 @@ impl NcApp {
             ] {
                 if icon_choice(ui, &pal, g, self.prefs.meeting.source == id, tr(lang, k)).clicked() {
                     self.prefs.meeting.source = id.to_string();
+                    self.prefs.meeting.situation = "auto".into();
                 }
             }
         });
@@ -236,6 +250,57 @@ impl NcApp {
             srow_tip(ui, &pal, tr(lang, "meeting_room_voices"), "", None, tr(lang, "meeting_room_voices_hint"), |ui| {
                 toggle(ui, &pal, &mut self.prefs.meeting.room_voices);
             });
+        }
+        // the voices of people named in meetings, kept on this Mac to offer their names next time
+        srow_tip(
+            ui,
+            &pal,
+            tr(lang, "meeting_remember_voices"),
+            "",
+            None,
+            tr(lang, "meeting_remember_voices_hint"),
+            |ui| {
+                toggle(ui, &pal, &mut self.prefs.meeting.remember_voices);
+            },
+        );
+        if self.prefs.meeting.remember_voices {
+            let n = self.voice_book_size();
+            let mut erase = false;
+            srow(ui, &pal, tr(lang, "meeting_voice_book"), "", None, |ui| {
+                if n > 0 && ui.button(tr(lang, "meeting_voice_erase")).clicked() {
+                    erase = true;
+                }
+                ui.label(format!("{n}"));
+            });
+            if erase {
+                self.meeting_action(crate::meeting::MeetingAction::EraseVoices);
+            }
+            // each remembered person can be forgotten alone (the names are read again when the count changes)
+            let cache_id = egui::Id::unique("voice-book-names");
+            let cached: Option<(usize, Vec<String>)> = ui.ctx().data(|d| d.get_temp(cache_id));
+            let names = match cached {
+                Some((c, v)) if c == n => v,
+                _ => {
+                    let v = notecraft_meeting::book::Book::load().names();
+                    ui.ctx().data_mut(|d| d.insert_temp(cache_id, (n, v.clone())));
+                    v
+                }
+            };
+            let mut forget: Option<String> = None;
+            for name in &names {
+                srow(ui, &pal, name, "", None, |ui| {
+                    if ui.button(tr(lang, "meeting_person_forget")).clicked() {
+                        forget = Some(name.clone());
+                    }
+                });
+            }
+            if let Some(name) = forget {
+                let mut book = notecraft_meeting::book::Book::load();
+                if book.forget(&name) {
+                    let _ = book.save();
+                }
+                self.meeting.book_cache_reset();
+            }
         }
         // the microphone: a click steps to the next one
         srow(ui, &pal, tr(lang, "meeting_microphone"), "", None, |ui| {
@@ -315,6 +380,36 @@ impl NcApp {
                     toggle(ui, &pal, &mut self.prefs.meeting.stretch_notes);
                 },
             );
+        }
+        if self.prefs.meeting.notes_ai {
+            srow_tip(ui, &pal, tr(lang, "meeting_structured"), "", None, tr(lang, "meeting_structured_hint"), |ui| {
+                toggle(ui, &pal, &mut self.prefs.meeting.structured_notes);
+            });
+            if self.prefs.meeting.structured_notes {
+                srow(ui, &pal, tr(lang, "meeting_show_times"), "", None, |ui| {
+                    toggle(ui, &pal, &mut self.prefs.meeting.show_times);
+                });
+                srow(ui, &pal, tr(lang, "meeting_no_names"), "", None, |ui| {
+                    toggle(ui, &pal, &mut self.prefs.meeting.no_names);
+                });
+                for (key, hint, text) in [
+                    ("meeting_glossary", "meeting_glossary_hint", &mut self.prefs.meeting.glossary),
+                    ("meeting_aliases", "meeting_aliases_hint", &mut self.prefs.meeting.aliases),
+                ] {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(tr(lang, key)).size(13.0).color(pal.text));
+                    });
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::TextEdit::multiline(text)
+                            .hint_text(tr(lang, hint))
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY),
+                    );
+                }
+            }
         }
         srow_tip(ui, &pal, tr(lang, "meeting_keep_audio"), "", None, tr(lang, "meeting_keep_audio_hint"), |ui| {
             toggle(ui, &pal, &mut self.prefs.meeting.keep_audio);

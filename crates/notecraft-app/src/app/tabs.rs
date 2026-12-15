@@ -6,6 +6,7 @@ impl NcApp {
     // ------------------------------------------------------------ navigation
 
     pub fn navigate(&mut self, target: Target) {
+        self.tag_view = None;
         if self.current.as_ref() == Some(&target) {
             return;
         }
@@ -36,6 +37,9 @@ impl NcApp {
     }
 
     pub fn go_back(&mut self) {
+        if self.tag_view.take().is_some() {
+            return;
+        }
         if let Some(t) = self.back.pop() {
             self.flush_save();
             if let Some(c) = self.current.take() {
@@ -48,6 +52,7 @@ impl NcApp {
     }
 
     pub fn go_forward(&mut self) {
+        self.tag_view = None;
         if let Some(t) = self.forward.pop() {
             self.flush_save();
             if let Some(c) = self.current.take() {

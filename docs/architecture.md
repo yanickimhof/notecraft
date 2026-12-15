@@ -11,7 +11,7 @@ NøteCraft is a Cargo workspace. The core has no UI dependency, so the app, the 
 | `notecraft-cli` | `notecraft` command: `reindex`, `search`, `import`, `export`, `bench`, `snapshots`, `restore`, `version` |
 | `notecraft-mcp` | MCP server over stdio, optional `--read-only`, `--allow-delete`, `--scope` |
 | `notecraft-ai` | AI engines (Ollama on the Mac, Claude, OpenAI and Grok APIs), API keys in the macOS Keychain, prompts, review markers that protect tables and code, streamed local answers |
-| `notecraft-meeting` | Meeting notes: audio capture, chunking, Whisper transcription, model downloads, microphone permission |
+| `notecraft-meeting` | Meeting notes: audio capture, chunking, Whisper transcription, model downloads, microphone permission, voice book, participant screenshot reading |
 
 Dependencies point one way: `app`, `cli` and `mcp` depend on `core`; `app` also depends on `ai` and `meeting`. The core never depends on them. Large modules are folders (`app/`, `editor/`, `dbview/`, `workspace/`) whose helpers and tests sit in their own files.
 
@@ -19,7 +19,8 @@ Dependencies point one way: `app`, `cli` and `mcp` depend on `core`; `app` also 
 
 ```text
 <workspace>/
-  pages/<slug>-<id>.md          one Markdown file per page
+  pages/<title>.md              one Markdown file per page
+  pages/<title>/<title>.md      the pages inside it, in a folder of the same name
   databases/<slug>-<id>/        one folder per database
     schema.json                 properties and views
     rows/<slug>-<id>.md         one file per row
@@ -32,6 +33,10 @@ The search index is a rebuildable cache stored outside the workspace, in `~/Libr
 ## File format version
 
 Every file the app writes starts with `format: <n>` (front matter of pages, rows and templates) or has `"format": <n>` as the first key of `schema.json`. The current number is `FORMAT_VERSION` in `notecraft-core`. A file without it was written before versioning and counts as format 1.
+
+Format 2 (0.9.0): the folders under `pages/` mirror the page tree, files are named after page titles (the id stays in the front matter; a number is added when two pages share a name), and attachment links are relative to the file, so they open in any Markdown editor. In memory, attachment paths stay relative to the workspace (`layout.rs`). Databases and encrypted pages remain specific to NøteCraft.
+
+The first opening of a format 1 workspace converts it (`workspace/upgrade.rs`): every file is copied to the app data folder (`upgrades/<date>`) and compared byte for byte, the new tree is built next to the old one, contents are compared, and only then are they swapped. On any failure the files stay as they were and the workspace opens read-only. An interrupted conversion is undone at the next opening. The copy is never removed by the app.
 
 - A workspace file with a **newer** format than the app knows is still read, but the whole workspace becomes read-only until the app is updated (one warning per file, error `newer format: ...`). An old app never rewrites what it does not fully understand.
 - Changing the layout of the files in a way an older version could misread means raising `FORMAT_VERSION` and adding a migration that runs on open, after an automatic snapshot (see `docs/mcp.md`, Snapshots).
@@ -78,7 +83,7 @@ The search index remembers a fingerprint of the files when the workspace closes 
 
 ## Backups and version history
 
-`notecraft_core::backup` copies only the files that changed since the last run into an automatic snapshot (`reason == "auto"`) stored with the other snapshots outside the notes folder. A background thread in the app starts it on the configured interval. The same snapshots feed the per-page version history (`versions_of`, `version_text`, `Workspace::restore_snapshot_file`). Automatic snapshots are thinned like Time Machine (`prune_auto`: hourly for a day, daily for a month, weekly for a year, yearly after; the files only a removed snapshot held are handed to the next one, so no page vanishes). Manual snapshots and those taken before a destructive action are never thinned, but the workspace keeps at most `snapshot::KEEP` (200), oldest first. Files over 5 MB are not copied. The history window (`backups::history_ui`) gives both lists a fixed height with their own scroll; a layout test (`layout_tests`) guards against the window growing every frame, which an `egui` separator inside a modal does.
+`notecraft_core::backup` copies only the files that changed since the last run into an automatic snapshot (`reason == "auto"`) stored with the other snapshots outside the notes folder. A background thread in the app starts it on the configured interval. The same snapshots feed the per-page version history (`versions_of`, `version_text`, `Workspace::restore_snapshot_file`). Automatic snapshots are thinned like Time Machine (`prune_auto`: hourly for a day, daily for a month, weekly for a year, yearly after; the files only a removed snapshot held are handed to the next one, so no page vanishes). Manual snapshots and those taken before a destructive action are never thinned, but the workspace keeps at most `snapshot::KEEP` (200), oldest first. Every file is copied, attachments of any size included (on APFS a copy shares its data with the original). The history window (`backups::history_ui`) gives both lists a fixed height with their own scroll; a layout test (`layout_tests`) guards against the window growing every frame, which an `egui` separator inside a modal does.
 
 ## Encrypted pages
 
@@ -89,3 +94,17 @@ for the session; each page has its own salt and a fresh nonce on every save. A l
 its stored ciphertext untouched when saved. Encrypted bodies are never indexed, two encrypted
 versions of one page are never merged (the conflict copy is kept), and encrypting a page erases its
 earlier plain copies from the automatic backups. There is no recovery mechanism.
+
+Attachments of an encrypted page are sealed with the page key into `assets/enc-<id>.<ext>.ncenc`
+(`NCFILE1`, Argon2id parameters, salt, nonce, ciphertext holding the original name and content).
+`write_page` is the single place where this happens: the sealed file is written and read back, then
+the page, and only then is the plain original removed, unless another document mentions it. Removing
+the encryption writes plain files again and keeps the sealed ones, which older versions of the page
+still link to.
+
+What is left to erase (plain files, old backups) is noted in `.notecraft/pending-cleanup.json` until
+it is done, and finished at the next unlock after an interruption; only plain files under `assets/`
+are ever erased from that list. A page is not encrypted when one of its links could not be pointed at
+the sealed file. Plain copies made for another application are deleted only when they hold exactly
+what the sealed file holds; otherwise they are kept and, when the app quits, moved to the app's data
+folder for that workspace.

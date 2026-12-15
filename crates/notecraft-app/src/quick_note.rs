@@ -123,6 +123,12 @@ impl NcApp {
                 Err(e) => return self.notify(e.to_string()),
             },
         };
+        if ws.pages.get(&id).is_some_and(|p| p.is_locked()) {
+            // nothing can be added to a locked page: the note stays in its window
+            self.quick_note = Some((text.to_string(), false));
+            self.notify(format!("{} {title}", tr(lang, "qn_locked")));
+            return;
+        }
         let stamp = jiff::Zoned::now().strftime("%Y-%m-%d %H:%M").to_string();
         if let Some(p) = ws.pages.get_mut(&id) {
             p.blocks.retain(|b| !(b.kind == BlockKind::Paragraph && b.text.is_empty()));

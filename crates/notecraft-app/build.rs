@@ -18,7 +18,13 @@ fn main() {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_else(|| "unknown".into());
-    println!("cargo:rustc-env=NOTECRAFT_COMMIT={commit}");
+    // "+" marks a build with changes that are not committed, so a test build is not taken for the release
+    let changed = std::process::Command::new("git")
+        .args(["status", "--porcelain", "--untracked-files=no"])
+        .output()
+        .is_ok_and(|o| o.status.success() && !o.stdout.is_empty());
+    let mark = if changed { "+" } else { "" };
+    println!("cargo:rustc-env=NOTECRAFT_COMMIT={commit}{mark}");
     // the commit shown in Settings, About must follow new commits: HEAD itself only names the branch, so
     // watch the branch file too (or packed-refs once git has packed it); a missing file would rebuild every time
     println!("cargo:rerun-if-changed=../../.git/HEAD");

@@ -72,6 +72,9 @@ impl Workspace {
                         let old = self.pages.get(id).ok_or_else(|| Error::NotFound(id.clone()))?;
                         blocks::adopt_ids(&old.blocks, &mut other.blocks);
                         other.path = old.path.clone();
+                        if old.meta.encrypted {
+                            self.keep_encrypted(&mut other)?;
+                        }
                         self.pages.insert(id.clone(), other);
                         self.force_save(doc)?;
                     }
@@ -106,6 +109,9 @@ impl Workspace {
                             other.meta.order = o.meta.order + 0.5;
                         }
                         other.path = None;
+                        if self.is_encrypted(id) {
+                            self.keep_encrypted(&mut other)?;
+                        }
                         let nid = other.meta.id.clone();
                         self.pages.insert(nid.clone(), other);
                         self.save_page(&nid)?;
@@ -145,7 +151,10 @@ impl Workspace {
     /// and record the conflict.
     pub(crate) fn divert_to_conflict_copy(&mut self, doc: &DocId, on_disk: &Path, mine: &str) -> Result<()> {
         let copy = sync::conflict_copy_path(on_disk);
-        atomic_write(&copy, mine.as_bytes())?;
+        match doc {
+            DocId::Database(_) => atomic_write(&copy, mine.as_bytes())?,
+            _ => self.write_text(&copy, mine)?,
+        }
         self.remember_stamp(&copy);
         let text = fs::read_to_string(on_disk)?;
         match doc {

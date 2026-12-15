@@ -138,6 +138,43 @@ impl Workspace {
         Ok(made.map(|i| i.id))
     }
 
+    /// Where a saved file goes back to. A page may have been renamed or moved since:
+    /// its version then replaces the file it lives in now. A name taken by another
+    /// page is never overwritten.
+    fn restore_target(&self, source: &Path, rel: &str) -> PathBuf {
+        let target = self.root.join(rel);
+        if !rel.starts_with(crate::workspace::PAGES_DIR) || !rel.ends_with(".md") {
+            return target;
+        }
+        let Some(id) = crate::backup::id_in_file(source) else { return target };
+        if let Some(path) = self.pages.get(&id).and_then(|p| p.path.clone()) {
+            return path;
+        }
+        if target.exists() && crate::backup::id_in_file(&target).as_ref() != Some(&id) {
+            let stem = target.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let parent = target.parent().unwrap_or(&self.root).to_path_buf();
+            return crate::fsutil::unique_path(&parent, &format!("{stem} (restored)"), ".md");
+        }
+        target
+    }
+
+    fn restore_file(&self, source: &Path, target: &Path) -> Result<()> {
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let document = target.extension().is_some_and(|e| e == "md")
+            && [crate::workspace::PAGES_DIR, crate::workspace::DBS_DIR]
+                .iter()
+                .any(|d| target.starts_with(self.root.join(d)));
+        if document {
+            // the version may date from a time when the file was at another depth
+            self.write_text(target, &crate::layout::from_disk(&fs::read_to_string(source)?))
+        } else {
+            fs::copy(source, target)?;
+            Ok(())
+        }
+    }
+
     /// Path of the file behind a document, relative to the workspace root.
     pub fn doc_relative_path(&self, doc: &DocId) -> Option<String> {
         let p = self.files_of(doc).into_iter().next()?;
@@ -153,13 +190,10 @@ impl Workspace {
         if !source.is_file() {
             return Err(Error::NotFound(format!("{id}/{rel}")));
         }
-        let target = self.root.join(rel);
+        let target = self.restore_target(&source, rel);
         let name = target.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         self.snapshot_files(std::slice::from_ref(&target), vec![name], &format!("before restoring {id}"))?;
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::copy(&source, &target)?;
+        self.restore_file(&source, &target)?;
         self.reload()
     }
 
@@ -185,18 +219,15 @@ impl Workspace {
         let dir = self.snapshot_dir().join(id);
         let bytes = fs::read(dir.join("manifest.json")).map_err(|_| Error::NotFound(format!("snapshot {id}")))?;
         let info: SnapshotInfo = serde_json::from_slice(&bytes)?;
-        let targets: Vec<PathBuf> = info.files.iter().map(|r| self.root.join(r)).collect();
+        let targets: Vec<PathBuf> =
+            info.files.iter().map(|r| self.restore_target(&dir.join("files").join(r), r)).collect();
         self.snapshot_files(&targets, info.items.clone(), &format!("before restoring {id}"))?;
         let mut n = 0;
-        for rel in &info.files {
+        for (rel, target) in info.files.iter().zip(&targets) {
             if rel.contains("..") {
                 continue;
             }
-            let target = self.root.join(rel);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(dir.join("files").join(rel), &target)?;
+            self.restore_file(&dir.join("files").join(rel), target)?;
             n += 1;
         }
         self.reload()?;

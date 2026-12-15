@@ -53,6 +53,9 @@ pub struct PageMeta {
     /// Out of the sidebar but not in the trash; the page and what is inside it stay intact.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
+    /// Lowercase words to find the page by (see [`crate::tags`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +85,8 @@ impl Page {
                 created: now.clone(),
                 updated: now,
                 parent,
+                // new pages use the whole width
+                full_width: true,
                 ..Default::default()
             },
             blocks: Vec::new(),
@@ -114,7 +119,8 @@ impl Page {
         if meta.encrypted {
             return Ok(Page { meta, blocks: Vec::new(), path: None, cipher: Some(body.to_string()), key: None });
         }
-        Ok(Page { meta, blocks: blocks::from_markdown(body), path: None, cipher: None, key: None })
+        let blocks = blocks::from_markdown(&crate::layout::from_disk(body));
+        Ok(Page { meta, blocks, path: None, cipher: None, key: None })
     }
 
     /// Render the page file text.
@@ -148,7 +154,7 @@ mod tests {
         p.blocks.push(Block::new(BlockKind::Heading(1), "Head"));
         p.blocks.push(Block::paragraph("Body with [[Other]]"));
         let text = p.render().unwrap();
-        assert!(text.starts_with("---\nformat: 1\nid: abc\n"));
+        assert!(text.starts_with(&format!("---\nformat: {}\nid: abc\n", crate::FORMAT_VERSION)));
         let back = Page::parse(&text, "x").unwrap();
         assert_eq!(back.meta, p.meta);
         assert_eq!(back.blocks.len(), 2);

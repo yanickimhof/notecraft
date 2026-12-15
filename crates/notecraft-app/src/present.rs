@@ -49,6 +49,9 @@ fn job(text: &str, size: f32, color: Color32, pal: &Palette, wrap: f32, bold: bo
         if let Some(c) = &s.color {
             f.color = pal.option_tokens(c).2;
         }
+        if let Some(fill) = s.mark.as_deref().and_then(|m| crate::theme::highlight(m, pal.dark)) {
+            f.background = fill;
+        }
         if s.mention.is_some() || s.link.is_some() {
             f.color = pal.mention;
         }
@@ -65,20 +68,37 @@ impl NcApp {
         // A page is presented the way it is published: the same rendering, opened full width in the
         // browser, where scrolling, zoom (Cmd +/-) and full screen come for free.
         if self.shot.is_none() {
+            let encrypted = |id: &str| self.ws.as_ref().is_some_and(|w| w.is_encrypted(id));
             if let notecraft_core::DocId::Page(id) = &doc {
+                if encrypted(id) {
+                    self.show_slides(ctx, &doc);
+                    return;
+                }
                 let id = id.clone();
                 self.pub_preview(&id);
                 return;
             }
         }
+        self.show_slides(ctx, &doc);
+    }
+
+    /// The presentation drawn by the app itself.
+    fn show_slides(&mut self, ctx: &egui::Context, doc: &notecraft_core::DocId) {
         let Some(ws) = &self.ws else { return };
-        let Some(blocks) = ws.blocks(&doc).cloned() else { return };
+        let Some(blocks) = ws.blocks(doc).cloned() else { return };
+        crate::sealed::prime(
+            ws,
+            blocks.iter().filter_map(|b| match &b.kind {
+                notecraft_core::blocks::BlockKind::Image { path } => Some(path.as_str()),
+                _ => None,
+            }),
+        );
         if blocks.is_empty() {
             self.notify(self.t("present_empty").to_string());
             return;
         }
         // the whole page is shown at once and scrolls; no cutting into slides
-        let title = ws.title(&doc);
+        let title = ws.title(doc);
         let slides: Vec<std::ops::Range<usize>> = std::iter::once(0..blocks.len()).collect();
         let fit = vec![1.0; slides.len()];
         self.present = Some(Present { blocks, slides, at: 0, fit, zoom: 1.0, title });
@@ -330,11 +350,10 @@ fn draw_block(
             ui.add_space(body * 0.4);
         }
         BlockKind::Image { path } => {
-            let abs = root.join(path);
-            if abs.is_file() {
+            if let Some((picture, dims)) = crate::sealed::picture(root, path) {
                 let w = if (10..100).contains(&b.width) { width * f32::from(b.width) / 100.0 } else { width };
-                let mut img = egui::Image::new(format!("file://{}", abs.display())).corner_radius(8.0);
-                if let Some((iw, ih)) = crate::editor::image_dims(&abs) {
+                let mut img = picture.corner_radius(8.0);
+                if let Some((iw, ih)) = dims {
                     let k = (w / iw as f32).min(640.0 * scale / ih as f32).min(1.0);
                     img = img.fit_to_exact_size(egui::vec2(iw as f32 * k, ih as f32 * k));
                 }

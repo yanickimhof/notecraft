@@ -4,9 +4,11 @@
 use crate::blocks::{self, Block, BlockKind};
 use crate::conflict::Conflict;
 use crate::database::{Database, PropKind, Property, Row, Schema};
+use crate::fsutil;
 use crate::fsutil::{atomic_write, rel_string, safe_file_name, slugify, unique_path};
 use crate::index::{Index, IndexDoc};
 use crate::inline;
+use crate::layout;
 use crate::page::Page;
 use crate::search::fuzzy_score_folded;
 use crate::sync::{self, FileStamp};
@@ -18,10 +20,17 @@ use std::path::{Path, PathBuf};
 mod assets;
 mod editing;
 mod loading;
+pub(crate) mod marker;
+mod upgrade;
 mod vault;
 use loading::*;
+pub use vault::VaultReport;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_layout;
+#[cfg(test)]
+mod tests_vault;
 
 /// Which document something refers to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -98,6 +107,12 @@ pub struct Workspace {
     pub conflicts: Vec<Conflict>,
     /// The vault passphrase while the session is unlocked (never written anywhere).
     vault_pass: Option<String>,
+    /// Keys derived from the passphrase this session, forgotten on lock.
+    vault_keys: std::sync::Mutex<Vec<crate::vault::VaultKey>>,
+    /// Set while many pages are encrypted at once.
+    deferred: Option<vault::PutOff>,
+    /// Pages whose attachment links changed while saving (see `take_relinked`).
+    relinked: Vec<String>,
 }
 
 pub const PAGES_DIR: &str = "pages";
@@ -146,10 +161,16 @@ impl Workspace {
     pub fn open_at(root: impl AsRef<Path>, index_file: impl AsRef<Path>) -> Result<Workspace> {
         let root = root.as_ref().to_path_buf();
         let index_file = index_file.as_ref().to_path_buf();
+        let mut warnings = Vec::new();
+        let data_dir = index_file.parent().map(Path::to_path_buf).unwrap_or_else(sync::index_base_dir);
+        // checked first: a workspace from a newer version is read as far as possible and never touched
+        match marker::newer(&root) {
+            Some(format) => warnings.push(loading::newer_format_warning(&root, format)),
+            None => upgrade::upgrade_if_needed(&root, &data_dir, &mut warnings),
+        }
         for d in [PAGES_DIR, DBS_DIR, ASSETS_DIR] {
             fs::create_dir_all(root.join(d))?;
         }
-        let mut warnings = Vec::new();
         let mut conflicts = Vec::new();
         let t0 = std::time::Instant::now();
         let pages = load_pages(&root.join(PAGES_DIR), &mut warnings, &mut conflicts);
@@ -158,6 +179,13 @@ impl Workspace {
         let mut dbs = load_databases(&root.join(DBS_DIR), &mut warnings, &mut conflicts);
         crate::formula::recompute(&mut dbs);
         profile("load databases", t0);
+        let current =
+            !warnings.iter().any(|w| w.starts_with(crate::UPGRADE_FAILED) || w.starts_with(crate::NEWER_FORMAT));
+        if current {
+            if let Err(e) = marker::write(&root) {
+                warnings.push(format!("format marker: {e}"));
+            }
+        }
         let waiting = sync::pending_downloads(&root);
         if waiting > 0 {
             warnings.push(format!("{waiting} file(s) are not downloaded yet (iCloud Drive)"));
@@ -189,6 +217,9 @@ impl Workspace {
             index_file,
             conflicts,
             vault_pass: None,
+            vault_keys: Default::default(),
+            deferred: None,
+            relinked: Vec::new(),
         };
         let t0 = std::time::Instant::now();
         ws.stamps = sync::scan_stamps(&ws.root);
@@ -263,7 +294,11 @@ impl Workspace {
     /// Blocks that did not change keep their in-memory ids, so the editor keeps
     /// its focus and caret in an untouched block.
     pub fn reload(&mut self) -> Result<()> {
-        let mut warnings = Vec::new();
+        let mut warnings: Vec<String> =
+            self.warnings.iter().filter(|w| w.starts_with(crate::UPGRADE_FAILED)).cloned().collect();
+        if let Some(format) = marker::newer(&self.root) {
+            warnings.push(loading::newer_format_warning(&self.root, format));
+        }
         let mut conflicts = Vec::new();
         let mut pages = load_pages(&self.root.join(PAGES_DIR), &mut warnings, &mut conflicts);
         let mut dbs = load_databases(&self.root.join(DBS_DIR), &mut warnings, &mut conflicts);
@@ -275,7 +310,7 @@ impl Workspace {
             if let (true, Some(cipher)) = (p.meta.encrypted, p.cipher.clone()) {
                 let opened = match self.pages.get(id).and_then(|o| o.key.as_ref()) {
                     Some(k) => crate::vault::open_with(k, &cipher).map(|t| (t, k.clone())).ok(),
-                    None => self.vault_pass.as_deref().and_then(|pw| crate::vault::open(pw, &cipher).ok()),
+                    None => self.vault_pass.as_deref().and_then(|pw| self.open_cached(pw, &cipher).ok()),
                 };
                 if let Some((text, key)) = opened {
                     p.blocks = blocks::from_markdown(&text);
@@ -597,8 +632,120 @@ impl Workspace {
 
     // ---------------------------------------------------------------- saving
 
+    /// The folder a page belongs in: the one named like its parent's file.
+    fn page_dir(&self, p: &Page) -> PathBuf {
+        p.meta
+            .parent
+            .as_deref()
+            .filter(|id| *id != p.meta.id)
+            .and_then(|id| self.pages.get(id))
+            .and_then(|parent| parent.path.as_deref())
+            .map(|path| path.with_extension(""))
+            .unwrap_or_else(|| self.root.join(PAGES_DIR))
+    }
+
+    /// Where the file of a page goes: named after its title, with a number only
+    /// when another file or folder already has that name.
     fn page_path(&self, p: &Page) -> PathBuf {
-        self.root.join(PAGES_DIR).join(format!("{}-{}.md", slugify(&p.meta.title), p.meta.id))
+        let dir = self.page_dir(p);
+        let stem = layout::file_stem(&p.meta.title);
+        let current = p.path.as_deref();
+        // keep a name that still fits, so that saving never renames for nothing
+        if let Some(c) = current.filter(|c| c.parent() == Some(dir.as_path())) {
+            let name = c.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            if name == stem || (layout::is_numbered(&name, &stem) && dir.join(format!("{stem}.md")).exists()) {
+                return c.to_path_buf();
+            }
+        }
+        let mine = |other: &Path, folder: bool| {
+            current.is_some_and(|c| {
+                let c = if folder { c.with_extension("") } else { c.to_path_buf() };
+                fsutil::same_file(&c, other)
+            })
+        };
+        let mut n = 1;
+        loop {
+            let name = if n == 1 { stem.clone() } else { format!("{stem} {n}") };
+            let file = dir.join(format!("{name}.md"));
+            let folder = dir.join(&name);
+            if (!file.exists() || mine(&file, false)) && (!folder.exists() || mine(&folder, true)) {
+                return file;
+            }
+            n += 1;
+        }
+    }
+
+    /// Number of folders between the workspace root and a file.
+    pub(crate) fn depth_of(&self, path: &Path) -> usize {
+        rel_string(&self.root, path).matches('/').count()
+    }
+
+    /// Write a document, with its attachment links made relative to the file.
+    pub(crate) fn write_text(&self, target: &Path, text: &str) -> Result<()> {
+        atomic_write(target, layout::to_disk(text, self.depth_of(target)).as_bytes())?;
+        Ok(())
+    }
+
+    /// Move a page file, and with it the folder of the pages inside it.
+    fn move_page_files(&mut self, old: &Path, new: &Path) -> Result<()> {
+        if let Some(dir) = new.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::rename(old, new)?;
+        let (from, to) = (old.with_extension(""), new.with_extension(""));
+        if from != to && from.is_dir() {
+            if let Err(e) = fs::rename(&from, &to) {
+                fs::rename(new, old)?;
+                return Err(e.into());
+            }
+            let moved = |path: &Path| path.strip_prefix(&from).ok().map(|rel| to.join(rel));
+            for p in self.pages.values_mut() {
+                if let Some(path) = p.path.as_deref().and_then(moved) {
+                    p.path = Some(path);
+                }
+            }
+            for c in &mut self.conflicts {
+                if let Some(path) = moved(&c.original) {
+                    c.original = path;
+                }
+                if let Some(path) = moved(&c.copy) {
+                    c.copy = path;
+                }
+            }
+            self.stamps = self.stamps.drain().map(|(k, v)| (moved(&k).unwrap_or(k), v)).collect();
+            self.written = self.written.drain().map(|(k, v)| (moved(&k).unwrap_or(k), v)).collect();
+            // another depth: the attachment links of the files inside change with it
+            if self.depth_of(old) != self.depth_of(new) {
+                for file in md_tree(&to) {
+                    let text = fs::read_to_string(&file)?;
+                    let relinked = layout::to_disk(&layout::from_disk(&text), self.depth_of(&file));
+                    if relinked != text {
+                        atomic_write(&file, relinked.as_bytes())?;
+                        self.note_written(&file);
+                    }
+                }
+            }
+        }
+        self.stamps.remove(old);
+        self.written.remove(old);
+        self.prune_folders(old.parent());
+        Ok(())
+    }
+
+    /// Remove folders under `pages/` that hold nothing any more.
+    fn prune_folders(&self, dir: Option<&Path>) {
+        let top = self.root.join(PAGES_DIR);
+        let mut dir = dir.map(Path::to_path_buf);
+        while let Some(d) = dir.filter(|d| d.starts_with(&top) && *d != top) {
+            let only_finder_file = fs::read_dir(&d).is_ok_and(|rd| rd.flatten().all(|e| e.file_name() == ".DS_Store"));
+            if only_finder_file {
+                let _ = fs::remove_file(d.join(".DS_Store"));
+            }
+            if fs::remove_dir(&d).is_err() {
+                break;
+            }
+            dir = d.parent().map(Path::to_path_buf);
+        }
     }
 
     fn db_dir(&self, s: &Schema) -> PathBuf {
@@ -624,34 +771,32 @@ impl Workspace {
     }
 
     pub(crate) fn write_page(&mut self, id: &str, force: bool) -> Result<()> {
+        // a locked page is written back from its cipher text: new blocks would be silently lost
+        if let Some(p) = self.pages.get_mut(id).filter(|p| p.is_locked() && holds_text(&p.blocks)) {
+            p.blocks.clear();
+            return Err(Error::Invalid("unlock the encrypted page first".into()));
+        }
+        // an open encrypted page never keeps a plain attachment
+        let plain = self.seal_attachments(id)?;
         let (target, current, text) = {
             let p = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?;
             (self.page_path(p), p.path.clone(), p.render()?)
         };
         if !force {
-            let clash = self.changed_underneath(current.as_deref()).or_else(|| {
-                (current.as_ref() != Some(&target) && target.exists() && self.recorded_stamp(&target).is_none())
-                    .then(|| target.clone())
-            });
-            if let Some(on_disk) = clash {
+            if let Some(on_disk) = self.changed_underneath(current.as_deref()) {
+                let text = self.conflict_text(id, &on_disk).unwrap_or(text);
                 return self.divert_to_conflict_copy(&DocId::Page(id.into()), &on_disk, &text);
             }
         }
-        let p = self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
-        atomic_write(&target, text.as_bytes())?;
-        let mut removed = None;
-        if let Some(old) = &p.path {
-            if old != &target && old.exists() {
-                let _ = fs::remove_file(old);
-                removed = Some(old.clone());
-            }
+        if let Some(old) = current.filter(|old| old != &target && old.exists()) {
+            self.move_page_files(&old, &target)?;
         }
-        p.path = Some(target.clone());
-        if let Some(old) = removed {
-            self.stamps.remove(&old);
-        }
+        self.write_text(&target, &text)?;
+        self.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?.path = Some(target.clone());
         self.note_written(&target);
         self.reindex_doc(&DocId::Page(id.into()));
+        // only now that the page points at the encrypted files
+        self.drop_plain_originals(&plain, id);
         Ok(())
     }
 
@@ -724,9 +869,9 @@ impl Workspace {
                 return self.divert_to_conflict_copy(&DocId::Row(db.into(), row.into()), &on_disk, &text);
             }
         }
+        self.write_text(&target, &text)?;
         let d = self.dbs.get_mut(db).ok_or_else(|| Error::NotFound(db.into()))?;
         let r = d.rows.get_mut(row).ok_or_else(|| Error::NotFound(row.into()))?;
-        atomic_write(&target, text.as_bytes())?;
         let mut removed = None;
         if let Some(old) = &r.path {
             if old != &target && old.exists() {
@@ -750,8 +895,9 @@ impl Workspace {
         let dir = d.dir.clone();
         let r = d.templates.get_mut(tpl).ok_or_else(|| Error::NotFound(tpl.into()))?;
         let target = dir.join("templates").join(format!("{}.md", r.meta.id));
-        atomic_write(&target, r.render()?.as_bytes())?;
+        let text = r.render()?;
         r.path = Some(target.clone());
+        self.write_text(&target, &text)?;
         self.note_written(&target);
         Ok(())
     }
@@ -847,7 +993,9 @@ impl Workspace {
                 DocId::Page(id) => {
                     if let Some(p) = self.pages.remove(id) {
                         if let Some(path) = p.path {
-                            let _ = fs::remove_file(path);
+                            let _ = fs::remove_file(&path);
+                            self.prune_folders(Some(&path.with_extension("")));
+                            self.prune_folders(path.parent());
                         }
                     }
                 }
@@ -888,6 +1036,7 @@ impl Workspace {
     // -------------------------------------------------------------- databases
 
     pub fn create_database(&mut self, parent: Option<&str>, title: &str) -> Result<String> {
+        self.refuse_database_inside(parent)?;
         self.ensure_parent_unlocked(parent)?;
         let id = crate::ids::new_id();
         let mut schema = Database::new_schema(id.clone(), title, parent.map(String::from));
@@ -1265,4 +1414,8 @@ impl PageMetaMerge {
     fn take(theirs: crate::page::PageMeta, my_title: &str) -> crate::page::PageMeta {
         crate::page::PageMeta { title: my_title.to_string(), ..theirs }
     }
+}
+
+fn holds_text(blocks: &[Block]) -> bool {
+    blocks.iter().any(|b| b.kind != crate::blocks::BlockKind::Paragraph || !b.text.is_empty())
 }

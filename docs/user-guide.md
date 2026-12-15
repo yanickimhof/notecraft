@@ -98,10 +98,22 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 - **Voice detection** (Settings, Meetings): a 1 MB download. Whisper then ignores silence and noise, which removes most invented sentences. It can be switched off.
 - By default NoteCraft records both your microphone and what the Mac plays (the call). macOS asks once for the system audio; the answer is remembered.
 - **Names heard** under the speakers: when someone introduces themselves or is called by name, the name is suggested for that speaker; click it to rename them everywhere.
-- Click a speaker under the card to type the real name. Giving two speakers the same name merges them.
+- When a voice that is not named yet speaks, the card asks who it is and offers the people expected. Click a speaker under the card to type the real name. Giving two speakers the same name merges them.
+
+**The meeting card**
+- One **Record** button. Beside it, choose how the meeting is held: **Automatic**, **Call** (video call with a headset), **Room**, or **Hybrid** (people in the room and on a call). Automatic finds out by itself; pick one if it is wrong. You can change it while recording.
+- While recording there is one bubble per person, lit while they speak. Click a bubble to name the voice: the name is applied to the whole transcript and the notes. Names are offered from what people say and from the participants listed.
+- **Participants**: write a line `Participants: Julie, Marc` above the card, or drop a screenshot of the call window or the invitation on the dashed area of the card (or click it to choose a file). The names are read on this Mac, in the background, and nothing is sent. A new screenshot replaces the list. Click a name to rename or remove it, or use **+** to type one. Your own bubble lights up as soon as you speak.
+- **Voice book** (on by default, Settings on the card): voices you named are remembered on this Mac, as numbers only, never as audio, and recognised in later meetings. Forget one person, or erase them all, in Settings, Meetings.
+- A line under the card says whether the notes are written on this Mac or by a cloud engine. Audio, voices and names always stay on this Mac.
+- **Settings** on the card: language, microphone, the voice book, and writing the notes when you stop.
 
 **Settings, Meetings**
 - **Vocabulary**: names and jargon, so they are spelled right.
+- **Structured notes** (on by default): the notes are written in one fixed layout (TL;DR, decisions, actions, summary, open points, flow of the meeting) after a second reading of the whole meeting. Duplicates are merged, what was settled during the meeting is dropped, each action goes to the person who committed to it, and times are checked against the transcript. Switch it off to follow your template as before.
+- **Show times in the notes** (off by default), **No names in the notes** (on by default; only the owner of an action is named).
+- **Glossary of the notes**: one term per line, or `misheard = right` to fix a recognition error. Terms that may be misheard are listed in a note at the top of the notes and never serve as the basis of a decision or an action.
+- **Who is who**: one per line, for example `Speaker 1 = Antoine`. Without it, a name called just before a numbered voice answers is proposed as "Speaker 1 ≈ Antoine (to confirm)".
 - **Model**: Base, Small or Large v3 Turbo (Whisper), or the full precision Large v3 Turbo and Large v3 for the most faithful transcripts (1.6 and 3.1 GB, 16 GB of memory or more).
 - **Parakeet** (optional, about 670 MB): much faster, 25 languages; once downloaded it is used for French and English, and your vocabulary is put right after it. Compare it with Whisper on a real meeting with **Diagnostic**, **Transcribe again**.
 
@@ -115,7 +127,13 @@ For calls, wear headphones when recording both sources. Only the transcript text
 
 ## Safety and privacy
 
-- **Private pages**: encrypted with your passphrase. A lost passphrase cannot be recovered.
+- **Private pages**: text, images and attached files are encrypted with your passphrase (••• menu, Protect), with their sub-pages if you wish. Titles and tags stay readable. They lock after 10 minutes without activity. A lost passphrase cannot be recovered.
+  - A page created in, or moved into, an encrypted page is encrypted too. While the pages are locked, nothing can be added there.
+  - An export made while the pages are unlocked is readable. Git history of the folder, if any, keeps earlier plain text.
+  - Opening an encrypted file makes a temporary plain copy. What you save in the other application is encrypted again when you come back to the app. An unchanged copy is removed when the pages lock. Close the document before locking or quitting.
+  - A change that could not be encrypted is never thrown away: the plain file is kept on this computer, outside your notes, and the app tells you where.
+  - A file also used by a page that is not encrypted keeps a readable copy there; you are told before.
+  - Database rows cannot be encrypted, so a database cannot be created in or moved into an encrypted page. Copies made earlier by Time Machine or a sync service are not changed.
 - **Read-only lock** against accidental changes.
 - **Automatic backups** and a **version history** for each page, kept outside your notes folder.
 - **No account, no telemetry.** The app checks GitHub once per launch for a new version (can be switched off in Settings, About).

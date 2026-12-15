@@ -15,7 +15,8 @@ type BackupResult = Result<Option<SnapshotInfo>, String>;
 /// The version history window of one page.
 pub struct HistoryView {
     doc: DocId,
-    rel: String,
+    /// The path of the file in each version (a page may have moved since).
+    rels: Vec<String>,
     versions: Vec<SnapshotInfo>,
     selected: usize,
     preview: String,
@@ -210,16 +211,21 @@ impl NcApp {
     pub fn open_history(&mut self, doc: &DocId) {
         let Some(ws) = &self.ws else { return };
         let Some(rel) = ws.doc_relative_path(doc) else { return };
-        let versions = backup::versions_of(&ws.snapshot_dir(), &rel);
+        let page = match doc {
+            DocId::Page(id) => Some(id.as_str()),
+            _ => None,
+        };
+        let (versions, rels): (Vec<_>, Vec<_>) =
+            backup::versions_of_doc(&ws.snapshot_dir(), &rel, page).into_iter().unzip();
         let mut view =
-            HistoryView { doc: doc.clone(), rel, versions, selected: 0, preview: String::new(), confirm: false };
+            HistoryView { doc: doc.clone(), rels, versions, selected: 0, preview: String::new(), confirm: false };
         view.preview = self.history_preview(&view);
         self.backup.history = Some(view);
     }
 
     fn history_preview(&self, view: &HistoryView) -> String {
         let (Some(ws), Some(v)) = (&self.ws, view.versions.get(view.selected)) else { return String::new() };
-        let text = backup::version_text(&ws.snapshot_dir(), &v.id, &view.rel).unwrap_or_default();
+        let text = backup::version_text(&ws.snapshot_dir(), &v.id, &view.rels[view.selected]).unwrap_or_default();
         // skip the front matter
         let body = match text.strip_prefix("---\n").and_then(|t| t.split_once("\n---\n")) {
             Some((_, rest)) => rest.to_string(),
@@ -308,7 +314,7 @@ impl NcApp {
         }
         if let Some(id) = restore {
             if let Some(ws) = self.ws.as_mut() {
-                match ws.restore_snapshot_file(&id, &view.rel) {
+                match ws.restore_snapshot_file(&id, &view.rels[view.selected]) {
                     Ok(()) => {
                         self.base = None;
                         self.validate_current();

@@ -739,7 +739,13 @@ fn write_plan(ws: &Workspace, plan: &Plan, dest: &Path) -> Result<Vec<PathBuf>> 
     let mut written = Vec::new();
     let mut assets = Vec::new();
     for (doc, rel) in &plan.paths {
-        let text = export_text(ws, doc, rel, plan, &mut assets);
+        let from = assets.len();
+        let mut text = export_text(ws, doc, rel, plan, &mut assets);
+        for a in &assets[from..] {
+            if let Some(plain) = a.strip_suffix(crate::vault::FILE_SUFFIX) {
+                text = text.replace(a.as_str(), plain);
+            }
+        }
         let path = dest.join(rel);
         atomic_write(&path, text.as_bytes())?;
         if let DocId::Database(db) = doc {
@@ -760,11 +766,16 @@ fn write_plan(ws: &Workspace, plan: &Plan, dest: &Path) -> Result<Vec<PathBuf>> 
         let src = ws.asset_path(&a);
         let inside = src.canonicalize().map(|c| c.starts_with(&root)).unwrap_or(false);
         if inside && src.is_file() {
-            let target = dest.join(&a);
+            let plain = a.strip_suffix(crate::vault::FILE_SUFFIX);
+            let target = dest.join(plain.unwrap_or(&a));
             if let Some(p) = target.parent() {
                 fs::create_dir_all(p)?;
             }
-            fs::copy(&src, &target)?;
+            if plain.is_some() {
+                atomic_write(&target, &ws.read_asset(&a)?)?;
+            } else {
+                fs::copy(&src, &target)?;
+            }
         }
     }
     Ok(written)
@@ -935,7 +946,7 @@ fn export_blocks(ws: &Workspace, doc: &DocId, subpages: bool) -> Result<Vec<Bloc
     if subpages {
         add_subpages(ws, doc.id(), 1, &mut done, &mut out)?;
     }
-    Ok(out)
+    Ok(plain_names(out))
 }
 
 /// Export one page as HTML, Word or PDF into `dest` (a folder). Returns the file written.
@@ -948,7 +959,7 @@ pub fn export_page_as(
 ) -> Result<PathBuf> {
     let blocks = export_blocks(ws, doc, subpages)?;
     let title = ws.title(doc);
-    let read = |rel: &str| std::fs::read(ws.asset_path(rel)).ok();
+    let read = |rel: &str| ws.read_asset(rel).ok();
     let bytes = crate::render::render(format, &title, &blocks, &read);
     let name: String = title.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '-' } else { c }).collect();
     let name = if name.trim().is_empty() { "Untitled".to_string() } else { name.trim().to_string() };
@@ -958,12 +969,25 @@ pub fn export_page_as(
     Ok(path)
 }
 
+/// Name encrypted attachments by their plain form, so that exports recognise their type
+/// (`Workspace::read_asset` finds and decrypts them).
+fn plain_names(mut blocks: Vec<Block>) -> Vec<Block> {
+    for b in &mut blocks {
+        if let BlockKind::Image { path } | BlockKind::File { path } = &mut b.kind {
+            if let Some(plain) = path.strip_suffix(crate::vault::FILE_SUFFIX) {
+                *path = plain.to_string();
+            }
+        }
+    }
+    blocks
+}
+
 /// Write the page as an unsent email (`.eml`) into `dest`, ready for the system's mail application.
 pub fn email_draft(ws: &Workspace, doc: &DocId, dest: &Path) -> Result<PathBuf> {
-    let blocks = ws.blocks(doc).ok_or_else(|| crate::Error::NotFound("page".into()))?;
+    let blocks = plain_names(ws.blocks(doc).ok_or_else(|| crate::Error::NotFound("page".into()))?.clone());
     let title = ws.title(doc);
-    let read = |rel: &str| std::fs::read(ws.asset_path(rel)).ok();
-    let eml = crate::render::to_eml(&title, blocks, &read);
+    let read = |rel: &str| ws.read_asset(rel).ok();
+    let eml = crate::render::to_eml(&title, &blocks, &read);
     let name: String = title.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '-' } else { c }).collect();
     let name = if name.trim().is_empty() { "Untitled".to_string() } else { name.trim().to_string() };
     std::fs::create_dir_all(dest)?;
@@ -975,7 +999,7 @@ pub fn email_draft(ws: &Workspace, doc: &DocId, dest: &Path) -> Result<PathBuf> 
 /// What an email needs from a page: its subject, the formatted HTML body and the plain-text version.
 pub fn email_parts(ws: &Workspace, doc: &DocId, subpages: bool) -> Result<(String, String, String)> {
     let blocks = export_blocks(ws, doc, subpages)?;
-    let read = |rel: &str| std::fs::read(ws.asset_path(rel)).ok();
+    let read = |rel: &str| ws.read_asset(rel).ok();
     let subject: String = ws.title(doc).chars().filter(|c| !c.is_control()).collect();
     Ok((subject, crate::render::email_html(&blocks, &read), crate::render::plain_text(&blocks)))
 }

@@ -88,7 +88,7 @@ impl Index {
     }
 
     fn prepare(&self) -> Result<()> {
-        self.conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        self.conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;")?;
         let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
         if version != SCHEMA_VERSION {
             self.conn
@@ -123,6 +123,14 @@ impl Index {
             Some(v) => self.conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)", params![key, v]),
             None => self.conn.execute("DELETE FROM meta WHERE key = ?1", params![key]),
         };
+    }
+
+    /// Leave no trace of text that has been taken out of the index: deleted rows stay readable in
+    /// the file and its log until the full-text segments are merged and the file is rewritten.
+    pub fn scrub(&mut self) -> Result<()> {
+        self.conn.execute_batch("INSERT INTO fts(fts) VALUES('optimize'); VACUUM;")?;
+        self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
     }
 
     /// Replace the whole index with these documents.

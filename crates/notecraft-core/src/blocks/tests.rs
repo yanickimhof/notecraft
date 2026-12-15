@@ -446,3 +446,39 @@ mod callout_children_tests {
         assert_eq!(again[0].color, "bg-orange");
     }
 }
+
+#[test]
+fn pictures_get_their_own_line() {
+    let b = parse_markdown("- ![](a.png)\n- Step ![one](<my pic.png>) done\n1. ![](c.png)\n- [x] ![](d.png)\n");
+    let got: Vec<(bool, u8, &str)> =
+        b.iter().map(|x| (matches!(x.kind, BlockKind::Image { .. }), x.depth, x.text.as_str())).collect();
+    assert_eq!(
+        got,
+        vec![
+            (true, 0, ""),
+            (false, 0, "Step"),
+            (true, 1, "one"),
+            (false, 1, "done"),
+            (true, 1, ""),
+            (false, 0, ""),
+            (true, 1, ""),
+        ]
+    );
+    assert_eq!(parse_markdown(&to_markdown(&b)).len(), b.len());
+}
+
+#[test]
+fn pictures_in_code_stay_and_linked_pictures_keep_their_link() {
+    let b = parse_markdown("Write `![](a.png)` to show it");
+    assert_eq!(b.len(), 1);
+    let b = parse_markdown("[![](a.png)](https://example.org/x_(y))");
+    assert!(matches!(b[0].kind, BlockKind::Image { .. }));
+    assert_eq!(b[1].text, "[https://example.org/x_(y)](https://example.org/x_(y))");
+}
+
+#[test]
+fn full_width_and_centre_are_remembered() {
+    let b = parse_markdown("![](a.png)<!--w:100:c-->");
+    assert_eq!((b[0].width, b[0].align), (100, 3));
+    assert!(to_markdown(&b).contains("<!--w:100:c-->"));
+}

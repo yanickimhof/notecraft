@@ -167,6 +167,16 @@ impl NcApp {
                 (m.tag.clone(), sub)
             })
             .collect();
+        // the note of each model, to help choose the best one for this Mac
+        let french = matches!(lang, crate::i18n::Lang::Fr);
+        let notes: Vec<(String, String)> = self
+            .semantic
+            .catalog
+            .chat_for(u32::MAX)
+            .into_iter()
+            .filter(|m| !m.note(french).is_empty())
+            .map(|m| (m.tag.clone(), m.note(french).to_string()))
+            .collect();
         let mut delete_model: Option<String> = None;
         let list = local && can_pick;
         if list {
@@ -198,6 +208,11 @@ impl NcApp {
                     }
                     None if *installed => tr(lang, "chat_installed").to_string(),
                     None => size.clone(),
+                };
+                let sub = match notes.iter().find(|(t, _)| tag.starts_with(t.as_str())) {
+                    Some((_, n)) if !sub.is_empty() => format!("{sub} \u{b7} {n}"),
+                    Some((_, n)) => n.clone(),
+                    None => sub,
                 };
                 if let Some(now) = model_row(ui, &pal, tag, &sub, None, tr(lang, "chat_model_tip"), on) {
                     request = Some((tag.clone(), now, *installed));
@@ -576,6 +591,27 @@ impl NcApp {
             ui.label(RichText::new(tr(lang, "mcp_apps").to_uppercase()).size(11.0).color(pal.text_faint));
         });
         ui.add_space(2.0);
+        let mut fix = None;
+        for (i, stale) in self.mcp_stale.iter().enumerate() {
+            let found = match &stale.found {
+                Some(v) => format!("{} {v}", tr(lang, "mcp_stale_runs")),
+                None => tr(lang, "mcp_stale_gone").to_string(),
+            };
+            let title = format!("⚠ {} · {found}", stale.registration.client.label());
+            srow(ui, &pal, &title, tr(lang, "mcp_stale_hint"), None, |ui| {
+                if text_link(ui, &pal, tr(lang, "mcp_stale_update")).clicked() {
+                    fix = Some(i);
+                }
+            });
+        }
+        if let Some(stale) = fix.and_then(|i| self.mcp_stale.get(i)) {
+            match mcp_setup::update(&stale.registration, &bin_s) {
+                Ok(()) => self.notify(tr(lang, "mcp_desktop_done")),
+                Err(e) => self.notify(e),
+            }
+            let ctx = ui.ctx().clone();
+            self.check_mcp(&ctx);
+        }
         let (mut add, mut remove) = (false, false);
         let desktop_sub = match state {
             DesktopState::Connected | DesktopState::Different => tr(lang, "mcp_desktop_connected"),

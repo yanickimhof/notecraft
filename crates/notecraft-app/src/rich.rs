@@ -11,6 +11,7 @@ use notecraft_core::{blocks, inline};
 pub enum Format {
     Style(inline::StyleKind),
     Color(Option<&'static str>),
+    Highlight(Option<&'static str>),
     Fill(Option<&'static str>),
 }
 
@@ -47,6 +48,7 @@ pub fn apply(text: &str, range: Option<(usize, usize)>, f: Format) -> (String, O
     let (t, sel) = match f {
         Format::Style(kind) => inline::toggle_style(body, sel, kind),
         Format::Color(name) => inline::set_color(body, sel, name),
+        Format::Highlight(name) => inline::set_highlight(body, sel, name),
         Format::Fill(_) => unreachable!("handled above"),
     };
     (inline::set_fill(&t, fill), Some(sel))
@@ -228,6 +230,7 @@ pub enum BarMenu {
     #[default]
     Closed,
     Text,
+    Highlight,
     Fill,
 }
 
@@ -286,6 +289,9 @@ pub fn format_bar(
                     {
                         *menu = toggle(BarMenu::Text);
                     }
+                    if ui.button(highlight_label(pal)).on_hover_text(tr(lang, "fmt_highlight")).clicked() {
+                        *menu = toggle(BarMenu::Highlight);
+                    }
                     if options.fill && ui.button("▨").on_hover_text(tr(lang, "table_fill")).clicked() {
                         *menu = toggle(BarMenu::Fill);
                     }
@@ -301,13 +307,51 @@ pub fn format_bar(
                 });
             });
         });
-    if matches!(action, Some(BarAction::Format(Format::Color(_) | Format::Fill(_)))) {
+    if matches!(action, Some(BarAction::Format(Format::Color(_) | Format::Highlight(_) | Format::Fill(_)))) {
         *menu = BarMenu::Closed;
     }
     (area.response.rect, action)
 }
 
+/// The "A" on a highlight fill that opens the highlight colours.
+pub fn highlight_label(pal: &Palette) -> RichText {
+    let text = RichText::new(" A ").color(pal.text);
+    match crate::theme::highlight("green", pal.dark) {
+        Some(fill) => text.background_color(fill),
+        None => text,
+    }
+}
+
+/// One row of highlight colours, "×" first. `Some(None)` removes the highlight.
+pub fn highlight_swatches(ui: &mut Ui, pal: &Palette, lang: Lang) -> Option<Option<&'static str>> {
+    let mut pick = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if ui.button("×").on_hover_text(tr(lang, "highlight_none")).clicked() {
+            pick = Some(None);
+        }
+        for (name, _, _) in inline::HIGHLIGHTS {
+            let Some(fill) = crate::theme::highlight(name, pal.dark) else { continue };
+            let (rect, r) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+            let r = r.on_hover_text(tr(lang, &format!("color_{name}")));
+            crate::widgets::a11y(&r, tr(lang, &format!("color_{name}")));
+            ui.painter().circle_filled(rect.center(), if r.hovered() { 9.0 } else { 7.5 }, fill);
+            ui.painter().circle_stroke(rect.center(), 7.5, egui::Stroke::new(1.0, pal.text_faint));
+            if r.clicked() {
+                pick = Some(Some(name));
+            }
+        }
+    });
+    pick
+}
+
 fn swatches(ui: &mut Ui, menu: BarMenu, action: &mut Option<BarAction>, pal: &Palette, lang: Lang) {
+    if menu == BarMenu::Highlight {
+        if let Some(name) = highlight_swatches(ui, pal, lang) {
+            *action = Some(BarAction::Format(Format::Highlight(name)));
+        }
+        return;
+    }
     let pick = |name| BarAction::Format(if menu == BarMenu::Text { Format::Color(name) } else { Format::Fill(name) });
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;

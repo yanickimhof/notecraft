@@ -226,6 +226,10 @@ pub struct NcApp {
         >,
     >,
     pub last_reminder_check: Instant,
+    /// Assistants connected to another version of the server than this app's.
+    pub mcp_stale: Vec<crate::mcp_setup::Stale>,
+    pub mcp_check: Option<std::sync::mpsc::Receiver<Vec<crate::mcp_setup::Stale>>>,
+    pub mcp_checked: bool,
     pub active_tab: usize,
     pub editor: EditorState,
     pub dbui: DbUi,
@@ -246,9 +250,17 @@ pub struct NcApp {
     pub settings_fresh: bool,
     pub settings_seen_tab: u8,
     pub trash_open: bool,
+    /// The page of a tag is shown in place of the open page.
+    pub tag_view: Option<crate::tags_ui::TagView>,
     #[allow(dead_code)]
     pub settings_tab: crate::settings::Tab,
     pub vault: crate::vault_ui::VaultUi,
+    /// Plain copies made to open encrypted files.
+    pub open_copies: crate::sealed::OpenCopies,
+    /// Last time the person did something, for the automatic lock of encrypted pages.
+    pub last_input: std::time::SystemTime,
+    /// The window, to forget decrypted pictures when the vault locks.
+    pub egui_ctx: Option<egui::Context>,
     pub backup: crate::backups::BackupUi,
     pub backup_started: Instant,
     pub show_backlinks: bool,
@@ -296,6 +308,7 @@ impl NcApp {
         // zoom follows our own rules (below), not egui's built-in steps
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        crate::sealed::OpenCopies::remove_stale();
         let mut prefs: Prefs = if args.screenshot.is_some() {
             Prefs::default()
         } else {
@@ -338,9 +351,13 @@ impl NcApp {
             reminder_edit: None,
             reminders_open: false,
             graph_open: false,
+            tag_view: None,
             graph: None,
             importing: None,
             last_reminder_check: Instant::now() - std::time::Duration::from_secs(60),
+            mcp_stale: Vec::new(),
+            mcp_check: None,
+            mcp_checked: false,
             active_tab: 0,
             forward: Vec::new(),
             editor: EditorState::default(),
@@ -359,6 +376,9 @@ impl NcApp {
             trash_open: false,
             settings_tab: Default::default(),
             vault: Default::default(),
+            open_copies: Default::default(),
+            last_input: std::time::SystemTime::now(),
+            egui_ctx: None,
             backup: Default::default(),
             backup_started: Instant::now(),
             show_backlinks: false,
@@ -466,6 +486,31 @@ impl NcApp {
         self.toast = Some((msg.into(), Instant::now()));
     }
 
+    /// Ask the registered MCP servers for their version, off the interface thread.
+    pub fn check_mcp(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::mcp_setup::outdated(notecraft_core::version()));
+            ctx.request_repaint();
+        });
+        self.mcp_check = Some(rx);
+        self.mcp_checked = true;
+    }
+
+    fn poll_mcp_check(&mut self, ctx: &egui::Context) {
+        if !self.mcp_checked && self.shot.is_none() {
+            self.check_mcp(ctx);
+        }
+        let Some(stale) = self.mcp_check.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
+        self.mcp_check = None;
+        if !stale.is_empty() {
+            let msg = self.t("mcp_stale_notice").to_string();
+            self.notify(msg);
+        }
+        self.mcp_stale = stale;
+    }
+
     // ------------------------------------------------------------- workspace
 
     pub fn open_workspace(&mut self, path: &Path, with_sample: bool) {
@@ -475,6 +520,8 @@ impl NcApp {
             return;
         }
         self.flush_save();
+        self.forget_decrypted();
+        self.tag_view = None;
         match Workspace::open(path) {
             Ok(mut ws) => {
                 if with_sample {
@@ -491,6 +538,11 @@ impl NcApp {
                 let first = ws.children(None).first().map(|t| t.doc.clone());
                 if !ws.warnings.is_empty() {
                     self.notify(ws.warnings.join("\n"));
+                }
+                let aside = crate::sealed::recovery_dir(&ws.root);
+                if std::fs::read_dir(&aside).is_ok_and(|mut d| d.next().is_some()) {
+                    let msg = format!("{} {}", self.t("vault_recovered"), aside.display());
+                    self.notify(msg);
                 }
                 self.ws = Some(ws);
                 self.migrate_group_title();
@@ -589,9 +641,11 @@ impl NcApp {
 
     pub fn close_workspace(&mut self) {
         self.flush_save();
+        self.forget_decrypted();
         self.watcher = None;
         self.ws = None;
         self.current = None;
+        self.tag_view = None;
         self.tabs.clear();
         self.active_tab = 0;
         self.prefs.last_workspace = None;
@@ -644,6 +698,10 @@ impl NcApp {
             Target::Template(db, tpl) => ws.save_template(db, tpl),
         };
         let new_conflict = ws.conflicts.len() > conflicts_before;
+        // attachments just encrypted: older undo steps would link to files that are gone
+        for id in ws.take_relinked() {
+            self.editor.forget_history(Some(&DocId::Page(id).key()));
+        }
         if let Err(e) = r {
             self.notify_error("save", &e);
         } else if new_conflict {
@@ -771,6 +829,14 @@ impl NcApp {
                 }
                 Action::OpenUrl(u) => open_external(&u),
                 Action::SolveEquation(bid) => self.solve_equation(bid),
+                Action::OpenFile(rel) if crate::sealed::is_sealed(&rel) => {
+                    let copy = self.ws.as_ref().map(|ws| self.open_copies.write(ws, &rel));
+                    match copy {
+                        Some(Ok(p)) => open_external(&p.display().to_string()),
+                        Some(Err(e)) => self.notify(e.to_string()),
+                        None => {}
+                    }
+                }
                 Action::OpenFile(rel) => {
                     if let Some(ws) = &self.ws {
                         // only files inside the workspace: a `../` link must not reach elsewhere
@@ -964,6 +1030,20 @@ impl NcApp {
 impl eframe::App for NcApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let _timer = FrameTimer::start();
+        if self.egui_ctx.is_none() {
+            self.egui_ctx = Some(ui.ctx().clone());
+        }
+        self.auto_lock(&ui.ctx().clone());
+        // files opened elsewhere are encrypted again as soon as they are saved
+        if ui.input(|i| i.focused) {
+            self.save_open_copies();
+        }
+        // attachments encrypted by any save since the last frame: older undo steps are obsolete
+        if let Some(ws) = self.ws.as_mut() {
+            for id in ws.take_relinked() {
+                self.editor.forget_history(Some(&DocId::Page(id).key()));
+            }
+        }
         notecraft_ai::set_allow_remote_ollama(self.prefs.ai.allow_remote_ollama);
         notecraft_net::set_lockdown(self.prefs.ai.network_lockdown);
         // the built-in note templates become editable pages, once
@@ -1005,6 +1085,7 @@ impl eframe::App for NcApp {
         self.poll_import(&ctx);
         self.poll_publish(&ctx);
         self.poll_update(&ctx);
+        self.poll_mcp_check(&ctx);
         self.subdomain_window(&ctx);
         self.pub_guard_window(&ctx);
         self.demo_window(&ctx);
@@ -1087,6 +1168,7 @@ impl eframe::App for NcApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.flush_save();
+        self.save_open_copies();
         if self.shot.is_none() {
             self.remember_tabs();
             eframe::set_value(storage, "prefs", &self.prefs);

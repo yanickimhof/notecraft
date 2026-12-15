@@ -2,12 +2,26 @@
 
 New features by version. Bug fixes are not itemised.
 
-## 0.8.1 (2026-12-10)
+## Unreleased
 
-- Meetings: your voice is no longer dropped in a hybrid call, silence and repeated or invented lines (subtitle credits, "...") are rejected, lines are in the order of the recording and heard once
-- Meetings: fewer speakers (voices put together over the whole meeting, capped by the participants listed on the page), each one matched to a participant in a "Voix" line you can correct
-- Meeting notes: one language and one format for every stretch, coverage check, stricter decisions and actions, optional notes of each stretch under a toggle
-- Meetings: the vocabulary of your field is pre-filled and known wrong spellings are corrected ("Term = variant / variant" in the vocabulary); what comes after the goodbyes is marked "(hors réunion)" and kept out of the notes
+- Meeting notes: an optional structured mode (on by default) reads the whole meeting a second time and writes TL;DR, decisions, actions, summary, open points and flow of the meeting, in the language of the meeting
+- Meeting notes: actions and questions settled during the meeting are dropped, each action goes to the person who committed to it, and every time is checked against the transcript
+- Meeting notes: a glossary (with "misheard = right" fixes), a "who is who" list, times shown only on request, no names of people outside the owner of an action, and a note listing the terms that may be misheard
+- Meeting notes: a name called just before a numbered voice answers is proposed as "Speaker 1 ≈ Name (to confirm)"
+
+## 0.9.0 (2026-12-13)
+
+Brings together 0.8.1 to 0.9.0.
+
+- Notes are plain folders and files that mirror the page tree, with links that work in any Markdown editor; existing notes are converted at the first opening, after a verified copy
+- Tags on pages, with a tag list, a page per tag, renaming and merging
+- Text highlighting in several colours, kept in the exports
+- Meetings: a simpler card with one Record button; say whether it is a call, a room or a hybrid; one bubble per person, names applied to the whole transcript; participants read from a screenshot; an optional voice book kept on this Mac
+- Local models: a note to help choose, and larger models
+- Backups hold every file, whatever its size
+- Encrypted pages now protect their images and files too, can include their sub-pages at once, and lock by themselves after 10 minutes without activity
+- A clear warning when an assistant runs another version of the MCP server, with a button to update the connection, and when the notes were written by a newer version
+- Bug fixes: meeting transcription and notes, pictures and links, sub-pages, security hardening
 
 ## 0.8.0 (2026-12-08)
 

@@ -525,7 +525,8 @@ impl Row {
         if meta.id.is_empty() {
             meta.id = crate::ids::new_id();
         }
-        Ok(Row { meta, blocks: blocks::from_markdown(body), path: None, computed: BTreeMap::new() })
+        let blocks = blocks::from_markdown(&crate::layout::from_disk(body));
+        Ok(Row { meta, blocks, path: None, computed: BTreeMap::new() })
     }
 
     pub fn render(&self) -> Result<String> {

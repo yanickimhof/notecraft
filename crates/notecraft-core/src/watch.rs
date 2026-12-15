@@ -44,6 +44,10 @@ fn relevant_rel(rel: &Path) -> bool {
     if name.starts_with('.') || name.ends_with(".tmp") {
         return false;
     }
+    // under pages/, a folder can have any name ("v0.9"); elsewhere it has no extension
+    if first == crate::workspace::PAGES_DIR {
+        return true;
+    }
     // a folder event (database created or removed) or a content file
     name.ends_with(".md") || name.ends_with(".json") || rel.extension().is_none()
 }

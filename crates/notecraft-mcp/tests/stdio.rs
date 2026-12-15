@@ -80,8 +80,8 @@ fn full_session_over_stdio() {
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
         .collect();
     assert_eq!(names.len(), 1);
-    assert!(names[0].starts_with("inbox-") && names[0].ends_with(".md"));
-    assert!(!ws.join(".notecraft").exists());
+    assert_eq!(names[0], "Inbox.md");
+    assert!(!ws.join(".notecraft/index.db").exists());
     assert!(std::fs::read_dir(&idx).unwrap().count() >= 1);
     // an edit made by someone else is seen by the next request
     let path = ws.join("pages").join(&names[0]);

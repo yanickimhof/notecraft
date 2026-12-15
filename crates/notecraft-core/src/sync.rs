@@ -32,6 +32,22 @@ fn visible(p: &Path) -> bool {
     !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
+/// Pages live in a tree of folders.
+fn push_md_tree(dir: &Path, depth: usize, out: &mut HashMap<PathBuf, FileStamp>) {
+    push_md(dir, out);
+    if depth >= 64 {
+        return;
+    }
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.filter_map(|e| e.ok()) {
+            let p = e.path();
+            if visible(&p) && e.file_type().is_ok_and(|t| t.is_dir()) {
+                push_md_tree(&p, depth + 1, out);
+            }
+        }
+    }
+}
+
 fn push_md(dir: &Path, out: &mut HashMap<PathBuf, FileStamp>) {
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.filter_map(|e| e.ok()) {
@@ -49,7 +65,7 @@ fn push_md(dir: &Path, out: &mut HashMap<PathBuf, FileStamp>) {
 /// conflict copies), rows, templates.
 pub fn scan_stamps(root: &Path) -> HashMap<PathBuf, FileStamp> {
     let mut out = HashMap::new();
-    push_md(&root.join(crate::workspace::PAGES_DIR), &mut out);
+    push_md_tree(&root.join(crate::workspace::PAGES_DIR), 0, &mut out);
     if let Ok(rd) = fs::read_dir(root.join(crate::workspace::DBS_DIR)) {
         for e in rd.filter_map(|e| e.ok()) {
             let d = e.path();
@@ -138,7 +154,20 @@ pub fn path_hash(path: &Path) -> String {
 /// `<index base>/<hash of the workspace path>/index.db`.
 pub fn index_file_for(root: &Path) -> PathBuf {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    index_base_dir().join(path_hash(&canonical)).join("index.db")
+    index_dir_for(&canonical).join(path_hash(&canonical)).join("index.db")
+}
+
+/// Where the index of this workspace is kept. A workspace in a temporary folder (tests, a copy made to
+/// check it) keeps its index in the temporary folder too, so it never piles up next to the real ones.
+fn index_dir_for(canonical: &Path) -> PathBuf {
+    let temporary = [std::env::temp_dir(), PathBuf::from("/tmp")]
+        .iter()
+        .filter_map(|t| t.canonicalize().ok())
+        .any(|t| canonical.starts_with(t));
+    if temporary && std::env::var_os("NOTECRAFT_INDEX_DIR").is_none() {
+        return std::env::temp_dir().join("notecraft-temp-indexes");
+    }
+    index_base_dir()
 }
 
 // --------------------------------------------------------------- conflicts
@@ -170,10 +199,12 @@ pub fn looks_like_conflict_copy(stem: &str) -> bool {
 /// Order files that claim the same id: lowest first is the original.
 /// The name NoteCraft gave it (`<slug>-<id>`) wins, then names that don't
 /// look like conflict copies, then the oldest.
-pub fn original_rank(path: &Path, id: &str) -> (u8, u8, Option<SystemTime>, PathBuf) {
+pub fn original_rank(path: &Path, id: &str, title: &str) -> (u8, u8, Option<SystemTime>, PathBuf) {
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let canonical = stem.ends_with(&format!("-{id}")) || stem == id || stem == "schema";
-    let copyish = looks_like_conflict_copy(&stem);
+    let named_after_title = !title.is_empty() && stem == crate::layout::file_stem(title);
+    let canonical = named_after_title || stem.ends_with(&format!("-{id}")) || stem == id || stem == "schema";
+    // a title may itself end in a number ("Plan 2"): that is not the mark of a copy
+    let copyish = !named_after_title && looks_like_conflict_copy(&stem);
     let modified = fs::metadata(path).and_then(|m| m.modified()).ok();
     (u8::from(!canonical), u8::from(copyish), modified, path.to_path_buf())
 }
@@ -318,6 +349,7 @@ mod tests {
     fn index_lives_outside_the_notes_folder() {
         let dir = tempfile::tempdir().unwrap();
         let f = index_file_for(dir.path());
+        assert!(f.starts_with(std::env::temp_dir()), "the index of a temporary workspace is temporary too");
         assert!(!f.starts_with(dir.path()));
         assert!(f.ends_with("index.db"));
         // stable for the same folder, different for another
@@ -355,7 +387,7 @@ mod tests {
             fs::write(p, "x").unwrap();
         }
         let mut v = [b.clone(), c.clone(), a.clone()];
-        v.sort_by_key(|p| original_rank(p, "abc"));
+        v.sort_by_key(|p| original_rank(p, "abc", ""));
         assert_eq!(v[0], a);
         assert_eq!(v[2], b);
         let cp = conflict_copy_path(&a);

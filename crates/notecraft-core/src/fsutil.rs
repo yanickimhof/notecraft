@@ -148,6 +148,23 @@ pub fn safe_file_name(title: &str) -> String {
     }
 }
 
+/// Do both paths lead to the same existing file or folder? (Two spellings of one
+/// name, on a file system that ignores case, for instance.)
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((fs::metadata(a), fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+    }
+}
+
 /// Pick a path in `dir` named `stem.ext`, adding ` 2`, ` 3`… if it exists.
 pub fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let make = |n: usize| {

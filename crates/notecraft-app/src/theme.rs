@@ -124,6 +124,11 @@ impl Palette {
     }
 }
 
+/// The fill of a highlighted run.
+pub fn highlight(name: &str, dark: bool) -> Option<Color32> {
+    Color32::from_hex(notecraft_core::inline::highlight_hex(name, dark)?).ok()
+}
+
 /// Window size and zoom limits.
 pub const DEFAULT_WINDOW_SIZE: [f32; 2] = [1320.0, 860.0];
 pub const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];

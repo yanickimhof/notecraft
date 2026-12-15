@@ -152,7 +152,7 @@ pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress
                 out.trace.chunks.push(c);
             }
             Ok(Event::Text(x)) => out.lines.push(x),
-            Ok(Event::Ready) => {}
+            Ok(Event::Ready | Event::Suggest(..) | Event::Prints(_)) => {}
             Ok(Event::Speakers(m)) => speaker_map = m,
             Ok(Event::Note(what)) => out.trace.events.push(crate::trace::EventTrace { at: done_samples, what }),
             Ok(Event::Done) => break,

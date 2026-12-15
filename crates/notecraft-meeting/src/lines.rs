@@ -9,6 +9,10 @@ use crate::transcribe::{echo_words, split_time};
 
 /// Two copies of the same words are looked for within this many seconds.
 pub const DOUBLE_WINDOW: f32 = 2.0;
+/// A long sentence is looked for further apart: the two tracks can drift by a few seconds.
+pub const LONG_WINDOW: f32 = 8.0;
+/// Words (of three letters or more) from which a sentence is long.
+const LONG_WORDS: usize = 6;
 /// Share of the shorter line's words found in the other line from which they are the same stretch.
 pub const DOUBLE_SHARE: f32 = 0.6;
 
@@ -37,14 +41,42 @@ pub fn in_order(lines: Vec<String>) -> Vec<String> {
     keyed.into_iter().map(|k| k.2).collect()
 }
 
+/// Where `line` goes among `lines` (already in order): after the last one said before it or at the same
+/// time. Used while the meeting is recorded, when the tracks deliver their lines one after the other.
+pub fn place_of(lines: &[&str], line: &str) -> usize {
+    let Some(at) = line_secs(line) else { return lines.len() };
+    let later = lines.iter().rposition(|l| line_secs(l).is_some_and(|s| s <= at));
+    match later {
+        Some(i) => {
+            // lines without a time stay with the line before them
+            let mut k = i + 1;
+            while k < lines.len() && line_secs(lines[k]).is_none() {
+                k += 1;
+            }
+            k
+        }
+        None => lines.iter().position(|l| line_secs(l).is_some()).unwrap_or(lines.len()),
+    }
+}
+
+/// The words of a line, without its time and its speaker.
+fn said(line: &str) -> &str {
+    let rest = split_time(line).1;
+    rest.split_once(" : ").map_or(rest, |x| x.1)
+}
+
 fn speaker_of(line: &str) -> &str {
     split_time(line).1.split_once(" : ").map_or("", |x| x.0.trim())
 }
 
 /// Whether two lines say the same thing: at least `DOUBLE_SHARE` of the shorter one's words are in the other.
 fn same_words(a: &str, b: &str) -> bool {
-    let (wa, wb) = (echo_words(split_time(a).1), echo_words(split_time(b).1));
+    let (wa, wb) = (echo_words(said(a)), echo_words(said(b)));
     let (short, long) = if wa.len() <= wb.len() { (&wa, &wb) } else { (&wb, &wa) };
+    // "Yes, parfaitement" under two names: two words are enough when they are exactly the same
+    if short.len() == 2 {
+        return wa == wb && speaker_of(a) != speaker_of(b);
+    }
     if short.len() < 3 {
         return false;
     }
@@ -61,8 +93,13 @@ pub fn without_doubles(lines: Vec<String>, me: &str) -> (Vec<String>, usize) {
         let Some(tj) = times[j] else { continue };
         for i in (0..j).rev() {
             let Some(ti) = times[i] else { continue };
-            if tj - ti > DOUBLE_WINDOW {
+            let apart = tj - ti;
+            if apart > LONG_WINDOW {
                 break;
+            }
+            let long = |k: usize| echo_words(said(&lines[k])).len() >= LONG_WORDS;
+            if apart > DOUBLE_WINDOW && !(long(i) && long(j)) {
+                continue;
             }
             if gone[i] || gone[j] || !same_words(&lines[i], &lines[j]) {
                 continue;
@@ -71,7 +108,7 @@ pub fn without_doubles(lines: Vec<String>, me: &str) -> (Vec<String>, usize) {
             let drop_i = match (si == me, sj == me) {
                 (true, false) => false,
                 (false, true) => true,
-                _ => echo_words(split_time(&lines[i]).1).len() < echo_words(split_time(&lines[j]).1).len(),
+                _ => echo_words(said(&lines[i])).len() < echo_words(said(&lines[j])).len(),
             };
             gone[if drop_i { i } else { j }] = true;
         }
@@ -391,5 +428,45 @@ mod tests {
         let (out, n) = mark_outside(lines);
         assert_eq!(n, 2);
         assert!(out[0].contains(OUTSIDE) && out[1].contains(OUTSIDE) && !out[2].contains(OUTSIDE));
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn a_late_line_goes_back_to_its_time_while_recording() {
+        let page = ["[00:08] Me : a", "[00:20] Speaker 1 : b"];
+        assert_eq!(place_of(&page, "[00:06] Speaker 1 : c"), 0);
+        assert_eq!(place_of(&page, "[00:08] Speaker 1 : c"), 1);
+        assert_eq!(place_of(&page, "[00:30] Speaker 1 : c"), 2);
+        assert_eq!(place_of(&page, "no time"), 2);
+        assert_eq!(place_of(&[], "[00:01] Me : a"), 0);
+    }
+
+    #[test]
+    fn a_passage_heard_twice_five_seconds_apart_is_kept_once() {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (out, n) = without_doubles(
+            v(&[
+                "[11:37] Speaker 2 : nous allons présenter la feuille de route au comité vendredi",
+                "[11:42] Speaker 3 : nous allons présenter la feuille de route comité",
+            ]),
+            "Me",
+        );
+        assert_eq!((out.len(), n), (1, 1), "{out:?}");
+        let (out, n) = without_doubles(
+            v(&["[00:06] Speaker 1 : Yes, parfaitement", "[00:07] Speaker 2 : Yes parfaitement."]),
+            "Me",
+        );
+        assert_eq!((out.len(), n), (1, 1), "{out:?}");
+        // the same person agreeing twice, or two short answers apart, are real
+        for keep in [
+            v(&["[00:06] Speaker 1 : oui parfaitement", "[00:07] Speaker 1 : oui parfaitement"]),
+            v(&["[00:06] Speaker 1 : oui parfaitement", "[00:11] Speaker 2 : oui parfaitement"]),
+        ] {
+            assert_eq!(without_doubles(keep, "Me").1, 0);
+        }
     }
 }

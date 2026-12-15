@@ -255,6 +255,8 @@ pub struct EditorState {
     fmt_bar: Option<(u64, usize, usize, egui::Pos2)>,
     /// The colour row of the formatting bar is open.
     fmt_colors: bool,
+    /// The highlight colours of the format bar are shown.
+    fmt_marks: bool,
     bar_rect: Option<Rect>,
     block_menu: Option<u64>,
     /// Sub-menu open next to the block menu: 1 = turn into, 2 = colour.
@@ -327,6 +329,7 @@ impl Default for EditorState {
             card_rect: None,
             fmt_bar: None,
             fmt_colors: false,
+            fmt_marks: false,
             bar_rect: None,
             block_menu: None,
             menu_sub: 0,
@@ -582,6 +585,16 @@ impl EditorState {
     pub fn focus_first(&mut self, blocks: &[Block]) {
         if let Some(b) = blocks.iter().find(|b| b.kind.has_rich_text()) {
             self.request_focus(b.id, Caret::Start);
+        }
+    }
+
+    /// Drop the undo steps of one document, or of all of them: they hold its text.
+    pub fn forget_history(&mut self, key: Option<&str>) {
+        match key {
+            Some(k) => {
+                self.histories.remove(k);
+            }
+            None => self.histories.clear(),
         }
     }
 
@@ -897,6 +910,7 @@ mod helpers;
 mod image_block;
 mod keys;
 mod meeting_card;
+mod meeting_setup;
 mod menus;
 mod richpaste;
 mod rows;
@@ -908,6 +922,16 @@ mod text_paint;
 mod text_util;
 pub use helpers::human_size;
 use helpers::number_label;
+
+/// Title of the page a block presents as a link of its own: a line, a callout, a quote or a list item that holds only
+/// `[[Title]]`, possibly after an emoji. A mention inside a sentence or a table does not count.
+pub(crate) fn page_link_title(b: &Block) -> Option<&str> {
+    if matches!(b.kind, BlockKind::Code { .. } | BlockKind::Table) {
+        return None;
+    }
+    let start = b.text.find("[[")?;
+    b.text[..start].chars().all(|c| !c.is_alphanumeric() && c != '|').then(|| sole_mention(&b.text[start..])).flatten()
+}
 
 #[cfg(test)]
 mod tests;

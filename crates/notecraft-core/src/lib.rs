@@ -5,7 +5,8 @@
 //!
 //! ```text
 //! <workspace>/
-//!   pages/<slug>-<id>.md       one Markdown file per page (YAML front matter)
+//!   pages/<title>.md           one Markdown file per page (YAML front matter)
+//!   pages/<title>/<title>.md   the pages inside it, in a folder of the same name
 //!   databases/<slug>-<id>/     one folder per database
 //!     schema.json              properties, views
 //!     rows/<slug>-<id>.md      one Markdown file per row
@@ -42,6 +43,7 @@ pub mod import_rich_md;
 pub mod import_zip;
 pub mod index;
 pub mod inline;
+pub mod layout;
 pub mod lock;
 pub mod log;
 pub mod page;
@@ -58,6 +60,7 @@ pub mod semantic;
 pub mod snapshot;
 pub mod solve;
 pub mod sync;
+pub mod tags;
 pub mod tour;
 pub mod vault;
 pub mod watch;
@@ -130,10 +133,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// format is only read, never written: opening such a workspace with an older app must not
 /// rewrite files it does not fully understand. Raise this number, and add a migration, when
 /// the layout of the files changes in a way an older version could misread.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// Start of the warning given for a file written by a newer version.
 pub const NEWER_FORMAT: &str = "newer format:";
+
+/// Start of the warning recorded when the notes could not be moved to the current layout.
+pub const UPGRADE_FAILED: &str = "layout upgrade:";
 
 /// Returns the crate version, used by the CLI and the app's About box.
 pub fn version() -> &'static str {

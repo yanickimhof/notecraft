@@ -89,6 +89,95 @@ impl VaultKey {
     }
 }
 
+/// Suffix of an encrypted attachment: `assets/enc-<id>.pdf.ncenc`.
+pub const FILE_SUFFIX: &str = ".ncenc";
+const FILE_MAGIC: &[u8] = b"NCFILE1\n";
+
+impl VaultKey {
+    /// Encrypt an attachment. The original file name travels inside the ciphertext.
+    pub fn seal_file(&self, name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+        let name_len = u16::try_from(name.len()).map_err(|_| bad())?;
+        let mut plain = Vec::with_capacity(2 + name.len() + bytes.len());
+        plain.extend_from_slice(&name_len.to_le_bytes());
+        plain.extend_from_slice(name.as_bytes());
+        plain.extend_from_slice(bytes);
+        let nonce = random::<NONCE_LEN>()?;
+        let cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key));
+        let ct = cipher.encrypt(Nonce::from_slice(&nonce), plain.as_slice()).map_err(|_| bad());
+        plain.zeroize();
+        let header = format!("argon2id m={} t={} p={}\n", self.cost.0, self.cost.1, self.cost.2);
+        let mut out = FILE_MAGIC.to_vec();
+        out.extend_from_slice(header.as_bytes());
+        out.extend_from_slice(&self.salt);
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&ct?);
+        Ok(out)
+    }
+
+    /// Whether this key was derived with the salt of the encrypted file.
+    pub fn fits_file(&self, data: &[u8]) -> bool {
+        parse_file(data).is_ok_and(|f| f.salt == self.salt && f.cost == self.cost)
+    }
+
+    /// Decrypt an attachment sealed with this key: `(original name, content)`.
+    pub fn open_file(&self, data: &[u8]) -> Result<(String, Vec<u8>)> {
+        let f = parse_file(data)?;
+        let cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key));
+        let mut plain = cipher.decrypt(Nonce::from_slice(f.nonce), f.sealed).map_err(|_| bad())?;
+        if plain.len() < 2 {
+            return Err(bad());
+        }
+        let n = usize::from(u16::from_le_bytes([plain[0], plain[1]]));
+        if plain.len() < 2 + n {
+            return Err(bad());
+        }
+        let content = plain.split_off(2 + n);
+        let name = String::from_utf8(plain.split_off(2)).map_err(|_| bad())?;
+        Ok((name, content))
+    }
+
+    /// The key that opens this attachment, from the passphrase.
+    pub fn for_file(pass: &str, data: &[u8]) -> Result<Self> {
+        let f = parse_file(data)?;
+        Self::derive(pass, f.salt, f.cost)
+    }
+}
+
+struct SealedFile<'a> {
+    cost: (u32, u32, u32),
+    salt: [u8; SALT_LEN],
+    nonce: &'a [u8],
+    sealed: &'a [u8],
+}
+
+fn parse_file(data: &[u8]) -> Result<SealedFile<'_>> {
+    let rest = data.strip_prefix(FILE_MAGIC).ok_or_else(bad)?;
+    let end = rest.iter().take(128).position(|b| *b == b'\n').ok_or_else(bad)?;
+    let header = std::str::from_utf8(&rest[..end]).map_err(|_| bad())?;
+    let mut parts = header.split_whitespace();
+    if parts.next() != Some("argon2id") {
+        return Err(bad());
+    }
+    let mut cost = COST;
+    for p in parts {
+        let (k, v) = p.split_once('=').ok_or_else(bad)?;
+        let v: u32 = v.parse().map_err(|_| bad())?;
+        match k {
+            "m" => cost.0 = v,
+            "t" => cost.1 = v,
+            "p" => cost.2 = v,
+            _ => {}
+        }
+    }
+    let rest = &rest[end + 1..];
+    if rest.len() < SALT_LEN + NONCE_LEN + 16 {
+        return Err(bad());
+    }
+    let mut salt = [0u8; SALT_LEN];
+    salt.copy_from_slice(&rest[..SALT_LEN]);
+    Ok(SealedFile { cost, salt, nonce: &rest[SALT_LEN..SALT_LEN + NONCE_LEN], sealed: &rest[SALT_LEN + NONCE_LEN..] })
+}
+
 pub(crate) fn decode(s: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);

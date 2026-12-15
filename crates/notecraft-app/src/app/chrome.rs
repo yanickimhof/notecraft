@@ -791,6 +791,30 @@ impl NcApp {
         let dropped: Vec<PathBuf> =
             ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_file()).collect());
         if !dropped.is_empty() {
+            // an image dropped on a /meeting card is a screenshot of the participants, not a picture for the page
+            let pos = ctx.input(|i| i.pointer.latest_pos());
+            let card: Option<(u64, egui::Rect, u64)> = ctx.data(|d| d.get_temp(Id::unique("meeting-card-rect")));
+            // while a file comes from outside the window macOS reports no pointer position (or a stale one), so
+            // the position is only one hint: a picture named like a screen capture also goes to the card
+            if let Some((bid, rect, pass)) = card {
+                let shot = dropped.iter().find(|p| {
+                    p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                        ["png", "jpg", "jpeg", "heic", "tiff", "gif", "webp"].contains(&e.to_lowercase().as_str())
+                    })
+                });
+                if let Some(shot) = shot {
+                    let name = shot.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+                    let looks_captured = ["screenshot", "capture", "bildschirm", "schermafbeelding", "captura"]
+                        .iter()
+                        .any(|w| name.starts_with(w));
+                    let on_card = pos.is_none_or(|p| rect.contains(p)) || looks_captured;
+                    if on_card && ctx.cumulative_pass_nr() <= pass + 2 {
+                        ctx.data_mut(|d| d.insert_temp(Id::unique("meeting-capture-drop"), (bid, shot.clone())));
+                        ctx.request_repaint();
+                        return;
+                    }
+                }
+            }
             self.attach_files(dropped, None, false, None);
         }
     }
