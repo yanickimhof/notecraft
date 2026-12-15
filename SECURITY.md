@@ -12,6 +12,7 @@ Only the latest release is supported.
 - **No account, no telemetry.** The app sends nothing about you or your notes anywhere.
 - **Network.** Every connection goes through one gatekeeper that knows its purpose (AI request, update check, model download, publishing, page title). A lockdown switch in Settings refuses all of them, and an activity log shows what was attempted. The local AI model stays on the Mac.
 - **AI keys** are stored in the macOS Keychain. Text is sent to an AI service only when you ask, and the panel says so.
+- **Meetings.** Audio is recorded and transcribed on the Mac, and the voice book keeps numbers, never audio. The notes are written by the AI engine you chose: with a local model nothing leaves the Mac; with a cloud engine the transcript, the glossary and the "who is who" list of the notes settings are sent to it, and nothing else. Notes can be switched off in Settings, Meetings.
 - **Private pages** are encrypted with a passphrase (Argon2 key derivation, ChaCha20-Poly1305). There is no recovery if the passphrase is lost. Encrypted pages are never published and never sent to an AI.
 - **Publishing** creates a page at a private link that you can update or unpublish. Only web and mail links are kept on a published page; links to unpublished pages stay plain text.
 - **MCP server.** Claude Desktop or Claude Code reach your notes only through the permissions you set (read-only, no delete, limited to chosen pages and folders). A snapshot is taken before any destructive change, and only a person can unlock a page or restore a snapshot.
