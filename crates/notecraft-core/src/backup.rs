@@ -53,7 +53,7 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(PathBuf, String, u64, u64)>) {
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_secs());
-            out.push((p.clone(), rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"), mtime, meta.len()));
+            out.push((p.clone(), rel.to_string_lossy().to_string(), mtime, meta.len()));
         }
     }
 }
