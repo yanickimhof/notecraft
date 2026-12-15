@@ -110,6 +110,10 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 
 **Settings, Meetings**
 - **Vocabulary**: names and jargon, so they are spelled right.
+- **Structured notes** (on by default): the notes are written in one fixed layout (TL;DR, decisions, actions, summary, open points, flow of the meeting) after a second reading of the whole meeting. Duplicates are merged, what was settled during the meeting is dropped, each action goes to the person who committed to it, and times are checked against the transcript. Switch it off to follow your template as before.
+- **Show times in the notes** (off by default), **No names in the notes** (on by default; only the owner of an action is named).
+- **Glossary of the notes**: one term per line, or `misheard = right` to fix a recognition error. Terms that may be misheard are listed in a note at the top of the notes and never serve as the basis of a decision or an action.
+- **Who is who**: one per line, for example `Speaker 1 = Antoine`. Without it, a name called just before a numbered voice answers is proposed as "Speaker 1 ≈ Antoine (to confirm)".
 - **Model**: Base, Small or Large v3 Turbo (Whisper), or the full precision Large v3 Turbo and Large v3 for the most faithful transcripts (1.6 and 3.1 GB, 16 GB of memory or more).
 - **Parakeet** (optional, about 670 MB): much faster, 25 languages; once downloaded it is used for French and English, and your vocabulary is put right after it. Compare it with Whisper on a real meeting with **Diagnostic**, **Transcribe again**.
 
