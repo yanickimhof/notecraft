@@ -1,64 +1,138 @@
 # Changelog
 
-New features by version. Bug fixes are not itemised.
+Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
 ## [0.9.1] - 2026-12-16
 
-- Meeting notes: better notes for long meetings with local models.
-- Meetings have almost no settings left: whether voices are recognised, and the model that writes the notes when
-  more than one is installed. Language, what is recorded and whether people are in a room are worked out by
-  themselves, the notes are written when the recording stops, and the models are fetched with one button.
-- Structured notes are gone, with their options.
+**Meetings that just work**
 
-## 0.9.0 (2026-12-15)
+### Added
+- One-click install of the models used for meetings
 
-Brings together 0.8.1 to 0.9.0.
+### Changed
+- Better notes for long meetings with a local model
+- A meeting held in French gets notes in French
+- Calls and in-room meetings are detected automatically
+- Settings show only the model in use. Switching a model off no longer deletes it
 
-- Notes are plain folders and files that mirror the page tree, with links that work in any Markdown editor; existing notes are converted at the first opening, after a verified copy
-- Tags on pages, with a tag list, a page per tag, renaming and merging
-- Text highlighting in several colours, kept in the exports
-- Meetings: a simpler card with one Record button; say whether it is a call, a room or a hybrid; one bubble per person, names applied to the whole transcript; participants read from a screenshot; an optional voice book kept on this Mac
-- Meeting notes: an optional structured mode (on by default) reads the whole meeting a second time and writes TL;DR, decisions, actions, summary, open points and flow of the meeting, in the language of the meeting
-- Meeting notes: actions and questions settled during the meeting are dropped, each action goes to the person who committed to it, and every time is checked against the transcript
-- Meeting notes: a glossary (with "misheard = right" fixes), a "who is who" list, times shown only on request, no names of people outside the owner of an action, and a note listing the terms that may be misheard
-- Meeting notes: a name called just before a numbered voice answers is proposed as "Speaker 1 ≈ Name (to confirm)"
-- Local models: a note to help choose, and larger models
-- Backups hold every file, whatever its size
-- Encrypted pages now protect their images and files too, can include their sub-pages at once, and lock by themselves after 10 minutes without activity
-- A clear warning when an assistant runs another version of the MCP server, with a button to update the connection, and when the notes were written by a newer version
-- Bug fixes: meeting transcription and notes, pictures and links, sub-pages, security hardening
+### Removed
+- Structured notes. Notes follow your template
+- Most meeting settings, replaced by automatic defaults
 
-## 0.8.0 (2026-12-08)
+Requires an Apple silicon Mac with macOS 11 or later (14.6 to record the audio of video calls). Local AI requires Ollama.
 
-- Meetings: Diagnostic per meeting, audio kept 30 days, transcribe again and compare
-- Meetings: microphone and call recorded together; your voice is told apart from the room (train it by reading a few sentences), the call echo is removed
-- Meetings: French or English checked on every piece, fewer invented lines on silence, optional voice detection
-- Meetings: Parakeet for French and English, names from your vocabulary and from the page spelled right
-- Meeting notes: the same checks for local and cloud AI, doubtful lines marked "(uncertain)", rewrite with the other AI, speaker names suggested, AI can be switched off
-- Local AI: any Ollama model by its name
+## [0.9.0] - 2026-12-15
 
-## 0.7.0 (2026-12-04)
+**Your files, your people**
 
-- Meeting notes for long recordings and meetings in a room, with speakers and times
+> **Before updating:** the first launch converts your workspace to a new layout. Keep a copy of the workspace folder, and update every Mac that opens it.
+
+### Added
+- Tags on pages
+- Text highlighting in several colours
+- Speakers are told apart, named in one click and recognised in later meetings
+- Participants read from a screenshot of the invite or the call
+- A warning when an assistant runs another version of the MCP server
+
+### Changed
+- Notes are plain folders and Markdown files, readable in any editor
+- Encrypted pages cover their images, files and sub-pages, and lock automatically
+- Backups include every file, whatever its size
+
+### Fixed
+- Meeting transcription, pictures, links and sub-pages
+
+### Security
+- General hardening
+
+Requires an Apple silicon Mac with macOS 11 or later (14.6 to record the audio of video calls). Local AI requires Ollama.
+
+## [0.8.0] - 2026-12-08
+
+**Reliable transcription**
+
+### Added
+- Audio kept 30 days, so a meeting can be transcribed again
+- A diagnostic for each meeting
+- Rewrite meeting notes with a local or a cloud AI
+- Use any Ollama model by its name
+
+### Changed
+- Video calls: your microphone and the other participants are recorded together, without echo
+- More accurate transcripts in French and English, with names spelled right
+
+## [0.7.0] - 2026-12-06
+
+**Find and export**
+
+### Added
+- Search by meaning, even if you do not remember the words
 - Links and formatting in tables and databases
-- Better PDF and Word exports, databases included
-- Export a page with its sub-pages
-- Full precision speech models for the most faithful transcripts
-- Search by meaning in the quick finder, with a local embedding model (optional)
-- Neural speaker recognition for meetings (optional)
-- Simpler settings: one switch per model (on downloads and uses it, off deletes it), a hint for each model and which one suits this Mac, and a visible message when the network lockdown blocks a download
 
-## 0.6.0 (2026-11-29)
+### Changed
+- PDF and Word exports include databases and sub-pages
 
+## [0.6.0] - 2026-11-29
+
+**Write faster**
+
+### Added
 - Quick note from the menu bar
-- AI proofreading, with Claude, ChatGPT, Grok or a local model
-- Meeting notes with templates, speakers you can name and merge
-- Publish a page on the web at a private link
+- AI proofreading
 - Send a page by email
-- Page templates, richer tables and databases
 - Paste from Word, Outlook or the web with formatting
-- Network lockdown switch and activity log
 
-## Earlier versions
+## [0.5.0] - 2026-11-24
 
-- Pages and blocks, databases, import and export, private pages, backups, history, AI and MCP connection
+**Share and stay private**
+
+### Added
+- Publish a page on the web at a private link
+- Page templates
+- Network lockdown: one switch so nothing leaves your Mac, with an activity log
+- Guided first launch
+- Grok as an AI option
+
+### Changed
+- New name, NøteCraft, and a new logo
+
+## [0.4.0] - 2026-11-24
+
+**Connect your information**
+
+### Added
+- Graph view of the links between pages
+- Databases: people, files, unique IDs, nested filters, dashboards
+- Import check: see what could break before importing
+- ChatGPT as an AI option
+
+## [0.3.0] - 2026-11-24
+
+**Move in**
+
+### Added
+- Import from Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown
+- Tabs, reminders and presentation mode
+- Databases: formulas, rollups, charts and timelines
+- New blocks: tables, bookmarks, equations, diagrams
+
+## [0.2.0] - 2026-11-24
+
+**Meeting notes**
+
+### Added
+- Record a meeting and transcribe it on your Mac
+- AI writes the notes from a template: minutes, one to one, interview, sales call, lecture
+
+## [0.1.0] - 2026-11-24
+
+**The foundations**
+
+First release.
+
+### Added
+- Pages and sub-pages, with links between them
+- Databases: table, board, list, calendar, gallery
+- Search, attachments and page history
+- AI help with Claude or a local model
+- MCP server, so AI assistants can work with your notes
