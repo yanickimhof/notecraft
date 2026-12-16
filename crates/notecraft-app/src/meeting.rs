@@ -1582,10 +1582,10 @@ impl NcApp {
         std::thread::spawn(move || {
             // each call may take a few minutes on a small local model; a long meeting makes several calls
             let t = Timeouts { connect: Duration::from_secs(6), total: Duration::from_secs(300) };
-            // the same steps and checks whatever the engine; a local model reads an hour part by part, a cloud
-            // model in one go
+            // the same steps and checks whatever the engine; a meeting is read in one go when it fits in what the
+            // model can read, part by part otherwise
             let single_pass = if matches!(engine, Engine::Ollama { .. }) {
-                notecraft_ai::pipeline::SINGLE_PASS_CHARS
+                notecraft_ai::pipeline::LOCAL_SINGLE_PASS_CHARS
             } else {
                 notecraft_ai::pipeline::CLOUD_SINGLE_PASS_CHARS
             };

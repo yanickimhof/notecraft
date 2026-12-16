@@ -628,7 +628,8 @@ pub fn ollama_body(model: &str, p: &Prompt) -> Value {
     // Ollama reads only 4096 tokens unless told otherwise, which silently cuts long pages: size the
     // window to the prompt (about 3 characters a token, plus room for the answer).
     let chars = p.system.chars().count() + p.user.chars().count();
-    let num_ctx = (chars / 3 + 3072).clamp(8192, 32768);
+    // a whole meeting has many times ("[1:05:26]"), which cost more tokens than prose, and a cut would be silent
+    let num_ctx = if chars > 30_000 { chars * 2 / 5 + 4096 } else { chars / 3 + 3072 }.clamp(8192, 32768);
     json!({
         "model": model,
         // streamed, so the app can show progress and a stalled model is noticed

@@ -17,6 +17,9 @@ pub use synthesis::{Anchor, Enhance};
 
 /// Below this size the transcript is read in one go: parts would only lose context.
 pub const SINGLE_PASS_CHARS: usize = 12_000;
+/// What the app lets a local model read in one go: about 75 minutes of speech, which fits the 32k tokens that are
+/// asked of Ollama. Notes written from summaries of summaries mix up who does what.
+pub const LOCAL_SINGLE_PASS_CHARS: usize = 70_000;
 /// A cloud model (Claude, ChatGPT, Grok) reads up to this much in one go (about 100,000 tokens).
 pub const CLOUD_SINGLE_PASS_CHARS: usize = 350_000;
 /// Size of one part (characters, about 2,500 tokens).
@@ -156,9 +159,21 @@ pub fn write_notes_with(
         }
     };
 
-    if cleaned.chars().count() <= single_pass {
+    let size = cleaned.chars().count();
+    let mut whole = None;
+    if size <= single_pass {
         progress.set_total(1);
-        let md = finish(crate::clean_answer(&llm(&single_pass_prompt(req, &cleaned, &speakers))?));
+        match llm(&single_pass_prompt(req, &cleaned, &speakers)) {
+            Ok(answer) => whole = Some(answer),
+            // a Mac short on memory or a slow model: a long meeting can still be read part by part
+            Err(e) if size > SINGLE_PASS_CHARS && single_pass <= LOCAL_SINGLE_PASS_CHARS => {
+                warnings.push(format!("the meeting could not be read in one go ({e}): read part by part"));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if let Some(answer) = whole {
+        let md = finish(crate::clean_answer(&answer));
         warnings.extend(crate::take_warnings());
         progress.advance();
         let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
@@ -242,8 +257,8 @@ pub fn write_notes_with(
             extracts.iter().filter(|e| e.kind == Kind::Fact && e.part >= first && e.part <= last).cloned().collect();
         if !facts.is_empty() {
             let label = stretch_label(&parts[first..=last], b + 1, blocks);
-            let answer =
-                llm(&block_prompt(&context, &glossary, &label, &facts, req.structure)).map(|a| crate::clean_answer(&a));
+            let answer = llm(&block_prompt(&context, &glossary, &label, &facts, req.structure, req.transcript))
+                .map(|a| crate::clean_answer(&a));
             let text = match answer {
                 Ok(t) if t.lines().filter(|l| l.trim_start().starts_with('-')).count() >= 1 => t,
                 _ => {
@@ -659,8 +674,10 @@ fn looks_french(text: &str) -> bool {
 /// The language of the notes. The template decides: a French template gets French notes, headings copied as
 /// written; any other gets the language of the meeting, with the headings translated, so two languages are
 /// never mixed.
-fn notes_language_rule(structure: &str) -> String {
-    if looks_french(structure) {
+fn notes_language_rule(structure: &str, transcript: &str) -> String {
+    if !looks_french(structure) && looks_french(transcript) {
+        "Language: the meeting is held in French. Write every word of the notes in French: headings (translate those of the template), decisions, actions and open points included, even when the template or a few lines of the meeting are in English. Names, products and quoted terms stay as they were said.".into()
+    } else if looks_french(structure) {
         "Language: the template is in French. Write every word of the notes, headings included, in French, copy the template's headings exactly as written there and never mix in English. Names, products and quoted terms stay as they were said.".into()
     } else {
         "Language: write every word of the notes, headings included, in the language the transcript is spoken in, translating the template's headings into it, and never mix two languages. Names, products and quoted terms stay as they were said.".into()
@@ -682,7 +699,7 @@ fn template_sections(structure: &str) -> String {
 
 fn single_pass_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) -> Prompt {
     let times = times_rule(structure_wants_times(req.structure));
-    let lang = notes_language_rule(req.structure);
+    let lang = notes_language_rule(req.structure, req.transcript);
     let system = format!(
         "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. A decision is only what people explicitly agreed, a task only what somebody took on or was asked to do: a joke, a remark or a suggestion is neither. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
     );
@@ -793,7 +810,7 @@ fn write_prompt(
     } else {
         "Never write a time, a timestamp or a [mm:ss] tag in the notes."
     };
-    let lang = notes_language_rule(req.structure);
+    let lang = notes_language_rule(req.structure, req.transcript);
     let system = format!(
         "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. If a section of the template has nothing in the extracts, keep its heading and say in one short line that nothing was said. Where the template asks for actions, write them as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only. Write each open point as one complete sentence that can be read alone. A decision is a choice the participants agreed on and acted, never a joke, a remark about a person or an opinion: when there is none, say that no formal decision was taken. An action is a future task with an owner among the participants, never a gesture on the screen (sharing, going back a slide) and never a rhetorical request. {times} When the template gives no length, stay concise. Participants are only the speakers labelled in the transcript and the attendees written on the page. If an owner or a due date is not in an extract, write TBD."
     );
@@ -1267,10 +1284,17 @@ fn stretch_label(parts: &[String], n: usize, total: usize) -> String {
     }
 }
 
-fn block_prompt(context: &str, glossary: &str, label: &str, facts: &[Extract], structure: &str) -> Prompt {
+fn block_prompt(
+    context: &str,
+    glossary: &str,
+    label: &str,
+    facts: &[Extract],
+    structure: &str,
+    transcript: &str,
+) -> Prompt {
     let system = format!(
         "{FORMAT} You sum up one stretch of a meeting from verified extracts of an automatic speech recognition transcript. Write 3 to 8 bullets in the order of the meeting, one per subject, all in the same form: \"- [mm:ss] Subject: what was said, with its figures, names, dates and reasons\". The time is the one of the extract (leave it out when the extract has none); name the speaker or the person concerned when the extract names them. Use only the extracts: never add a name, number, decision or task that is not in them. Skip small talk, jokes, remarks about a person and gestures on the screen (sharing, going back a slide). {} The extract headings below are in English: translate everything, titles included.",
-        notes_language_rule(structure)
+        notes_language_rule(structure, transcript)
     );
     let user = format!(
         "Briefing (may be incomplete):\n{context}\n{}Stretch {label}:\n<extracts>\n{}</extracts>",
@@ -2521,6 +2545,52 @@ Alice : second part",
     }
 
     #[test]
+    fn a_long_meeting_that_fits_is_read_in_one_call_and_falls_back_to_parts() {
+        let t = transcript();
+        let req = NotesRequest {
+            structure: "## Summary",
+            title: "Plan",
+            date: "12 Mar 2026",
+            transcript: &t,
+            page_notes: "",
+            vocabulary: "",
+            voices: "",
+            detailed: true,
+            enhance: Default::default(),
+        };
+        let calls = RefCell::new(0);
+        let llm = |p: &Prompt| -> Result<String, AiError> {
+            *calls.borrow_mut() += 1;
+            assert!(p.user.contains("Point 0:") && p.user.contains("Point 399:"), "the whole meeting, start to end");
+            Ok("## Summary\n- Budget of 41,500 for Lyon".into())
+        };
+        let out = write_notes_with(&llm, &req, &Progress::default(), LOCAL_SINGLE_PASS_CHARS).unwrap();
+        assert_eq!((*calls.borrow(), out.parts), (1, 1));
+
+        let llm = |p: &Prompt| -> Result<String, AiError> {
+            if p.user.contains("<transcript>") {
+                Err(AiError::Timeout)
+            } else if p.system.contains("list what it contains") {
+                Ok("FACT: Lyon | budget of 41,500".into())
+            } else {
+                Ok("- Budget of 41,500 for Lyon".into())
+            }
+        };
+        let out = write_notes_with(&llm, &req, &Progress::default(), LOCAL_SINGLE_PASS_CHARS).unwrap();
+        assert!(out.parts > 1);
+        assert!(out.warnings.iter().any(|w| w.contains("could not be read in one go")), "{:?}", out.warnings);
+    }
+
+    #[test]
+    fn a_french_meeting_gets_french_notes_whatever_the_template() {
+        let fr = "Alice : on fait la démo avec les données pour le client et la suite est dans le plan.";
+        let rule = notes_language_rule("## Decisions, ## Actions, ## Summary of the meeting", fr);
+        assert!(rule.contains("held in French"), "{rule}");
+        let rule = notes_language_rule("## Summary", "Alice : the plan is ready for the client and this is next.");
+        assert!(!rule.contains("French"), "{rule}");
+    }
+
+    #[test]
     fn a_short_transcript_is_read_in_one_go() {
         let calls = RefCell::new(0);
         let llm = |_: &Prompt| -> Result<String, AiError> {
@@ -2705,11 +2775,11 @@ QUESTION: Qui prépare le workshop de fin janvier avec Paul ? | Speaker 4";
             time: Some("[12:31]".into()),
             part: 0,
         }];
-        let fr = block_prompt("", "", "[00:00] to [12:31]", &facts, "## Résumé\nLes décisions prises");
+        let fr = block_prompt("", "", "[00:00] to [12:31]", &facts, "## Résumé\nLes décisions prises", "");
         assert!(fr.system.contains("template is in French"));
         assert!(fr.system.contains("- [mm:ss] Subject:"));
         assert!(fr.user.contains("- [12:31] Budget | 40 000 CHF"));
-        let en = block_prompt("", "", "x", &facts, "## Summary\nThe decisions");
+        let en = block_prompt("", "", "x", &facts, "## Summary\nThe decisions", "");
         assert!(en.system.contains("in the language the transcript is spoken in"));
     }
 
