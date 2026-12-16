@@ -180,17 +180,17 @@ pub fn write_notes_with(
     progress.set_total(parts.len() + blocks + 2);
 
     let glossary = all_glossary(req);
-    let context = clean_answer_text(&llm(&context_prompt(req, &cleaned, &speakers))?);
-    progress.advance();
-
+    // while the parts are read, nothing is known yet of what the meeting is about: a subject guessed from its
+    // first and last minutes would make the model drop what was said in between
+    let reading = format!("Meeting: {}\nDate: {}", req.title, req.date);
     let mut extracts = Vec::new();
     for (i, part) in parts.iter().enumerate() {
-        let raw = llm(&extract_prompt(&context, &glossary, &sections, part, i + 1, parts.len(), false))?;
+        let raw = llm(&extract_prompt(&reading, &glossary, &sections, part, i + 1, parts.len(), false))?;
         let mut found = parse_extracts(&raw, part);
         found.iter_mut().for_each(|e| e.part = i);
         // a long part cannot hold nothing: ask again, more firmly
         if found.is_empty() && part.chars().count() > EMPTY_PART_CHARS {
-            let raw = llm(&extract_prompt(&context, &glossary, &sections, part, i + 1, parts.len(), true))?;
+            let raw = llm(&extract_prompt(&reading, &glossary, &sections, part, i + 1, parts.len(), true))?;
             found = parse_extracts(&raw, part);
             found.iter_mut().for_each(|e| e.part = i);
             if found.is_empty() {
@@ -224,6 +224,9 @@ pub fn write_notes_with(
             before_thinning
         ));
     }
+    // the subject of the meeting, from what was found in every part of it
+    let context = clean_answer_text(&llm(&context_prompt(req, &extracts, parts.len(), &speakers))?);
+    progress.advance();
     if debug_notes() {
         eprintln!("--- briefing ---\n{context}\n--- extracts for the writing ---\n{}", render_extracts(&extracts));
     }
@@ -704,32 +707,44 @@ fn speakers_line(speakers: &[String]) -> String {
     }
 }
 
-fn excerpt(cleaned: &str, from_start: bool, n: usize) -> String {
-    let chars: Vec<char> = cleaned.chars().collect();
-    if chars.len() <= n {
-        return cleaned.to_string();
+/// What was found in the meeting, part by part, within `budget` characters: every part gets the same share, and
+/// a part with more than its share is sampled from its start to its end.
+fn overview(extracts: &[Extract], parts: usize, budget: usize) -> String {
+    let share = budget / parts.max(1);
+    let mut out = String::new();
+    for p in 0..parts {
+        let lines: Vec<String> = extracts
+            .iter()
+            .filter(|e| e.part == p)
+            .map(|e| format!("- {}\n", e.text.chars().take(220).collect::<String>()))
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let size: usize = lines.iter().map(|l| l.chars().count()).sum();
+        let average = (size / lines.len()).max(1);
+        let keep = (share / average).clamp(1, lines.len());
+        out.push_str(&format!("Part {} of {parts}:\n", p + 1));
+        for k in 0..keep {
+            out.push_str(&lines[k * lines.len() / keep]);
+        }
     }
-    if from_start {
-        chars[..n].iter().collect()
-    } else {
-        chars[chars.len() - n..].iter().collect()
-    }
+    out
 }
 
-fn context_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) -> Prompt {
+fn context_prompt(req: &NotesRequest, extracts: &[Extract], parts: usize, speakers: &[String]) -> Prompt {
     let system = format!(
-        "{FORMAT} You prepare the reader of a long meeting transcript. From the excerpts, write a briefing of at most 100 words in plain text, as three lines: \"Purpose: …\", \"Main subjects: …\", \"Names and terms to keep as written: …\". Use only what the excerpts say, never guess. The transcript is automatic speech recognition, so names may be misspelled. {LANG}"
+        "{FORMAT} You prepare the writer of the notes of a long meeting. You get what was noted in each part of the meeting, in order. Write a briefing of at most 120 words in plain text, as three lines: \"Purpose: …\", \"Main subjects: …\", \"Names and terms to keep as written: …\". The main subjects are those of the whole meeting, in the order they came up: the middle parts count as much as the first and the last one. Use only what the lines say, never guess. They come from automatic speech recognition, so names may be misspelled. {LANG}"
     );
     let user = format!(
-        "Meeting: {}\nDate: {}\n{}{}\n<beginning>\n{}\n</beginning>\n\n<end>\n{}\n</end>",
+        "Meeting: {}\nDate: {}\n{}{}\n<meeting>\n{}</meeting>",
         req.title,
         req.date,
         speakers_line(speakers),
         page_notes_block(req),
-        excerpt(cleaned, true, 3500),
-        excerpt(cleaned, false, 3500)
+        overview(extracts, parts, 9000)
     );
-    Prompt { max_tokens: Some(400), temperature: Some(0.1), ..Prompt::new(system, user) }
+    Prompt { max_tokens: Some(450), temperature: Some(0.1), ..Prompt::new(system, user) }
 }
 
 fn extract_prompt(
@@ -2393,7 +2408,7 @@ Alice : second part",
         let calls = RefCell::new(Vec::<String>::new());
         let llm = |p: &Prompt| -> Result<String, AiError> {
             calls.borrow_mut().push(p.system.clone());
-            if p.system.contains("prepare the reader") {
+            if p.system.contains("prepare the writer") {
                 Ok("Purpose: plan\nMain subjects: budget".into())
             } else if p.system.contains("list what it contains") {
                 Ok("FACT: Lyon | budget of 41,500\nACTION: Bob | send the offer | 4 Dec | \"I will send the offer on 4 Dec\"".into())
@@ -2432,6 +2447,77 @@ Alice : second part",
             out.markdown
         );
         assert_eq!(progress.label().unwrap(), format!("{0}/{0}", out.parts + blocks + 2));
+    }
+
+    #[test]
+    fn the_subject_of_the_meeting_comes_from_all_of_it() {
+        let words = ["prototype", "markers", "hiring", "staffing", "planning", "cables", "session", "tablet"];
+        let mut t = String::new();
+        for w in words {
+            for i in 0..75 {
+                t.push_str(&format!(
+                    "Alice : we talk about {w} now, remark {i}, and it takes a while to go through.\n"
+                ));
+            }
+        }
+        let prompts = RefCell::new(Vec::<(String, String)>::new());
+        let llm = |p: &Prompt| -> Result<String, AiError> {
+            prompts.borrow_mut().push((p.system.clone(), p.user.clone()));
+            if p.system.contains("list what it contains") {
+                let found: Vec<String> = words
+                    .iter()
+                    .filter(|w| p.user.split("<part>").nth(1).is_some_and(|t| t.contains(&format!("about {w} now"))))
+                    .map(|w| format!("FACT: {w} | the team went through {w}"))
+                    .collect();
+                Ok(found.join("\n"))
+            } else if p.system.contains("prepare the writer") {
+                Ok("Main subjects: WHOLE-MEETING".into())
+            } else if p.system.contains("one stretch of a meeting") {
+                Ok("- a stretch".into())
+            } else {
+                Ok("## Summary\n- notes".into())
+            }
+        };
+        let req = NotesRequest {
+            structure: "## Summary",
+            title: "T",
+            date: "d",
+            transcript: &t,
+            page_notes: "",
+            vocabulary: "",
+            voices: "",
+            detailed: false,
+            enhance: Default::default(),
+        };
+        write_notes(&llm, &req, &Progress::default()).unwrap();
+        let prompts = prompts.borrow();
+        let at = prompts.iter().position(|(s, _)| s.contains("prepare the writer")).unwrap();
+        let last_read = prompts.iter().rposition(|(s, _)| s.contains("list what it contains")).unwrap();
+        assert!(at > last_read, "the subject is asked for once every part has been read");
+        for w in words {
+            assert!(prompts[at].1.contains(w), "{w} is missing from what the subject is made of");
+        }
+        assert!(prompts[..at].iter().all(|(_, u)| !u.contains("WHOLE-MEETING")));
+        let after: Vec<_> = prompts[at + 1..]
+            .iter()
+            .filter(|(s, _)| s.contains("one stretch of a meeting") || s.contains("You write meeting notes"))
+            .collect();
+        assert!(!after.is_empty() && after.iter().all(|(_, u)| u.contains("WHOLE-MEETING")));
+    }
+
+    #[test]
+    fn every_part_has_its_share_of_the_overview() {
+        let items: Vec<Extract> = (0..600)
+            .map(|i| Extract {
+                kind: Kind::Fact,
+                text: format!("part{} fact {i} {}", i / 50, "x".repeat(150)),
+                time: None,
+                part: i / 50,
+            })
+            .collect();
+        let o = overview(&items, 12, 9000);
+        assert!((0..12).all(|p| o.contains(&format!("part{p} fact"))));
+        assert!(o.chars().count() < 10_500, "{}", o.chars().count());
     }
 
     #[test]

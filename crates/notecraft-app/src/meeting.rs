@@ -79,7 +79,7 @@ pub struct MeetingPrefs {
 }
 
 /// Current version of the meeting settings.
-const PREFS_REV: u32 = 3;
+const PREFS_REV: u32 = 4;
 
 impl MeetingPrefs {
     /// Sets what is recorded for a situation. A call (with a headset or in a hybrid meeting) records the
@@ -108,6 +108,10 @@ impl MeetingPrefs {
                 .find(|id| WhisperModel::by_id(id).is_some_and(WhisperModel::installed))
                 .unwrap_or("turbo-f16")
                 .to_string();
+        }
+        // structured notes were on by default in 0.9.0 and wrote poor notes with local models: off, still selectable
+        if self.rev < 4 {
+            self.structured_notes = false;
         }
         self.rev = PREFS_REV;
     }
@@ -142,7 +146,7 @@ impl Default for MeetingPrefs {
             keep_audio: true,
             notes_ai: true,
             stretch_notes: true,
-            structured_notes: true,
+            structured_notes: false,
             glossary: String::new(),
             aliases: String::new(),
             show_times: false,
@@ -2503,6 +2507,17 @@ mod tests {
         let p: MeetingPrefs = serde_json::from_str(r#"{"language":"fr","source":"mic"}"#).unwrap();
         assert!(p.remember_voices);
         assert_eq!(p.language, "fr");
+    }
+
+    #[test]
+    fn structured_notes_are_switched_off_once() {
+        let mut p: MeetingPrefs = serde_json::from_str(r#"{"rev":3,"structured_notes":true}"#).unwrap();
+        p.upgrade();
+        assert!(!p.structured_notes);
+        // switched on again by hand afterwards: it stays on
+        p.structured_notes = true;
+        p.upgrade();
+        assert!(p.structured_notes);
     }
 
     #[test]

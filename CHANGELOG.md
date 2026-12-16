@@ -2,6 +2,10 @@
 
 New features by version. Bug fixes are not itemised.
 
+## [0.9.1] - 2026-12-16
+
+- Meeting notes: better notes for long meetings with local models. Structured notes are now off by default
+
 ## 0.9.0 (2026-12-15)
 
 Brings together 0.8.1 to 0.9.0.

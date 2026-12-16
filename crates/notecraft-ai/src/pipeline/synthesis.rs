@@ -1365,7 +1365,7 @@ pub(super) fn run(
     glossary
         .push_str(&format!("\nWrite every extracted line in {}; names and terms stay as they are.", lang_name(lang)));
 
-    let context = clean_answer_text(&llm(&context_prompt(req, &cleaned, speakers))?);
+    let context = clean_answer_text(&llm(&excerpt_context_prompt(req, &cleaned, speakers))?);
     progress.advance();
 
     let sections = "TL;DR; Decisions; Actions; Summary; Open points";
@@ -1640,6 +1640,34 @@ pub(super) fn voices_for(found: Vec<Voice>, req: &NotesRequest, transcript: &str
     } else {
         found
     }
+}
+
+fn excerpt(cleaned: &str, from_start: bool, n: usize) -> String {
+    let chars: Vec<char> = cleaned.chars().collect();
+    if chars.len() <= n {
+        return cleaned.to_string();
+    }
+    if from_start {
+        chars[..n].iter().collect()
+    } else {
+        chars[chars.len() - n..].iter().collect()
+    }
+}
+
+fn excerpt_context_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) -> Prompt {
+    let system = format!(
+        "{FORMAT} You prepare the reader of a long meeting transcript. From the excerpts, write a briefing of at most 100 words in plain text, as three lines: \"Purpose: …\", \"Main subjects: …\", \"Names and terms to keep as written: …\". Use only what the excerpts say, never guess. The transcript is automatic speech recognition, so names may be misspelled. {LANG}"
+    );
+    let user = format!(
+        "Meeting: {}\nDate: {}\n{}{}\n<beginning>\n{}\n</beginning>\n\n<end>\n{}\n</end>",
+        req.title,
+        req.date,
+        super::speakers_line(speakers),
+        super::page_notes_block(req),
+        excerpt(cleaned, true, 3500),
+        excerpt(cleaned, false, 3500)
+    );
+    Prompt { max_tokens: Some(400), temperature: Some(0.1), ..Prompt::new(system, user) }
 }
 
 #[cfg(test)]
