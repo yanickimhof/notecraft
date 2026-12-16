@@ -84,18 +84,18 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 
 ## Meeting notes
 
-1. Type `/meeting` and press **Start recording**. The speech model downloads once (60 MB to 3.1 GB; the two full precision models give the most faithful transcripts).
-2. Choose the language (by default French or English, checked on every sentence, so a meeting can change language), and what to record: **microphone**, **system audio** (video calls, macOS 14.6 or later), or both.
+1. Type `/meeting` and press **Record**. The models for meetings download once.
+2. There is nothing to choose: French or English is detected on every sentence, and NoteCraft records your microphone and what the Mac plays (video calls, macOS 14.6 or later).
 3. The transcript appears live, with the time of each line.
-4. When you stop, your AI engine writes the notes from the transcript, following the selected template. The card says who wrote them (on this Mac or in the cloud) and offers to rewrite them with the other. Lines with a name, number or time not found in the transcript end with "(uncertain)". Notes by the AI can be switched off in Settings, Meetings.
+4. When you stop, a local model writes the notes from the transcript, following the selected template. With a cloud engine nothing is sent until you click to write the notes. The card says who wrote them (on this Mac or in the cloud) and offers to rewrite them with the other. Lines with a name, number or time not found in the transcript end with "(uncertain)".
 
 **Speakers**
 - They are told apart by their voices (**Speaker 1**, **Speaker 2**, and **Me** for your microphone), on your Mac. Similar voices or very short replies can be mixed up.
 - When you record the microphone and system audio together, the microphone is told apart too: your own words are marked **Me**, people next to you get their own number, and what the microphone only heard from your speakers is left out. With the **Speaker model**, your voice is learnt from your calls (Settings, Meetings, **Your voice**, where you can also forget it).
-- Meetings in a room are handled too: see the **Tell the voices apart** setting.
-- With the optional **Speaker model** (27 MB) downloaded in the settings, voices are told apart by a neural model, which is much more reliable than the built-in method.
+- Meetings in a room are handled too: when people speak and the Mac plays nothing, the voices are told apart on the microphone.
+- Voices are told apart by a neural model, installed with the other models for meetings.
 - **Train your voice** (Settings, Meetings, Your voice, Train): read the six sentences shown, about 40 seconds, with your usual microphone. The microphone then tells you apart from the people next to you from the first meeting. Calls keep refining it.
-- **Voice detection** (Settings, Meetings): a 1 MB download. Whisper then ignores silence and noise, which removes most invented sentences. It can be switched off.
+- A voice detection model lets Whisper ignore silence and noise, which removes most invented sentences.
 - By default NoteCraft records both your microphone and what the Mac plays (the call). macOS asks once for the system audio; the answer is remembered.
 - **Names heard** under the speakers: when someone introduces themselves or is called by name, the name is suggested for that speaker; click it to rename them everywhere.
 - When a voice that is not named yet speaks, the card asks who it is and offers the people expected. Click a speaker under the card to type the real name. Giving two speakers the same name merges them.
@@ -112,10 +112,11 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 - **Install**: shown only while a model for meetings is missing; one button fetches them.
 - **Model for the notes**: shown only when more than one local model is installed.
 - **Recognise voices**: on by default. Your voice and the people you named, each of whom can be forgotten.
+- **Keep the audio of meetings for 30 days**: on by default.
 
-**Search by meaning** (optional, settings next to the meeting options): the quick finder also offers the notes closest in meaning to what you type, even when the words differ. It needs Ollama and an embedding model (0.6 to 1.2 GB), downloaded when you click. The vectors stay in the search index on your Mac.
+**Search by meaning** (optional, in the settings, under AI): the quick finder also offers the notes closest in meaning to what you type, even when the words differ. It needs Ollama and an embedding model (0.6 to 1.2 GB), downloaded when you click. The vectors stay in the search index on your Mac.
 
-**Diagnostic**: the link on the meeting card shows what really happened: settings, the speech engine and language of each piece, text thrown away, sound levels, and who wrote the notes. **Copy** it to send it, or **Show the audio and trace** to open the folder. The audio of each meeting is kept on your Mac for 30 days, outside your notes, to check it or transcribe it again; switch **Keep the audio of meetings** off in Settings, Meetings to stop this. **Transcribe again**, in the same window, runs the kept audio through another engine, language or model, shows both transcripts side by side with simple measures (words per minute, language changes, repeated words, vocabulary found), and lets you replace the transcript if the new one is better; then write the notes again.
+**Diagnostic**: the link on the meeting card shows what really happened: settings, the speech engine and language of each piece, text thrown away, sound levels, and who wrote the notes. **Copy** it to send it, or **Show the audio and trace** to open the folder. The audio of each meeting is kept on your Mac for 30 days, outside your notes, to check it or transcribe it again; switch **Keep the audio of meetings** off in Settings, Meetings to stop this. **Transcribe again**, in the same window, runs the kept audio again, shows both transcripts side by side with simple measures (words per minute, language changes, repeated words, vocabulary found), and lets you replace the transcript if the new one is better; then write the notes again.
 
 **Templates**: pages of the **Transcription templates** section. Their text is the instruction given to the AI. Add or edit them freely.
 

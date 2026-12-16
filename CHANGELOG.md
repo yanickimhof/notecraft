@@ -14,10 +14,11 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - A meeting held in French gets notes in French
 - Calls and in-room meetings are detected automatically
 - Settings show only the model in use. Switching a model off no longer deletes it
+- With a cloud AI, meeting notes are written only when you click. Nothing is sent when a recording stops
 
 ### Removed
 - Structured notes. Notes follow your template
-- Most meeting settings, replaced by automatic defaults
+- Most meeting settings, replaced by automatic defaults. Keeping the audio for 30 days can still be switched off
 
 Requires an Apple silicon Mac with macOS 11 or later (14.6 to record the audio of video calls). Local AI requires Ollama.
 

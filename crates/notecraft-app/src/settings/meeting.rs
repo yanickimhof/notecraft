@@ -1,5 +1,5 @@
 //! Settings, meeting card. Everything has a default that works: what is left is the model that writes the notes
-//! (when there is a choice to make) and whether voices are recognised.
+//! (when there is a choice to make), whether voices are recognised and whether the audio is kept.
 
 use super::*;
 
@@ -169,6 +169,22 @@ impl NcApp {
                     self.meeting_action(crate::meeting::MeetingAction::EraseVoices);
                 }
             }
+        }
+
+        srow_tip(ui, &pal, tr(lang, "meeting_keep_audio"), "", None, tr(lang, "meeting_keep_audio_hint"), |ui| {
+            toggle(ui, &pal, &mut self.prefs.meeting.keep_audio);
+        });
+        // only shown to whoever had switched the notes off, so they can switch them back on
+        let was_off = egui::Id::unique("meeting-settings-notes-were-off");
+        let p = &mut self.prefs.meeting;
+        let mut on = p.notes_ai && p.auto_notes;
+        if !on || ui.ctx().data(|d| d.get_temp::<bool>(was_off)).unwrap_or(false) {
+            ui.ctx().data_mut(|d| d.insert_temp(was_off, true));
+            srow(ui, &pal, tr(lang, "meeting_auto_notes"), "", None, |ui| {
+                if toggle(ui, &pal, &mut on).changed() {
+                    (p.notes_ai, p.auto_notes) = (on, on);
+                }
+            });
         }
 
         ui.add_space(10.0);

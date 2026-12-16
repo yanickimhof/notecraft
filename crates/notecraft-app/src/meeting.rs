@@ -69,6 +69,12 @@ pub struct MeetingPrefs {
 /// Current version of the meeting settings.
 const PREFS_REV: u32 = 5;
 
+/// Whether the notes are written as soon as a recording stops. Never with an engine that is not on this Mac:
+/// a transcript leaves it only when the person clicks.
+fn writes_by_itself(p: &MeetingPrefs, leaves_this_mac: bool) -> bool {
+    p.notes_ai && p.auto_notes && !leaves_this_mac
+}
+
 impl MeetingPrefs {
     /// Brings settings saved by an older version up to date: from 0.8.0, meetings record the microphone and
     /// the system audio by default (macOS asks once for the system audio, then remembers).
@@ -84,7 +90,8 @@ impl MeetingPrefs {
                 .unwrap_or("turbo-f16")
                 .to_string();
         }
-        // these stopped being settings: whatever was chosen before goes back to what works for everyone
+        // these stopped being settings: whatever was chosen before goes back to what works for everyone.
+        // Never what concerns privacy: AI notes and kept audio stay off for whoever switched them off.
         if self.rev < 5 {
             let d = MeetingPrefs::default();
             self.language = d.language;
@@ -92,9 +99,6 @@ impl MeetingPrefs {
             self.source = d.source;
             self.room_voices = d.room_voices;
             self.vad = d.vad;
-            self.notes_ai = d.notes_ai;
-            self.auto_notes = d.auto_notes;
-            self.keep_audio = d.keep_audio;
         }
         self.rev = PREFS_REV;
     }
@@ -1296,8 +1300,9 @@ impl NcApp {
             ..Default::default()
         };
         let (mut wav_mic, mut wav_sys) = (None, None);
+        // audio kept earlier still goes after its 30 days when keeping is switched off
+        trace::prune_audio(AUDIO_DAYS);
         if p.keep_audio && !key.is_empty() {
-            trace::prune_audio(AUDIO_DAYS);
             let n = Trace::load(&key).map_or(0, |t| t.sessions.len()) + 1;
             let dir = trace::meeting_dir(&key);
             let open = |name: String| WavWriter::create(&dir.join(&name)).ok().map(|w| (name, w));
@@ -1841,7 +1846,7 @@ impl NcApp {
             s.save_trace();
             self.rewrite_transcript(&s.target, s.block, &s.parts);
             self.close_transcript(&s.target, s.block);
-            if self.prefs.meeting.auto_notes && self.prefs.meeting.notes_ai {
+            if writes_by_itself(&self.prefs.meeting, self.prefs.ai.leaves_this_mac()) {
                 self.start_notes(s.target, s.block, s.parts.join("\n\n"), None);
             }
         }
@@ -2432,6 +2437,18 @@ mod tests {
     }
 
     #[test]
+    fn notes_are_never_sent_to_a_cloud_engine_without_a_click() {
+        let mut p = MeetingPrefs::default();
+        assert!(writes_by_itself(&p, false));
+        assert!(!writes_by_itself(&p, true));
+        p.auto_notes = false;
+        assert!(!writes_by_itself(&p, false));
+        p.auto_notes = true;
+        p.notes_ai = false;
+        assert!(!writes_by_itself(&p, false));
+    }
+
+    #[test]
     fn what_is_no_longer_a_setting_goes_back_to_its_default() {
         let mut p: MeetingPrefs = serde_json::from_str(
             r#"{"rev":4,"language":"en","situation":"room","source":"mic","room_voices":true,"vad":false,"notes_ai":false,"auto_notes":false,"keep_audio":false,"remember_voices":false,"microphone":"USB","structured_notes":true}"#,
@@ -2439,7 +2456,9 @@ mod tests {
         .unwrap();
         p.upgrade();
         assert_eq!((p.language.as_str(), p.situation.as_str(), p.source.as_str()), ("auto", "auto", "both"));
-        assert!(!p.room_voices && p.vad && p.notes_ai && p.auto_notes && p.keep_audio);
+        assert!(!p.room_voices && p.vad);
+        // what was refused stays refused
+        assert!(!p.notes_ai && !p.auto_notes && !p.keep_audio);
         // what is still a choice is left alone
         assert!(!p.remember_voices);
         assert_eq!(p.microphone, "USB");
