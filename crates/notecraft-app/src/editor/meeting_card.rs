@@ -60,11 +60,6 @@ pub(super) fn meeting_card(
                         if !ready {
                             ui.label(RichText::new(tr(lang, "meeting_loading_model")).size(12.0).color(pal.text_faint));
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if let Some(k) = situation_menu(ui, pal, lang, &v.situation) {
-                                act = Some(crate::meeting::MeetingAction::SetSituation(k));
-                            }
-                        });
                     });
                     ui.label(RichText::new(tr(lang, "meeting_live_hint")).size(12.0).color(pal.text_faint));
                     live_voices(ui, pal, lang, v, bid, &mut act);
@@ -257,18 +252,6 @@ pub(super) fn meeting_card(
         out.actions.push(Action::Meeting(a));
     }
     r.response
-}
-
-const SITUATIONS: [(&str, &str); 4] =
-    [("auto", "sit_auto"), ("headset", "sit_headset"), ("room", "sit_room"), ("hybrid", "sit_hybrid")];
-
-/// The menu that says how the meeting is held (a video call, a room, or both); also while recording.
-fn situation_menu(ui: &mut Ui, pal: &theme::Palette, lang: crate::i18n::Lang, current: &str) -> Option<String> {
-    let items: Vec<(String, String)> =
-        SITUATIONS.iter().map(|(k, t)| (k.to_string(), tr(lang, t).to_string())).collect();
-    let cur =
-        items.iter().find(|(k, _)| k == current).map_or_else(|| tr(lang, "sit_auto").to_string(), |(_, l)| l.clone());
-    quiet_menu(ui, pal, &cur, &items, current, tr(lang, "meeting_situation"))
 }
 
 /// One bubble per person of the meeting being recorded: lit while their voice is heard, a click names a voice

@@ -12,9 +12,6 @@ use crate::AiError;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub mod synthesis;
-pub use synthesis::{Anchor, Enhance};
-
 /// Below this size the transcript is read in one go: parts would only lose context.
 pub const SINGLE_PASS_CHARS: usize = 12_000;
 /// What the app lets a local model read in one go: about 75 minutes of speech, which fits the 32k tokens that are
@@ -73,8 +70,6 @@ pub struct NotesRequest<'a> {
     pub voices: &'a str,
     /// Keep the summary of every stretch of a long meeting, in a toggle under the notes.
     pub detailed: bool,
-    /// Structured notes (two passes, checks, glossary, aliases). Off: the notes follow the template.
-    pub enhance: Enhance<'a>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -89,8 +84,6 @@ pub struct NotesOutput {
     pub warnings: Vec<String>,
     /// Who each "Speaker N" was taken for, as the editable "Voix : ..." line (empty when nobody was named).
     pub voices: String,
-    /// The time of every action in the transcript, checked against it. Kept even when the notes show no times.
-    pub anchors: Vec<Anchor>,
     /// Words that the speech recognition probably got wrong, listed in the note at the top of the notes.
     pub suspects: Vec<String>,
 }
@@ -134,11 +127,8 @@ pub fn write_notes_with(
             }
         }
     }
-    voices = synthesis::voices_for(voices, req, req.transcript);
     // a voice that is only a guess stays "Speaker N" in the transcript the model reads
-    let applied: Vec<Voice> =
-        if req.enhance.on { voices.iter().filter(|v| v.sure).cloned().collect() } else { voices.clone() };
-    let named_transcript = apply_voices(req.transcript, &applied);
+    let named_transcript = apply_voices(req.transcript, &voices);
     let voices_text = voices_line(&voices);
     let req = &NotesRequest { transcript: &named_transcript, ..*req };
     // noise voices lose their label and the names called out in the meeting replace "Speaker N"
@@ -146,9 +136,6 @@ pub fn write_notes_with(
     let segments = clean_segments(&tidy);
     let cleaned = segments.join("\n");
     let speakers = speaker_names(&segments);
-    if req.enhance.on {
-        return synthesis::run(&llm, req, progress, &segments, &tidy, &speakers, &voices, voices_text, warnings);
-    }
     let finish = |md: String| -> String {
         let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
         if wants_times {
@@ -2221,7 +2208,6 @@ mod tests {
             vocabulary: "",
             voices: "",
             detailed: true,
-            enhance: Default::default(),
         };
         let p = single_pass_prompt(&plain, "[00:05] Alice : bonjour", &[]);
         assert!(p.system.contains("never write a time"), "{}", p.system);
@@ -2266,7 +2252,6 @@ mod tests {
             vocabulary: "",
             voices: "",
             detailed: true,
-            enhance: Default::default(),
         };
         let p = write_prompt(&req, "Purpose: x", &[], &[], &[], "");
         assert!(!p.system.contains("two minutes") && !p.system.contains("at most 6 topics"));
@@ -2293,7 +2278,6 @@ mod tests {
             vocabulary: "Atlantis,\nSCION",
             voices: "",
             detailed: true,
-            enhance: Default::default(),
         };
         assert_eq!(all_glossary(&req), "Names and terms spelled this way: Atlantis, SCION");
         let p = single_pass_prompt(&req, "Alice : hello", &[]);
@@ -2367,7 +2351,6 @@ Alice : second part",
             vocabulary: "",
             voices: "",
             detailed: true,
-            enhance: Default::default(),
         };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert!(asked_again.get() >= 2, "every empty part was asked again");
@@ -2455,7 +2438,6 @@ Alice : second part",
             vocabulary: "",
             voices: "",
             detailed: true,
-            enhance: Default::default(),
         };
         let progress = Progress::default();
         let out = write_notes(&llm, &req, &progress).unwrap();
@@ -2511,7 +2493,6 @@ Alice : second part",
             vocabulary: "",
             voices: "",
             detailed: false,
-            enhance: Default::default(),
         };
         write_notes(&llm, &req, &Progress::default()).unwrap();
         let prompts = prompts.borrow();
@@ -2556,7 +2537,6 @@ Alice : second part",
             vocabulary: "",
             voices: "",
             detailed: true,
-            enhance: Default::default(),
         };
         let calls = RefCell::new(0);
         let llm = |p: &Prompt| -> Result<String, AiError> {
@@ -2606,7 +2586,6 @@ Alice : second part",
             vocabulary: "",
             voices: "",
             detailed: true,
-            enhance: Default::default(),
         };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert_eq!((out.parts, *calls.borrow()), (1, 1));
@@ -2752,7 +2731,6 @@ QUESTION: Qui prépare le workshop de fin janvier avec Paul ? | Speaker 4";
             vocabulary: "",
             voices: "",
             detailed: true,
-            enhance: Default::default(),
         };
         let out = write_notes(&llm, &req, &Progress::default()).unwrap();
         assert_eq!(calls.get(), 1);

@@ -4,7 +4,11 @@ New features by version. Bug fixes are not itemised.
 
 ## [0.9.1] - 2026-12-16
 
-- Meeting notes: better notes for long meetings with local models. Structured notes are now off by default
+- Meeting notes: better notes for long meetings with local models.
+- Meetings have almost no settings left: whether voices are recognised, and the model that writes the notes when
+  more than one is installed. Language, what is recorded and whether people are in a room are worked out by
+  themselves, the notes are written when the recording stops, and the models are fetched with one button.
+- Structured notes are gone, with their options.
 
 ## 0.9.0 (2026-12-15)
 

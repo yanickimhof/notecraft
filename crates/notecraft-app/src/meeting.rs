@@ -54,18 +54,6 @@ pub struct MeetingPrefs {
     pub keep_audio: bool,
     /// Notes written by the AI engine; off: the transcript alone, no AI at all for meetings.
     pub notes_ai: bool,
-    /// Keep the notes of every stretch of a long meeting, collapsed under the summary.
-    pub stretch_notes: bool,
-    /// Structured notes: two passes over the whole meeting, checked against the transcript, in one fixed layout.
-    pub structured_notes: bool,
-    /// The workspace glossary for the notes, one term per line; "wrong = right" fixes a known recognition error.
-    pub glossary: String,
-    /// Who a voice is, one per line: "Speaker 1 = Antoine".
-    pub aliases: String,
-    /// Show the "[mm:ss]" of the actions in the notes (the transcript always keeps its times).
-    pub show_times: bool,
-    /// No names of people in the notes, apart from the owner of an action.
-    pub no_names: bool,
     /// Let Whisper skip silence and noise with the voice activity model, once it is downloaded.
     pub vad: bool,
     /// How the meeting is held: "auto", "headset" (a video call with a headset), "room" (people around one
@@ -79,22 +67,9 @@ pub struct MeetingPrefs {
 }
 
 /// Current version of the meeting settings.
-const PREFS_REV: u32 = 4;
+const PREFS_REV: u32 = 5;
 
 impl MeetingPrefs {
-    /// Sets what is recorded for a situation. A call (with a headset or in a hybrid meeting) records the
-    /// microphone and the system audio; a room records the microphone alone and tells the voices apart.
-    pub fn apply_situation(&mut self, situation: &str) {
-        let (source, room) = match situation {
-            "room" => ("mic", true),
-            "hybrid" => ("both", true),
-            _ => ("both", false),
-        };
-        self.situation = if matches!(situation, "headset" | "room" | "hybrid") { situation } else { "auto" }.into();
-        self.source = source.into();
-        self.room_voices = room;
-    }
-
     /// Brings settings saved by an older version up to date: from 0.8.0, meetings record the microphone and
     /// the system audio by default (macOS asks once for the system audio, then remembers).
     pub fn upgrade(&mut self) {
@@ -109,9 +84,17 @@ impl MeetingPrefs {
                 .unwrap_or("turbo-f16")
                 .to_string();
         }
-        // structured notes were on by default in 0.9.0 and wrote poor notes with local models: off, still selectable
-        if self.rev < 4 {
-            self.structured_notes = false;
+        // these stopped being settings: whatever was chosen before goes back to what works for everyone
+        if self.rev < 5 {
+            let d = MeetingPrefs::default();
+            self.language = d.language;
+            self.situation = d.situation;
+            self.source = d.source;
+            self.room_voices = d.room_voices;
+            self.vad = d.vad;
+            self.notes_ai = d.notes_ai;
+            self.auto_notes = d.auto_notes;
+            self.keep_audio = d.keep_audio;
         }
         self.rev = PREFS_REV;
     }
@@ -145,12 +128,6 @@ impl Default for MeetingPrefs {
             room_voices: false,
             keep_audio: true,
             notes_ai: true,
-            stretch_notes: true,
-            structured_notes: false,
-            glossary: String::new(),
-            aliases: String::new(),
-            show_times: false,
-            no_names: true,
             vad: true,
             situation: "auto".into(),
             remember_voices: true,
@@ -186,7 +163,6 @@ pub enum MeetingAction {
     OpenMicSettings,
     OpenAudioSettings,
     SetMicrophone(String),
-    SetLanguage(String),
     /// Switch to this microphone and start again (offered when the first one only sent silence).
     UseMicrophone(String, u64),
     /// Give a speaker of the transcript another name: (meeting block, old name, new name).
@@ -195,8 +171,6 @@ pub enum MeetingAction {
     Diagnostic(u64),
     /// Read the names of the participants from a screenshot (chosen in a file dialog, read on this Mac).
     ReadCapture(u64),
-    /// Switch one option of the settings of the card: "auto_notes" or "remember_voices".
-    Toggle(&'static str),
     /// The same, for an image dropped on the card.
     ReadCaptureFile(u64, std::path::PathBuf),
     /// Take a name off the "Participants:" line of the page.
@@ -207,8 +181,6 @@ pub enum MeetingAction {
     Captured(u64, Vec<String>),
     /// Write the notes again with the other kind of engine: "local" (a model on this Mac) or "cloud".
     NotesWith(u64, String),
-    /// How the meeting is held: "auto", "headset", "room" or "hybrid".
-    SetSituation(String),
     /// A voice of the meeting being recorded is this person: (meeting block, label, name).
     NameVoice(u64, String, String),
     /// Erase the whole voice book.
@@ -242,10 +214,7 @@ pub struct View {
     pub default_mic: Option<String>,
     pub microphone: String,
     pub source: String,
-    /// Spoken language of the transcript: "auto", "en" or "fr".
-    pub language: String,
-    /// How the meeting is held ("auto", "headset", "room", "hybrid") and whether voices are kept.
-    pub situation: String,
+    /// Whether voices are kept.
     pub remember_voices: bool,
     /// People of the meeting being recorded, one bubble each.
     pub bubbles: Vec<BubbleView>,
@@ -257,8 +226,6 @@ pub struct View {
     pub book_size: usize,
     /// The notes will be written by a cloud engine (the transcript itself always stays on this Mac).
     pub notes_cloud: bool,
-    /// Write the notes as soon as the recording stops (a switch of the settings of the card).
-    pub auto_notes: bool,
 }
 
 /// One person of the meeting being recorded.
@@ -553,7 +520,8 @@ pub struct MeetingState {
     notes: Option<NotesJob>,
     download: Option<DownloadJob>,
     /// The model to keep once it is downloaded: the other speech models are then deleted.
-    pub(crate) prune_to: Option<String>,
+    /// The download of the meeting models that is under way, asked for from the settings.
+    pub(crate) installing: Option<&'static str>,
     pub error: Option<String>,
     pub mic_help: bool,
     pub audio_help: bool,
@@ -794,13 +762,10 @@ impl NcApp {
             default_mic: m.default_mic.clone(),
             microphone: self.prefs.meeting.microphone.clone(),
             source: self.prefs.meeting.source.clone(),
-            language: self.prefs.meeting.language.clone(),
-            situation: self.prefs.meeting.situation.clone(),
             remember_voices: self.prefs.meeting.remember_voices,
             bubbles: m.session.as_ref().map(Session::bubbles).unwrap_or_default(),
             free_names: m.session.as_ref().map(Session::free_names).unwrap_or_default(),
             guesses: m.session.as_ref().map(Session::guesses).unwrap_or_default(),
-            auto_notes: self.prefs.meeting.auto_notes,
             notes_cloud: self.prefs.ai.engine != crate::ai_panel::EngineChoice::Ollama
                 && !self.prefs.ai.network_lockdown,
             book_size: if self.prefs.meeting.remember_voices {
@@ -961,26 +926,6 @@ impl NcApp {
                 self.meeting.mics_checked = None;
             }
             MeetingAction::SetMicrophone(m) => self.prefs.meeting.microphone = m,
-            MeetingAction::Toggle(k) => {
-                let p = &mut self.prefs.meeting;
-                match k {
-                    "auto_notes" => p.auto_notes = !p.auto_notes,
-                    "remember_voices" => {
-                        p.remember_voices = !p.remember_voices;
-                        self.meeting.book_cache.set(None);
-                    }
-                    _ => {}
-                }
-            }
-            MeetingAction::SetLanguage(l) => self.prefs.meeting.language = l,
-            MeetingAction::SetSituation(k) => {
-                self.prefs.meeting.apply_situation(&k);
-                // what is recorded cannot change in the middle of a recording
-                let running = self.meeting.session.as_ref().map(|s| s.trace.source.clone());
-                if running.is_some_and(|r| r != self.prefs.meeting.source) {
-                    self.toast = Some((self.t("meeting_situation_later").to_string(), Instant::now()));
-                }
-            }
             MeetingAction::NameVoice(block, label, name) => {
                 let Some(s) = self.meeting.session.as_mut().filter(|s| s.block == block) else { return };
                 s.name_voice(&label, &name);
@@ -1535,9 +1480,6 @@ impl NcApp {
         };
         let structure = notecraft_ai::notes_structure(&tpl, &custom).to_string();
         let vocabulary = prefs.vocabulary.clone();
-        let stretch_notes = prefs.stretch_notes;
-        let (structured, glossary, aliases) = (prefs.structured_notes, prefs.glossary.clone(), prefs.aliases.clone());
-        let (show_times, no_names) = (prefs.show_times, prefs.no_names);
         // the "Voix : ..." line of the notes being replaced, as the person may have corrected it
         let voices = self
             .ws
@@ -1598,14 +1540,7 @@ impl NcApp {
                 page_notes: &page_notes,
                 vocabulary: &vocabulary,
                 voices: &voices,
-                detailed: stretch_notes,
-                enhance: notecraft_ai::pipeline::Enhance {
-                    on: structured,
-                    glossary: &glossary,
-                    aliases: &aliases,
-                    show_times,
-                    no_names,
-                },
+                detailed: false,
             };
             let result = notecraft_ai::pipeline::write_notes_with(&llm, &req, &shared, single_pass).map(|o| {
                 // what may be missing from the notes goes to the log, so a cut is never silent
@@ -2490,19 +2425,6 @@ mod tests {
     }
 
     #[test]
-    fn a_situation_sets_what_is_recorded_and_unknown_ones_fall_back_to_automatic() {
-        let mut p = MeetingPrefs::default();
-        p.apply_situation("room");
-        assert_eq!((p.source.as_str(), p.room_voices, p.situation.as_str()), ("mic", true, "room"));
-        p.apply_situation("hybrid");
-        assert_eq!((p.source.as_str(), p.room_voices, p.situation.as_str()), ("both", true, "hybrid"));
-        p.apply_situation("headset");
-        assert_eq!((p.source.as_str(), p.room_voices), ("both", false));
-        p.apply_situation("nonsense");
-        assert_eq!((p.situation.as_str(), p.source.as_str()), ("auto", "both"));
-    }
-
-    #[test]
     fn older_settings_files_get_the_voice_book_switched_on() {
         let p: MeetingPrefs = serde_json::from_str(r#"{"language":"fr","source":"mic"}"#).unwrap();
         assert!(p.remember_voices);
@@ -2510,14 +2432,18 @@ mod tests {
     }
 
     #[test]
-    fn structured_notes_are_switched_off_once() {
-        let mut p: MeetingPrefs = serde_json::from_str(r#"{"rev":3,"structured_notes":true}"#).unwrap();
+    fn what_is_no_longer_a_setting_goes_back_to_its_default() {
+        let mut p: MeetingPrefs = serde_json::from_str(
+            r#"{"rev":4,"language":"en","situation":"room","source":"mic","room_voices":true,"vad":false,"notes_ai":false,"auto_notes":false,"keep_audio":false,"remember_voices":false,"microphone":"USB","structured_notes":true}"#,
+        )
+        .unwrap();
         p.upgrade();
-        assert!(!p.structured_notes);
-        // switched on again by hand afterwards: it stays on
-        p.structured_notes = true;
-        p.upgrade();
-        assert!(p.structured_notes);
+        assert_eq!((p.language.as_str(), p.situation.as_str(), p.source.as_str()), ("auto", "auto", "both"));
+        assert!(!p.room_voices && p.vad && p.notes_ai && p.auto_notes && p.keep_audio);
+        // what is still a choice is left alone
+        assert!(!p.remember_voices);
+        assert_eq!(p.microphone, "USB");
+        assert_eq!(p.rev, PREFS_REV);
     }
 
     #[test]

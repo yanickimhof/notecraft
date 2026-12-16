@@ -335,9 +335,6 @@ pub enum Glyph {
     /// A circle cut by a slash, after the Grok mark.
     Grok,
     Key,
-    Mic,
-    Speaker,
-    Both,
     None,
 }
 
@@ -426,38 +423,7 @@ fn paint_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
             p.line_segment([c + Vec2::new(4.0, 0.0), c + Vec2::new(4.0, 3.0)], stroke);
             p.line_segment([c + Vec2::new(7.0, 0.0), c + Vec2::new(7.0, 2.6)], stroke);
         }
-        Glyph::Mic => paint_mic(p, c, 1.0, color),
-        Glyph::Speaker => paint_speaker(p, c, 1.0, color),
-        Glyph::Both => {
-            paint_mic(p, c + Vec2::new(-5.0, 0.0), 0.75, color);
-            paint_speaker(p, c + Vec2::new(5.0, 0.0), 0.75, color);
-        }
         Glyph::None => {}
-    }
-}
-
-fn paint_mic(p: &egui::Painter, c: egui::Pos2, k: f32, color: Color32) {
-    use std::f32::consts::PI;
-    let s = Stroke::new(1.4, color);
-    let body = egui::Rect::from_center_size(c + Vec2::new(0.0, -2.0 * k), Vec2::new(5.0 * k, 9.0 * k));
-    p.rect_stroke(body, CornerRadius::same((2.5 * k) as u8), s, egui::StrokeKind::Inside);
-    let pts: Vec<egui::Pos2> =
-        (0..=12).map(|i| c + Vec2::new(0.0, 0.5 * k) + Vec2::angled(PI * i as f32 / 12.0) * 4.8 * k).collect();
-    p.add(egui::epaint::PathShape::line(pts, s));
-    p.line_segment([c + Vec2::new(0.0, 5.3 * k), c + Vec2::new(0.0, 7.5 * k)], s);
-}
-
-fn paint_speaker(p: &egui::Painter, c: egui::Pos2, k: f32, color: Color32) {
-    let s = Stroke::new(1.4, color);
-    let pts: Vec<egui::Pos2> = [(-5.0, -2.5), (-2.0, -2.5), (2.0, -5.5), (2.0, 5.5), (-2.0, 2.5), (-5.0, 2.5)]
-        .iter()
-        .map(|(x, y)| c + Vec2::new(*x * k, *y * k))
-        .collect();
-    p.add(egui::epaint::PathShape::closed_line(pts, s));
-    for r in [3.6_f32, 6.4] {
-        let arc: Vec<egui::Pos2> =
-            (0..=8).map(|i| c + Vec2::new(2.0 * k, 0.0) + Vec2::angled(-0.9 + 1.8 * i as f32 / 8.0) * r * k).collect();
-        p.add(egui::epaint::PathShape::line(arc, s));
     }
 }
 

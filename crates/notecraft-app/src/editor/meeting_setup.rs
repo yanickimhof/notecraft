@@ -11,72 +11,6 @@ fn faint(ui: &mut Ui, pal: &Pal, text: &str) -> egui::Response {
     ui.label(RichText::new(text).size(12.0).color(pal.text_faint))
 }
 
-/// A segmented control (like the one of macOS); the index that was clicked.
-fn segmented(ui: &mut Ui, pal: &Pal, items: &[&str], selected: Option<usize>) -> Option<usize> {
-    let font = FontId::proportional(12.5);
-    let widths: Vec<f32> = items
-        .iter()
-        .map(|t| ui.painter().layout_no_wrap(t.to_string(), font.clone(), pal.text).size().x + 22.0)
-        .collect();
-    let total = widths.iter().sum::<f32>() + 4.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(total, 26.0), Sense::hover());
-    ui.painter().rect_filled(rect, egui::CornerRadius::same(8), pal.active);
-    let mut out = None;
-    let mut x = rect.left() + 2.0;
-    for (n, t) in items.iter().enumerate() {
-        let seg = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 2.0), Vec2::new(widths[n], 22.0));
-        let resp = ui.interact(seg, Id::unique(("meeting-segment", items[0], n)), Sense::click());
-        let on = selected == Some(n);
-        if on {
-            ui.painter().rect_filled(seg, egui::CornerRadius::same(6), pal.bg);
-            ui.painter().rect_stroke(
-                seg,
-                egui::CornerRadius::same(6),
-                Stroke::new(0.5, pal.border),
-                egui::StrokeKind::Inside,
-            );
-        }
-        ui.painter().text(
-            seg.center(),
-            egui::Align2::CENTER_CENTER,
-            *t,
-            font.clone(),
-            if on { pal.text } else { pal.text_secondary },
-        );
-        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            out = Some(n);
-        }
-        x += widths[n];
-    }
-    out
-}
-
-/// A small on/off switch; true when it was clicked.
-fn switch(ui: &mut Ui, pal: &Pal, on: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
-    let bg = if on { pal.text } else { pal.border };
-    ui.painter().rect_filled(rect, egui::CornerRadius::same(10), bg);
-    let x = if on { rect.right() - 10.0 } else { rect.left() + 10.0 };
-    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 7.5, egui::Color32::WHITE);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-}
-
-/// A line of the settings: a label, a short explanation and the switch.
-fn setting(ui: &mut Ui, pal: &Pal, label: &str, sub: &str, on: bool) -> bool {
-    let mut clicked = false;
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            ui.label(RichText::new(label).size(13.0).color(pal.text));
-            faint(ui, pal, sub);
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            clicked = switch(ui, pal, on);
-        });
-    });
-    clicked
-}
-
 /// The line about what stays on this Mac.
 fn footer_text(lang: crate::i18n::Lang, v: &View) -> String {
     let notes = tr(lang, if v.notes_cloud { "meeting_foot_cloud" } else { "meeting_foot_local" });
@@ -192,12 +126,6 @@ pub(super) fn idle(
         if ui.add(start).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             *act = Some(Act::Start(bid));
         }
-        let kinds = ["auto", "headset", "room", "hybrid"];
-        let labels = [tr(lang, "sit_auto"), tr(lang, "seg_call"), tr(lang, "seg_room"), tr(lang, "seg_hybrid")];
-        let cur = kinds.iter().position(|k| *k == v.situation).or(Some(0));
-        if let Some(n) = segmented(ui, pal, &labels, cur) {
-            *act = Some(Act::SetSituation(kinds[n].to_string()));
-        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let arrow = if open { "\u{2303}" } else { "\u{203a}" };
             let text = format!("{} {arrow}", tr(lang, "meeting_settings"));
@@ -210,15 +138,6 @@ pub(super) fn idle(
             }
         });
     });
-    ui.add_space(4.0);
-    let help = match v.situation.as_str() {
-        "headset" => "sit_help_headset",
-        "room" => "sit_help_room",
-        "hybrid" => "sit_help_hybrid",
-        _ => "sit_help_auto",
-    };
-    faint(ui, pal, tr(lang, help));
-
     // the participants: the names of the page; a screenshot of the list is dropped on the card
     ui.add_space(10.0);
     let people = people_on_page(ui, bid, blocks, i);
@@ -370,17 +289,6 @@ fn settings(
     ui.add_space(6.0);
     ui.separator();
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(tr(lang, "meeting_adv_lang")).size(13.0).color(pal.text));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let kinds = ["auto", "fr", "en"];
-            let cur = kinds.iter().position(|k| *k == v.language);
-            if let Some(n) = segmented(ui, pal, &["Auto", "FR", "EN"], cur) {
-                *act = Some(Act::SetLanguage(kinds[n].to_string()));
-            }
-        });
-    });
-    ui.add_space(6.0);
     if v.source != "system" {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr(lang, "meeting_microphone")).size(13.0).color(pal.text));
@@ -405,14 +313,6 @@ fn settings(
         });
         ui.add_space(6.0);
     }
-    if setting(ui, pal, tr(lang, "meeting_adv_voices"), tr(lang, "meeting_adv_voices_sub"), v.remember_voices) {
-        *act = Some(Act::Toggle("remember_voices"));
-    }
-    ui.add_space(6.0);
-    if setting(ui, pal, tr(lang, "meeting_adv_autonotes"), tr(lang, "meeting_adv_autonotes_sub"), v.auto_notes) {
-        *act = Some(Act::Toggle("auto_notes"));
-    }
-    ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         use crate::widgets::text_link;
         if let Some((mode, engine)) = crate::meeting::notes_author(key).filter(|_| has_notes) {
