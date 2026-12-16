@@ -357,16 +357,6 @@ impl NcApp {
         use crate::widgets::text_link;
         let pal = self.pal;
         let lang = self.prefs.lang;
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.add_space(10.0);
-            ui.label(RichText::new(tr(lang, "semantic_title")).size(18.0).color(pal.text));
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(10.0);
-            ui.label(RichText::new(tr(lang, "semantic_what")).size(12.0).color(pal.text_faint));
-        });
-        ui.add_space(2.0);
         let model = self.prefs.semantic.model.clone();
         let enabled = self.prefs.semantic.enabled;
         let status = if !enabled {
@@ -393,7 +383,30 @@ impl NcApp {
         let ram = mac_ram_gb();
         let pulling = self.semantic.pull.as_ref().map(|j| j.tag.clone());
         let mut action: Option<(String, bool)> = None;
-        for m in self.semantic.catalog.embeddings.clone() {
+        // in use: one line. Off: the models to choose from.
+        let in_use = enabled && has_model(&installed, &model);
+        if in_use {
+            if let Some(false) = crate::widgets::model_row(
+                ui,
+                &pal,
+                tr(lang, "semantic_title"),
+                &model,
+                None,
+                tr(lang, "semantic_what"),
+                true,
+            ) {
+                action = Some((model.clone(), false));
+            }
+        } else {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(10.0);
+                ui.label(RichText::new(tr(lang, "semantic_title")).size(13.0).color(pal.text))
+                    .on_hover_text(tr(lang, "semantic_what"));
+            });
+        }
+        let offered = if in_use { Vec::new() } else { self.semantic.catalog.embeddings.clone() };
+        for m in offered {
             let here = has_model(&installed, &m.tag);
             let fetching = pulling.as_deref() == Some(m.tag.as_str());
             let on = enabled && model == m.tag && (here || fetching);

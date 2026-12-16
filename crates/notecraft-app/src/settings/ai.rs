@@ -180,7 +180,7 @@ impl NcApp {
         let mut delete_model: Option<String> = None;
         let list = local && can_pick;
         if list {
-            // one switch per model: on downloads and uses it, off deletes it (after a question)
+            // the model in use alone; switching it off shows the others to choose from, and deletes nothing
             use std::sync::atomic::Ordering;
             let busy = self.ai.pull.is_some();
             let pulling = self
@@ -195,12 +195,20 @@ impl NcApp {
                     entries.push((tag.clone(), size.clone(), false));
                 }
             }
+            // models that only compute embeddings cannot write
+            entries.retain(|(m, _, _)| notecraft_ai::pick_chat_model(std::slice::from_ref(m)).is_some());
+            let choose_id = Id::unique("choose-chat-model");
+            let mut choosing: bool = ui.data(|d| d.get_temp(choose_id)).unwrap_or(false);
+            let collapsed = !choosing && pulling.is_none() && self.ai.models.contains(&current);
+            if collapsed {
+                entries.retain(|(m, _, _)| *m == current);
+            }
             let confirm_id = Id::unique("confirm-delete-chat-model");
             let pending: Option<String> = ui.data(|d| d.get_temp(confirm_id));
             let mut request: Option<(String, bool, bool)> = None;
             for (tag, size, installed) in &entries {
                 let fetching = pulling.as_ref().filter(|p| &p.0 == tag);
-                let on = fetching.is_some() || (*installed && *tag == current);
+                let on = fetching.is_some() || (*installed && *tag == current && !choosing);
                 let sub = match fetching {
                     Some((_, d, t)) => {
                         let pct = (d * 100).checked_div(*t).map_or("…".to_string(), |v| format!("{v}%"));
@@ -220,6 +228,7 @@ impl NcApp {
             }
             if let Some((tag, now_on, installed)) = request {
                 if now_on {
+                    choosing = false;
                     if installed {
                         model = Some(tag);
                     } else if !busy {
@@ -231,9 +240,24 @@ impl NcApp {
                         job.cancel.store(true, Ordering::Relaxed);
                     }
                 } else {
-                    ui.data_mut(|d| d.insert_temp(confirm_id, tag));
+                    choosing = true;
                 }
             }
+            if !collapsed {
+                let installed: Vec<&String> = entries.iter().filter(|e| e.2).map(|e| &e.0).collect();
+                if !installed.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(tr(lang, "chat_free")).size(12.0).color(pal.text_faint));
+                        for tag in installed {
+                            if text_link(ui, &pal, tag).clicked() {
+                                ui.data_mut(|d| d.insert_temp(confirm_id, tag.clone()));
+                            }
+                        }
+                    });
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(choose_id, choosing));
             if let Some(tag) = pending {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(10.0);
@@ -250,20 +274,25 @@ impl NcApp {
                 });
             }
             // any other model of the Ollama library, by its name
-            srow_tip(ui, &pal, tr(lang, "chat_other"), "", None, tr(lang, "chat_other_tip"), |ui| {
-                let tag = self.ai.other_model.trim().to_string();
-                let ok = notecraft_ai::catalog::valid_tag(&tag);
-                if ui.add_enabled(ok && !busy, egui::Button::new(tr(lang, "chat_other_get"))).clicked() {
-                    self.prefs.ai.set_model(tag.clone());
-                    pull_start = Some(tag);
-                    self.ai.other_model.clear();
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.ai.other_model)
-                        .hint_text("gemma4:26b-mlx")
-                        .desired_width(180.0),
-                );
-            });
+            let mut other = |ui: &mut Ui| {
+                srow_tip(ui, &pal, tr(lang, "chat_other"), "", None, tr(lang, "chat_other_tip"), |ui| {
+                    let tag = self.ai.other_model.trim().to_string();
+                    let ok = notecraft_ai::catalog::valid_tag(&tag);
+                    if ui.add_enabled(ok && !busy, egui::Button::new(tr(lang, "chat_other_get"))).clicked() {
+                        self.prefs.ai.set_model(tag.clone());
+                        pull_start = Some(tag);
+                        self.ai.other_model.clear();
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.ai.other_model)
+                            .hint_text("gemma4:26b-mlx")
+                            .desired_width(180.0),
+                    );
+                })
+            };
+            if !collapsed {
+                other(ui);
+            }
         }
         if !list {
             srow(ui, &pal, tr(lang, "ai_model"), "", None, |ui| {
