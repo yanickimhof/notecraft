@@ -2,6 +2,15 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
+## [0.9.2] - Unreleased
+
+**Better meeting notes**
+
+### Fixed
+- People talking in the same room are less often merged into a single speaker
+- A meeting action is left unassigned when nobody was named for it
+- Invitation statuses such as "Accepted" or "Required" are no longer read as participants
+
 ## [0.9.1] - 2026-12-16
 
 **Meetings that just work**
