@@ -6,8 +6,16 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 **Better meeting notes**
 
+### Added
+- The level meter of a recording is in decibels, so a voice a few metres away is visible
+- Simulated meetings to test the transcription and the notes without a real meeting (see docs/meeting-simulation.md)
+
 ### Fixed
 - People talking in the same room are less often merged into a single speaker
+- Two runs on the same meeting give the same notes: the notes are written with a lower temperature
+- A figure corrected during a meeting appears in its last form in the notes
+- A task nobody took on stays in the list of actions, without an owner
+- The owner of an action is the person who took it on, not the person who raised the problem
 - A meeting action is left unassigned when nobody was named for it
 - Invitation statuses such as "Accepted" or "Required" are no longer read as participants
 

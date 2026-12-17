@@ -1,0 +1,35 @@
+Julie: Bonjour à tous, merci d'être là. Aujourd'hui on fait le point sur le portail fournisseurs. Il y a quatre sujets à l'ordre du jour : le périmètre du pilote, le choix de l'hébergement, le budget et la formation. On termine par la sécurité et les prochaines étapes.
+Marc: Avant de commencer, juste une remarque sur le café, la machine est de nouveau en panne au deuxième étage. Bon, ce n'est pas le sujet, on peut y aller.
+Julie: Merci Marc, on notera ça ailleurs. Premier sujet, le périmètre. Paul, tu nous rappelles où on en est sur les sites ?
+Paul: Oui. On a cinq sites candidats : Lyon, Genève, Lausanne, Turin et Bâle. L'inventaire des fournisseurs actifs est fait à moitié. Lyon et Genève sont les plus avancés, les deux autres ont des données incomplètes.
+Nina: Moi je pense qu'on devrait commencer avec les cinq sites, sinon les autres vont se sentir oubliés et on perd de l'élan.
+Luc: Je ne suis pas d'accord. Avec cinq sites, on ne maîtrisera pas le support. Je propose deux sites pour le pilote, Lyon et Genève, et on étend après trois mois si ça se passe bien.
+Sophie: Je suis plutôt d'accord avec Luc. On pourrait peut-être aussi passer à quatre sites, mais je pense que c'est trop pour une première version.
+Julie: Alors on tranche. Qui est pour un pilote sur deux sites seulement ? Marc, Paul, Luc, Sophie, vous êtes d'accord ? Nina, tu peux t'y rallier ?
+Nina: Oui, d'accord, on part sur deux sites. Mais je veux qu'on communique clairement l'extension aux autres.
+Julie: C'est noté. Décision prise : le pilote démarre avec Lyon et Genève, extension à envisager après trois mois.
+Paul: Dans ce cas, je m'occupe de terminer l'inventaire des fournisseurs de Lyon et de Genève, je le fais d'ici la fin du mois.
+Julie: Parfait, Paul, merci. Deuxième sujet, l'hébergement. Marc, tu as comparé les options.
+Marc: Oui. Option A, on héberge nous-mêmes dans notre datacenter. Option B, une solution hébergée chez un fournisseur européen. Option C, un cloud public américain. La C est la moins chère, mais elle pose un problème de souveraineté des données.
+Sophie: La C est exclue pour nous, la direction l'a déjà dit. Entre A et B, la différence c'est surtout le délai et l'exploitation.
+Marc: Exactement. Avec A il faut six mois pour monter l'infrastructure et recruter. Avec B on peut démarrer en six semaines, mais on dépend d'un prestataire pour la maintenance.
+Luc: Pour un pilote, B est clairement plus raisonnable. Si le pilote réussit, on pourra réétudier A.
+Nina: Je suis d'accord avec B. Est-ce que le contrat inclut une clause de sortie, au cas où ?
+Marc: C'est justement un point à vérifier. Le contrat n'est pas encore signé, il faudrait relancer le fournisseur pour avoir la version finale.
+Julie: Bon. Je résume : on choisit l'option B, hébergement chez le fournisseur européen. Tout le monde est d'accord ? Pas d'objection ? Très bien, c'est décidé.
+Sophie: Quelqu'un doit relancer le fournisseur pour le contrat, mais on n'a pas dit qui.
+Julie: On y reviendra. Troisième sujet, le budget. Sophie, tu as les chiffres.
+Sophie: Oui. Au départ j'avais annoncé cent vingt mille francs pour le pilote. Mais j'ai fait une erreur, j'avais compté deux fois la licence. Le bon montant est de quatre-vingt-quinze mille francs.
+Luc: Donc quatre-vingt-quinze mille, c'est bien le chiffre à retenir ?
+Sophie: Oui, quatre-vingt-quinze mille francs, licence et déploiement compris. La formation n'est pas dans ce montant.
+Nina: Pour la formation, j'imagine un budget d'environ quinze mille francs, mais ce n'est pas encore validé par la direction, c'est juste mon estimation.
+Julie: D'accord. Le budget du pilote est validé à quatre-vingt-quinze mille francs. La formation reste à confirmer, on ne décide rien aujourd'hui.
+Nina: Je prépare le plan de formation et je vous l'envoie avant le quinze janvier.
+Julie: Merci Nina. Dernier sujet, la sécurité. Luc, tu voulais en parler.
+Luc: Oui, deux questions. D'abord l'audit de sécurité avant la mise en production : je ne sais pas encore s'il faut le faire avant ou après le pilote. Ensuite, la durée de conservation des données des fournisseurs. Je ne connais pas la règle exacte.
+Sophie: Pour la durée de conservation, il faut demander au service juridique. Luc, c'est toi qui connais le mieux le sujet, tu peux t'en charger ?
+Luc: D'accord, je pose la question au juridique et je reviens vers vous.
+Julie: Pour l'audit, on ne tranche pas aujourd'hui, on garde la question ouverte. Un dernier point : la réunion de pilotage du lundi tombe souvent sur des jours fériés. Je propose de la déplacer au mardi à quatorze heures. Ça convient à tout le monde ?
+Marc: Pour moi c'est bon, mardi quatorze heures.
+Paul: Pareil pour moi.
+Julie: Alors c'est décidé, la réunion de pilotage passe au mardi à quatorze heures. Notre prochain rendez-vous est donc le mardi douze janvier à quatorze heures. Merci à tous et bonne fin de journée.

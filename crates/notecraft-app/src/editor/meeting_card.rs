@@ -55,7 +55,7 @@ pub(super) fn meeting_card(
                         let (bar, _) = ui.allocate_exact_size(Vec2::new(90.0, 6.0), Sense::hover());
                         ui.painter().rect_filled(bar, egui::CornerRadius::same(3), pal.border);
                         let mut fill = bar;
-                        fill.set_width(bar.width() * (level * 6.0).clamp(0.0, 1.0));
+                        fill.set_width(bar.width() * notecraft_meeting::audio::meter(level));
                         ui.painter().rect_filled(fill, egui::CornerRadius::same(3), pal.accent);
                         if !ready {
                             ui.label(RichText::new(tr(lang, "meeting_loading_model")).size(12.0).color(pal.text_faint));

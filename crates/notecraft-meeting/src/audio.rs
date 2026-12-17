@@ -125,6 +125,27 @@ impl Track {
     }
 }
 
+/// Where a loudness (RMS, 0.0 to 1.0) stands on a level meter, 0.0 to 1.0. The meter is in decibels, like the
+/// ear: a voice two metres away (about -40 dB) fills a third of it instead of a few pixels. Silence is under
+/// -55 dB, a close voice is near the end at -20 dB.
+pub fn meter(level: f32) -> f32 {
+    let db = 20.0 * level.max(1e-6).log10();
+    ((db + 55.0) / 35.0).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use super::meter;
+
+    #[test]
+    fn a_far_voice_still_moves_the_meter() {
+        assert_eq!(meter(0.0), 0.0);
+        assert!(meter(0.01) > 0.35, "a voice two metres away must be seen");
+        assert!(meter(0.1) > 0.99);
+        assert!(meter(0.05) > meter(0.01) && meter(0.01) > meter(0.003));
+    }
+}
+
 /// A running recording.
 pub struct Recorder {
     mic: Arc<Track>,

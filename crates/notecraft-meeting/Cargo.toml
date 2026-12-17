@@ -27,3 +27,7 @@ block2 = "0.6"
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSString", "NSURL", "NSError", "NSEnumerator"] }
 objc2-vision = { version = "0.3", default-features = false, features = ["std", "alloc", "VNRequest", "VNRequestHandler", "VNRecognizeTextRequest", "VNObservation"] }
+
+[dev-dependencies]
+# Noise removal (RNNoise) tried in the simulation example only: it did not improve the transcription.
+nnnoiseless = { version = "0.5", default-features = false }

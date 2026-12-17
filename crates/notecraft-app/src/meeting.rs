@@ -1964,7 +1964,7 @@ impl NcApp {
                 ui.add_space(6.0);
                 let level = e.recorder.as_ref().map_or(0.0, |r| r.level());
                 ui.add(
-                    egui::ProgressBar::new((level * 8.0).clamp(0.0, 1.0))
+                    egui::ProgressBar::new(notecraft_meeting::audio::meter(level))
                         .desired_width(300.0)
                         .text(format!("{secs} s")),
                 );

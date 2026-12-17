@@ -688,7 +688,7 @@ fn single_pass_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) ->
     let times = times_rule(structure_wants_times(req.structure));
     let lang = notes_language_rule(req.structure, req.transcript);
     let system = format!(
-        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. A decision is only what people explicitly agreed, a task only what somebody took on or was asked to do: a joke, a remark or a suggestion is neither, and neither is a question, a draft or people thinking aloud about who should see or do what. Many meetings end without any decision: then say that none was taken and put the subject under the open points. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
+        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. A decision is only what people explicitly agreed, a task only what somebody took on or was asked to do: the owner of a task is the person who took it on or was asked by name to do it, never the person who only raised the problem; a task somebody said has to be done but nobody took on stays in the list, with no owner; a joke, a remark or a suggestion is neither, and neither is a question, a draft or people thinking aloud about who should see or do what. Many meetings end without any decision: then say that none was taken and put the subject under the open points. A figure or date that was corrected during the meeting counts only in its last form. Never write \"Speaker 1\" or the like in the notes: say \"a participant\" when nobody is named. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}{}\n<transcript>\n{}\n</transcript>\n\nTask: {}\n\n{lang}",
@@ -700,7 +700,8 @@ fn single_pass_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) ->
         cleaned,
         req.structure
     );
-    Prompt::new(system, user)
+    // low temperature: the notes extract what was said, and two runs on the same meeting must not differ
+    Prompt { temperature: Some(0.1), ..Prompt::new(system, user) }
 }
 
 fn speakers_line(speakers: &[String]) -> String {

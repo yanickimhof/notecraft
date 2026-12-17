@@ -46,6 +46,7 @@ A short assistant then helps you pick your language and folder. Nothing is downl
 
 - [User guide](docs/user-guide.md)
 - [Technical guide](docs/technical.md), [architecture](docs/architecture.md), [MCP server](docs/mcp.md)
+- [Testing meetings with simulations](docs/meeting-simulation.md)
 - [Security](SECURITY.md)
 - [Changelog](CHANGELOG.md)
 
