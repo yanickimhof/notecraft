@@ -85,6 +85,8 @@ const STATUSES: &[&str] = &[
     "optional",
     "unknown",
     "pending",
+    "resource",
+    "ressource",
     "accepté",
     "acceptée",
     "refusé",
@@ -240,7 +242,15 @@ mod tests {
 
     #[test]
     fn the_answer_to_an_invitation_is_not_a_person() {
-        let found = names_in(&v(&["Accepted", "Declined", "Julie Martin Accepted", "Tentative", "Marc", "Provisoire"]));
+        let found = names_in(&v(&[
+            "Accepted",
+            "Declined",
+            "Julie Martin Accepted",
+            "Tentative",
+            "Marc",
+            "Provisoire",
+            "Resource",
+        ]));
         assert_eq!(found, vec!["Julie Martin", "Marc"]);
     }
 

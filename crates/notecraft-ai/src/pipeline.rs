@@ -1865,6 +1865,13 @@ fn ground_owner_line(line: &str, transcript: &str, nobody: &str) -> Option<Strin
     let body = &line[body_at..];
     let (a, b) = *clock_tags(line).first()?;
     let at = clock_secs(&line[a..b])?;
+    // the model often starts with the word "Action": the person comes after it
+    if let Some((label, rest)) = body.split_once(" \u{2014} ") {
+        if ["action", "tache", "task"].contains(&fold(label.trim().trim_matches('*')).as_str()) {
+            let plain = format!("{}{rest}", &line[..body_at]);
+            return Some(ground_owner_line(&plain, transcript, nobody).unwrap_or(plain));
+        }
+    }
     let owner = body.split_once(" \u{2014} ")?.0.trim().trim_matches('*');
     let words: Vec<String> = owner.split_whitespace().map(fold).filter(|w| w.chars().count() >= 3).collect();
     let person = !words.is_empty()
@@ -2638,6 +2645,19 @@ Alice : second part",
         assert_eq!(ground_owners(line, named), line);
         let mine = "[28:46] Me : I have the file, I will take a first look.";
         assert_eq!(ground_owners(line, mine), line);
+    }
+
+    #[test]
+    fn the_word_action_is_not_an_owner() {
+        let t = "[53:37] Speaker 1 : the platform needs an API.\n[41:20] Speaker 1 : Julie is working on the models.";
+        assert_eq!(
+            ground_owners("- [ ] Action \u{2014} Paul \u{2014} Clarify the API [53:37]", t),
+            "- [ ] Unassigned \u{2014} Clarify the API [53:37]"
+        );
+        assert_eq!(
+            ground_owners("- [ ] Action \u{2014} Julie \u{2014} Choose the models [41:20]", t),
+            "- [ ] Julie \u{2014} Choose the models [41:20]"
+        );
     }
 
     #[test]
