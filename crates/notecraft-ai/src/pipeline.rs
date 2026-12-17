@@ -140,7 +140,7 @@ pub fn write_notes_with(
         let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
         if wants_times {
             // the times are the transcript's, not the model's: each one is looked up again from the words of its line
-            fix_times(&md, &tidy)
+            ground_owners(&fix_times(&md, &tidy), &tidy)
         } else {
             strip_times(&md)
         }
@@ -688,7 +688,7 @@ fn single_pass_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) ->
     let times = times_rule(structure_wants_times(req.structure));
     let lang = notes_language_rule(req.structure, req.transcript);
     let system = format!(
-        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. A decision is only what people explicitly agreed, a task only what somebody took on or was asked to do: a joke, a remark or a suggestion is neither. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
+        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. A decision is only what people explicitly agreed, a task only what somebody took on or was asked to do: a joke, a remark or a suggestion is neither, and neither is a question, a draft or people thinking aloud about who should see or do what. Many meetings end without any decision: then say that none was taken and put the subject under the open points. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}{}\n<transcript>\n{}\n</transcript>\n\nTask: {}\n\n{lang}",
@@ -1833,6 +1833,65 @@ pub fn fix_times(notes: &str, transcript: &str) -> String {
     s
 }
 
+fn clock_secs(tag: &str) -> Option<u32> {
+    tag.trim_matches(['[', ']']).split(':').try_fold(0u32, |acc, n| Some(acc * 60 + n.trim().parse::<u32>().ok()?))
+}
+
+/// The lines of the transcript said within `around` seconds of `at`.
+fn lines_around(transcript: &str, at: u32, around: u32) -> Vec<&str> {
+    transcript
+        .lines()
+        .filter(|l| split_time(l.trim()).0.and_then(clock_secs).is_some_and(|t| t.abs_diff(at) <= around))
+        .collect()
+}
+
+/// An action keeps the person it is given to only when that person is named around the moment it comes from,
+/// or when the person recording ("Me") speaks there. Otherwise the model guessed, and the action is unassigned.
+pub fn ground_owners(notes: &str, transcript: &str) -> String {
+    let nobody = if looks_french(notes) { "Non attribué" } else { "Unassigned" };
+    let mut out: Vec<String> = Vec::new();
+    for line in notes.lines() {
+        out.push(ground_owner_line(line, transcript, nobody).unwrap_or_else(|| line.to_string()));
+    }
+    let mut s = out.join("\n");
+    if notes.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+fn ground_owner_line(line: &str, transcript: &str, nobody: &str) -> Option<String> {
+    let body_at = line.find("- [ ] ")? + 6;
+    let body = &line[body_at..];
+    let (a, b) = *clock_tags(line).first()?;
+    let at = clock_secs(&line[a..b])?;
+    let owner = body.split_once(" \u{2014} ")?.0.trim().trim_matches('*');
+    let words: Vec<String> = owner.split_whitespace().map(fold).filter(|w| w.chars().count() >= 3).collect();
+    let person = !words.is_empty()
+        && owner.split_whitespace().count() <= 4
+        && owner.chars().next().is_some_and(char::is_uppercase)
+        && !is_generic_speaker(owner);
+    if !person || ["tbd", "non attribue", "unassigned"].contains(&fold(owner).as_str()) {
+        return None;
+    }
+    let near = lines_around(transcript, at, 60);
+    if near.is_empty() {
+        return None;
+    }
+    let named = near.iter().any(|l| {
+        let l = fold(l);
+        words.iter().any(|w| l.contains(w.as_str()))
+    });
+    let i_speak = near.iter().any(|l| {
+        let (who, said) = split_speaker(l.trim());
+        matches!(who.map(fold).as_deref(), Some("me" | "moi")) && said.split_whitespace().count() >= 4
+    });
+    if named || i_speak {
+        return None;
+    }
+    Some(line.replacen(owner, nobody, 1))
+}
+
 /// Cleans the voices of a transcript before it is read. A "Speaker N" that says almost nothing (under 120 characters in all) is noise (a cough, a
 /// word from the next room): it loses its label instead of being taken for a participant. A "Speaker N" that
 /// is called by a first name of the user's vocabulary (in the first words of a turn) at least twice just before it answers ("Nina, tu as
@@ -2568,6 +2627,17 @@ Alice : second part",
         assert!(rule.contains("held in French"), "{rule}");
         let rule = notes_language_rule("## Summary", "Alice : the plan is ready for the client and this is next.");
         assert!(!rule.contains("French"), "{rule}");
+    }
+
+    #[test]
+    fn an_owner_nobody_named_is_removed() {
+        let t = "[02:42] Speaker 1 : Julie, you are in the meeting.\n[19:01] Speaker 1 : it is just a wording.\n[28:46] Speaker 1 : I have the file, I will take a first look.";
+        let line = "- [ ] Julie \u{2014} 17 Dec \u{2014} Review the file [28:46]";
+        assert_eq!(ground_owners(line, t), "- [ ] Unassigned \u{2014} 17 Dec \u{2014} Review the file [28:46]");
+        let named = "[28:40] Speaker 2 : Julie, can you review the file?";
+        assert_eq!(ground_owners(line, named), line);
+        let mine = "[28:46] Me : I have the file, I will take a first look.";
+        assert_eq!(ground_owners(line, mine), line);
     }
 
     #[test]

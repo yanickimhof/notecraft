@@ -75,6 +75,26 @@ const NOT_NAMES: &[&str] = &[
     "paramètres",
 ];
 
+/// The answer to an invitation, or the role in it, written next to a name in Teams or Outlook. It is removed,
+/// and the name beside it is kept.
+const STATUSES: &[&str] = &[
+    "accepted",
+    "declined",
+    "tentative",
+    "required",
+    "optional",
+    "unknown",
+    "pending",
+    "accepté",
+    "acceptée",
+    "refusé",
+    "refusée",
+    "provisoire",
+    "obligatoire",
+    "facultatif",
+    "facultative",
+];
+
 /// The names found in the lines of text of a screenshot: one to four words made of letters, not a word of the
 /// interface, with the marks "(you)", "(host)" or "- Guest" removed, each name once.
 pub fn names_in(lines: &[String]) -> Vec<String> {
@@ -101,7 +121,9 @@ fn candidate(raw: &str) -> Option<String> {
     if let Some((head, _)) = line.split_once(" - ") {
         line = head.trim().to_string();
     }
-    let mut words: Vec<&str> = line.split_whitespace().collect();
+    let mut words: Vec<&str> =
+        line.split_whitespace().filter(|w| !STATUSES.contains(&w.to_lowercase().as_str())).collect();
+    let line = words.join(" ");
     // a microphone or status icon is often read as a lone character after the name
     while words.len() > 1 && words.last().is_some_and(|w| w.chars().count() <= 1) {
         words.pop();
@@ -214,6 +236,12 @@ mod tests {
                 "Luc-Henri Roy"
             ]
         );
+    }
+
+    #[test]
+    fn the_answer_to_an_invitation_is_not_a_person() {
+        let found = names_in(&v(&["Accepted", "Declined", "Julie Martin Accepted", "Tentative", "Marc", "Provisoire"]));
+        assert_eq!(found, vec!["Julie Martin", "Marc"]);
     }
 
     /// Run by hand on a screenshot: `NC_OCR_IMG=/path.png cargo test -p notecraft-meeting ocr_image -- --ignored --nocapture`.

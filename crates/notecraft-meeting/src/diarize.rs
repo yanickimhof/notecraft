@@ -245,6 +245,12 @@ pub const SAME_SPEAKER_COSINE: f32 = 0.5;
 #[cfg(target_os = "macos")]
 pub const MERGE_COSINE: f32 = 0.40;
 
+/// Seconds of speech from which a voice is established. Two established voices are joined only when they are as
+/// alike as two stretches of one speaker: in a room with one microphone different people score above
+/// `MERGE_COSINE`, and joining them on that left a whole meeting as a single speaker.
+#[cfg(target_os = "macos")]
+pub const ESTABLISHED_SECS: f32 = 30.0;
+
 /// A voice with fewer seconds of speech than this in the whole meeting is a stray (a cough, a noise).
 #[cfg(target_os = "macos")]
 pub const STRAY_SECS: f32 = 8.0;
@@ -432,24 +438,26 @@ impl Diarizer {
             if groups.len() < 2 {
                 break;
             }
+            let too_many = limit > 0 && groups.len() > limit;
             let mut best: Option<(usize, usize, f32)> = None;
             for i in 0..groups.len() {
                 for j in i + 1..groups.len() {
                     let c = cosine(&groups[i].centre, &groups[j].centre);
+                    let established = groups[i].secs >= ESTABLISHED_SECS && groups[j].secs >= ESTABLISHED_SECS;
+                    let needed = if established { SAME_SPEAKER_COSINE } else { MERGE_COSINE };
+                    if c < needed && !too_many {
+                        continue;
+                    }
                     if best.is_none_or(|b| c > b.2) {
                         best = Some((i, j, c));
                     }
                 }
             }
-            let Some((i, j, c)) = best else { break };
-            let stray = groups.iter().any(|g| g.secs < STRAY_SECS);
-            let too_many = limit > 0 && groups.len() > limit;
-            if c < MERGE_COSINE && !too_many && !stray {
-                break;
-            }
             // a stray voice joins its own nearest voice, not the globally closest pair
-            let (i, j) = if c < MERGE_COSINE && !too_many {
-                let s = groups.iter().position(|g| g.secs < STRAY_SECS).unwrap_or(0);
+            let (i, j) = if let Some((i, j, _)) = best {
+                (i, j)
+            } else {
+                let Some(s) = groups.iter().position(|g| g.secs < STRAY_SECS) else { break };
                 let n = (0..groups.len())
                     .filter(|k| *k != s)
                     .max_by(|a, b| {
@@ -458,8 +466,6 @@ impl Diarizer {
                     })
                     .unwrap_or(0);
                 (s.min(n), s.max(n))
-            } else {
-                (i, j)
             };
             let g = groups.remove(j);
             let keep = &mut groups[i];
@@ -634,6 +640,21 @@ pub(crate) mod tests {
         // two people, over-split into four voices, and a stray
         let map = d.consolidate(0);
         assert_eq!(map, vec![Some(0), Some(0), Some(1), Some(1), Some(1)]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn people_who_sound_somewhat_alike_in_one_room_stay_apart() {
+        // every pair scores 0.45: over the bar for a short voice, under it for two who both spoke for minutes
+        let a = 0.45f32.sqrt();
+        let b = 0.55f32.sqrt();
+        let room = |secs: f32| Diarizer {
+            centres: vec![(vec![a, b, 0.0, 0.0], secs), (vec![a, 0.0, b, 0.0], secs), (vec![a, 0.0, 0.0, b], secs)],
+            ..Diarizer::default()
+        };
+        assert_eq!(room(120.0).consolidate(0), vec![Some(0), Some(1), Some(2)]);
+        assert_eq!(room(10.0).consolidate(0)[..2], [Some(0), Some(0)], "short voices are still put together");
+        assert_eq!(room(120.0).consolidate(1), vec![Some(0); 3], "the number of people expected still wins");
     }
 
     #[cfg(target_os = "macos")]
