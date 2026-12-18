@@ -236,6 +236,31 @@ mod tests {
     }
 
     #[test]
+    fn an_unchanged_sync_duplicate_is_tidied_up_silently() {
+        let (dir, w) = {
+            let (dir, mut w) = ws();
+            let a = w.create_page(None, "Notes").unwrap();
+            w.pages.get_mut(&a).unwrap().blocks = vec![Block::paragraph("same")];
+            w.save_page(&a).unwrap();
+            let path = w.pages[&a].path.clone().unwrap();
+            let twin = path.with_file_name(format!("{} 2.md", path.file_stem().unwrap().to_string_lossy()));
+            fs::copy(&path, &twin).unwrap();
+            (dir, twin)
+        };
+        let w2 = Workspace::open(dir.path()).unwrap();
+        assert!(w2.conflicts.is_empty(), "identical copy is not a conflict");
+        assert!(!w.exists(), "identical copy removed");
+        // a copy that differs is still offered as a conflict
+        let id = w2.pages.keys().next().unwrap().clone();
+        let path = w2.pages[&id].path.clone().unwrap();
+        let twin = path.with_file_name(format!("{} 2.md", path.file_stem().unwrap().to_string_lossy()));
+        fs::write(&twin, fs::read_to_string(&path).unwrap().replace("same", "other")).unwrap();
+        let w3 = Workspace::open(dir.path()).unwrap();
+        assert_eq!(w3.conflicts.len(), 1);
+        assert!(twin.exists());
+    }
+
+    #[test]
     fn a_save_never_overwrites_an_outside_change() {
         let (_dir, mut w) = ws();
         let a = w.create_page(None, "Plan").unwrap();
@@ -267,12 +292,13 @@ mod tests {
         let a = w.create_page(None, "Ideas").unwrap();
         let doc = DocId::Page(a.clone());
         let path = w.pages[&a].path.clone().unwrap();
-        fs::copy(&path, dir.path().join("pages/Ideas 2.md")).unwrap();
+        let edited = fs::read_to_string(&path).unwrap() + "\nsome other edit\n";
+        fs::write(dir.path().join("pages/Ideas 2.md"), &edited).unwrap();
         w.reload().unwrap();
         let new = w.resolve_conflict(&doc, Resolution::KeepBoth).unwrap().unwrap();
         assert_eq!(w.title(&new), "Ideas (conflict copy)");
         assert_eq!(w.pages.len(), 2);
-        fs::copy(&path, dir.path().join("pages/Ideas (Kopie).md")).unwrap();
+        fs::write(dir.path().join("pages/Ideas (Kopie).md"), &edited).unwrap();
         w.reload().unwrap();
         assert!(w.conflict_for(&doc).is_some());
         w.resolve_conflict(&doc, Resolution::KeepThis).unwrap();

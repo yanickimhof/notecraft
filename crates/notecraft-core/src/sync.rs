@@ -196,6 +196,15 @@ pub fn looks_like_conflict_copy(stem: &str) -> bool {
     false
 }
 
+/// True when two files hold the same text, ignoring line endings and surrounding blank space.
+pub fn same_text(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| fs::read_to_string(p).ok().map(|t| t.replace("\r\n", "\n").trim().to_string());
+    match (norm(a), norm(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    }
+}
+
 /// Order files that claim the same id: lowest first is the original.
 /// The name NoteCraft gave it (`<slug>-<id>`) wins, then names that don't
 /// look like conflict copies, then the oldest.

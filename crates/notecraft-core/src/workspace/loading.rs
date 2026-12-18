@@ -96,6 +96,12 @@ pub(super) fn split_duplicates<T>(
         let mut it = group.into_iter();
         let Some(first) = it.next() else { continue };
         for (path, _) in it {
+            if sync::looks_like_conflict_copy(&stem(&path)) && sync::same_text(&first.0, &path) {
+                // a sync tool duplicated an unchanged file ("Page 2.md"): nothing to choose, tidy it up
+                if fs::remove_file(&path).is_ok() {
+                    continue;
+                }
+            }
             warnings.push(format!("{}: another version of {} (conflict)", path.display(), first.0.display()));
             conflicts.push(Conflict { doc: doc_of(&id), original: first.0.clone(), copy: path });
         }
