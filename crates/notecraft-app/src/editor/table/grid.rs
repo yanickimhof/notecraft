@@ -144,7 +144,9 @@ impl EditorState {
                         .map(|r| {
                             (0..cols)
                                 .map(|c| {
-                                    cells[owner_row[r][c]].get(c).and_then(|t| inline::split_fill(t).0.map(str::to_string))
+                                    cells[owner_row[r][c]]
+                                        .get(c)
+                                        .and_then(|t| inline::split_fill(t).0.map(str::to_string))
                                 })
                                 .collect()
                         })
@@ -152,9 +154,7 @@ impl EditorState {
                     let has_below: Vec<Vec<bool>> = (0..rows)
                         .map(|r| {
                             (0..cols)
-                                .map(|c| {
-                                    r + 1 < rows && cells[r + 1].get(c).is_some_and(|t| inline::is_under(t))
-                                })
+                                .map(|c| r + 1 < rows && cells[r + 1].get(c).is_some_and(|t| inline::is_under(t)))
                                 .collect()
                         })
                         .collect();
@@ -217,8 +217,13 @@ impl EditorState {
                                         .show(ui, |ui| ui.set_min_size(Vec2::new(cell_w - 18.0, row_h)));
                                     let rect = shown.response.rect;
                                     let cover = if fill == Color32::TRANSPARENT { pal.bg } else { fill };
-                                    ui.painter().hline(rect.min.x + 1.0..=rect.max.x - 1.0, rect.min.y, Stroke::new(2.0, cover));
-                                    let hit = ui.interact(rect, Id::unique(("table-under", bid, ri, ci)), Sense::click());
+                                    ui.painter().hline(
+                                        rect.min.x + 1.0..=rect.max.x - 1.0,
+                                        rect.min.y,
+                                        Stroke::new(2.0, cover),
+                                    );
+                                    let hit =
+                                        ui.interact(rect, Id::unique(("table-under", bid, ri, ci)), Sense::click());
                                     if hit.clicked() {
                                         self.table_focus = Some((bid, owner_row[ri][ci], ci));
                                     }
@@ -444,21 +449,21 @@ pub(super) fn merge_down(cells: &mut [Vec<String>], c: usize, r0: usize, r1: usi
     if r1 >= cells.len() || r0 >= r1 || (r0..=r1).any(|r| cells[r].get(c).is_none_or(|t| inline::span_of(t) != 1)) {
         return;
     }
-    for r in r0..=r1 {
-        if inline::is_under(&cells[r][c]) {
-            cells[r][c] = inline::set_under(&cells[r][c], false);
+    for row in cells.iter_mut().take(r1 + 1).skip(r0) {
+        if inline::is_under(&row[c]) {
+            row[c] = inline::set_under(&row[c], false);
         }
     }
     let mut text = inline::split_fill(&cells[r0][c]).1.trim().to_string();
-    for r in r0 + 1..=r1 {
-        let other = inline::split_fill(&cells[r][c]).1.trim().to_string();
+    for row in cells.iter_mut().take(r1 + 1).skip(r0 + 1) {
+        let other = inline::split_fill(&row[c]).1.trim().to_string();
         if !other.is_empty() {
             if !text.is_empty() {
                 text.push(' ');
             }
             text.push_str(&other);
         }
-        cells[r][c] = inline::set_under("", true);
+        row[c] = inline::set_under("", true);
     }
     let fill = inline::split_fill(&cells[r0][c]).0.map(str::to_string);
     cells[r0][c] = inline::set_fill(&text, fill.as_deref());
@@ -477,9 +482,9 @@ pub(super) fn unmerge_vertical(cells: &mut [Vec<String>]) {
 
 /// Give a merged cell back its columns and rows.
 pub(super) fn split_cell(cells: &mut [Vec<String>], r: usize, c: usize) {
-    for below in r + 1..cells.len() {
-        match cells[below].get(c) {
-            Some(t) if inline::is_under(t) => cells[below][c] = inline::set_under(&cells[below][c], false),
+    for row in cells.iter_mut().skip(r + 1) {
+        match row.get(c) {
+            Some(t) if inline::is_under(t) => row[c] = inline::set_under(&row[c], false),
             _ => break,
         }
     }

@@ -171,8 +171,8 @@ pub fn read_text(path: &Path) -> Vec<String> {
 fn recognise(path: &Path, correct: bool) -> Vec<String> {
     use objc2::rc::autoreleasepool;
     use objc2::AnyThread;
-    use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
-    use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel};
+    use objc2_foundation::{NSDictionary, NSString, NSURL};
+    use objc2_vision::VNImageRequestHandler;
 
     let Some(p) = path.to_str() else { return Vec::new() };
     // SAFETY: plain Vision calls on objects created here, with a file URL and no callbacks.
@@ -180,6 +180,16 @@ fn recognise(path: &Path, correct: bool) -> Vec<String> {
         let url = NSURL::fileURLWithPath(&NSString::from_str(p));
         let handler =
             VNImageRequestHandler::initWithURL_options(VNImageRequestHandler::alloc(), &url, &NSDictionary::new());
+        run_request(&handler, correct)
+    })
+}
+
+/// Run the text recognition of Vision on an image already handed to `handler`.
+#[cfg(target_os = "macos")]
+fn run_request(handler: &objc2_vision::VNImageRequestHandler, correct: bool) -> Vec<String> {
+    use objc2_foundation::NSArray;
+    use objc2_vision::{VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel};
+    {
         let request = VNRecognizeTextRequest::new();
         request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
         request.setUsesLanguageCorrection(correct);
@@ -197,7 +207,128 @@ fn recognise(path: &Path, correct: bool) -> Vec<String> {
             }
         }
         lines
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "PDFKit", kind = "framework")]
+extern "C" {}
+#[cfg(target_os = "macos")]
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {}
+
+/// A size and a rectangle as PDFKit sends them (two and four doubles).
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Size {
+    width: f64,
+    height: f64,
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    origin: Point,
+    size: Size,
+}
+#[cfg(target_os = "macos")]
+// SAFETY: the same layout and encoding as CGSize and CGRect.
+unsafe impl objc2::Encode for Size {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+}
+#[cfg(target_os = "macos")]
+// SAFETY: the same layout and encoding as CGPoint.
+unsafe impl objc2::Encode for Point {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+}
+#[cfg(target_os = "macos")]
+// SAFETY: the same layout and encoding as CGRect.
+unsafe impl objc2::Encode for Rect {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGRect", &[Point::ENCODING, Size::ENCODING]);
+}
+
+/// Most pages read from one document.
+pub const MAX_PDF_PAGES: usize = 100;
+
+/// The text of a PDF, page by page: the text layer when the page has one, otherwise the page is drawn and
+/// read like a picture. A locked PDF gives nothing. Everything happens on this Mac.
+#[cfg(target_os = "macos")]
+pub fn read_pdf(path: &Path) -> Vec<String> {
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{msg_send, AnyThread};
+    use objc2_foundation::{NSData, NSDictionary, NSString, NSURL};
+    use objc2_vision::VNImageRequestHandler;
+
+    let Some(p) = path.to_str() else { return Vec::new() };
+    let Some(class) = AnyClass::get(c"PDFDocument") else { return Vec::new() };
+    // SAFETY: PDFKit and AppKit messages on objects created here; every pointer is checked for null before use,
+    // and the autorelease pool owns what PDFKit hands back.
+    autoreleasepool(|_| unsafe {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(p));
+        let raw: *mut AnyObject = msg_send![class, alloc];
+        let raw: *mut AnyObject = msg_send![raw, initWithURL: &*url];
+        let Some(doc) = Retained::from_raw(raw) else { return Vec::new() };
+        let locked: bool = msg_send![&*doc, isLocked];
+        if locked {
+            return Vec::new();
+        }
+        let pages: usize = msg_send![&*doc, pageCount];
+        let mut lines = Vec::new();
+        for i in 0..pages.min(MAX_PDF_PAGES) {
+            let page: *mut AnyObject = msg_send![&*doc, pageAtIndex: i];
+            if page.is_null() {
+                continue;
+            }
+            let text: *mut NSString = msg_send![page, string];
+            let layer = if text.is_null() { String::new() } else { (*text).to_string() };
+            if !layer.trim().is_empty() {
+                lines.extend(layer.lines().map(str::to_string));
+                continue;
+            }
+            // a scanned page: draw it twice as large as its box (at most 3000 points) and read it
+            let bounds: Rect = msg_send![page, boundsForBox: 0isize];
+            let scale = (2.0f64).min(3000.0 / bounds.size.width.max(bounds.size.height).max(1.0));
+            let size = Size { width: bounds.size.width * scale, height: bounds.size.height * scale };
+            let image: *mut AnyObject = msg_send![page, thumbnailOfSize: size, forBox: 0isize];
+            if image.is_null() {
+                continue;
+            }
+            let tiff: *mut NSData = msg_send![image, TIFFRepresentation];
+            if tiff.is_null() {
+                continue;
+            }
+            let handler = VNImageRequestHandler::initWithData_options(
+                VNImageRequestHandler::alloc(),
+                &*tiff,
+                &NSDictionary::new(),
+            );
+            lines.extend(run_request(&handler, true));
+        }
+        lines
     })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read_pdf(_path: &Path) -> Vec<String> {
+    Vec::new()
+}
+
+/// The text of a picture or of a PDF, chosen by the file's extension.
+pub fn read_document(path: &Path) -> Vec<String> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        read_pdf(path)
+    } else {
+        read_text(path)
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

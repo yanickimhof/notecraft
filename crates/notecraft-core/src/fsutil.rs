@@ -248,3 +248,39 @@ mod tests {
         assert!(b.ends_with("x 2.md"));
     }
 }
+
+/// The file a workspace-relative path names, only when it really lies inside `root`: no absolute path, no `..`,
+/// and no symbolic link leading out. Pictures and files named by a page come from a synced folder or an
+/// assistant, so anything read on their behalf goes through this.
+pub fn inside_root(root: &Path, rel: &str) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let rel = Path::new(rel);
+    if rel.is_absolute() || rel.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+        return None;
+    }
+    let full = root.join(rel).canonicalize().ok()?;
+    full.starts_with(root.canonicalize().ok()?).then_some(full)
+}
+
+#[cfg(test)]
+mod inside_tests {
+    use super::*;
+
+    #[test]
+    fn only_files_inside_the_workspace_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("assets")).unwrap();
+        fs::write(dir.path().join("assets/a.png"), b"x").unwrap();
+        fs::write(outside.path().join("secret.png"), b"x").unwrap();
+        assert!(inside_root(dir.path(), "assets/a.png").is_some());
+        assert!(inside_root(dir.path(), "assets/missing.png").is_none());
+        assert!(inside_root(dir.path(), "../x.png").is_none());
+        assert!(inside_root(dir.path(), outside.path().join("secret.png").to_str().unwrap()).is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.path().join("secret.png"), dir.path().join("assets/link.png")).unwrap();
+            assert!(inside_root(dir.path(), "assets/link.png").is_none(), "a link leading out is refused");
+        }
+    }
+}

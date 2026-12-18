@@ -99,6 +99,21 @@ impl EditorState {
                 if resp.clicked() {
                     deferred.push(Deferred::Open(path.clone()));
                 }
+                let readable = path.to_lowercase().ends_with(".pdf") && !crate::sealed::is_sealed(path);
+                if readable {
+                    resp.context_menu(|ui| {
+                        if ui.button(tr(env.lang, "img_read")).on_hover_text(tr(env.lang, "pdf_read_tip")).clicked() {
+                            if let Some(file) = notecraft_core::fsutil::inside_root(env.root, path) {
+                                let (tx, ctx2) = (self.ocr_tx.clone(), ui.ctx().clone());
+                                std::thread::spawn(move || {
+                                    let _ = tx.send((bid, notecraft_meeting::ocr::read_document(&file)));
+                                    ctx2.request_repaint();
+                                });
+                            }
+                            ui.close();
+                        }
+                    });
+                }
                 if resp.secondary_clicked() {
                     self.sel_anchor = None;
                     self.selected = Some(bid);

@@ -377,6 +377,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("crop_hint", "Drag over the part to keep. The original file stays.", "Glisse sur la partie à garder. Le fichier d'origine reste."),
     ("crop_apply", "Crop", "Recadrer"),
     ("crop_reset", "Start again", "Recommencer"),
+    ("pdf_read_tip", "Write the text of the PDF below it (read on this Mac; scanned pages are recognised)", "Écrire le texte du PDF dessous (lu sur ce Mac; les pages scannées sont reconnues)"),
     ("img_read_tip", "Write the text of the picture below it (read on this Mac)", "Écrire le texte de l'image dessous (lu sur ce Mac)"),
     ("open", "Open", "Ouvrir"),
     ("drop_files", "Drop files to attach them", "Déposez des fichiers pour les joindre"),
