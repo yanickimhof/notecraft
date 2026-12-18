@@ -6,6 +6,7 @@ mod bar;
 mod grid;
 mod keys;
 mod layout;
+mod ops;
 mod select;
 
 use grid::Drawn;
@@ -160,7 +161,7 @@ impl EditorState {
         }
         if move_row.is_some() || got.drop_row.is_some() {
             // rows shift under merged cells: vertical merges are undone first
-            grid::unmerge_vertical(&mut cells);
+            ops::unmerge_vertical(&mut cells);
         }
         if let Some((from, to)) = move_row {
             let row = cells.remove(from);
@@ -170,7 +171,7 @@ impl EditorState {
         }
         if move_col.is_some() {
             // columns shift under merged cells: the merges are undone first
-            grid::split_all(&mut cells);
+            ops::split_all(&mut cells);
         }
         if let Some((from, to)) = move_col {
             for row in &mut cells {
@@ -183,25 +184,25 @@ impl EditorState {
         add_row |= got.add_row;
         structural |= got.drop_row.is_some() || got.drop_col.is_some() || add_row || got.add_col;
         if let Some((r, c0, c1)) = got.merge {
-            grid::merge_cells(&mut cells, r, c0, c1);
+            ops::merge_cells(&mut cells, r, c0, c1);
             self.select_cells(&ctx, bid, (r, c0), (r, c0));
             structural = true;
         }
         if let Some((c, r0, r1)) = got.vmerge {
-            grid::merge_down(&mut cells, c, r0, r1);
+            ops::merge_down(&mut cells, c, r0, r1);
             self.select_cells(&ctx, bid, (r0, c), (r0, c));
             structural = true;
         }
         if let Some((r, c)) = got.split {
-            grid::split_cell(&mut cells, r, c);
+            ops::split_cell(&mut cells, r, c);
             structural = true;
         }
         if got.drop_col.is_some() {
             // columns shift under merged cells: the merges are undone first
-            grid::split_all(&mut cells);
+            ops::split_all(&mut cells);
         }
         if let Some((col, ascending)) = got.sort {
-            grid::sort_rows(&mut cells, col, ascending);
+            ops::sort_rows(&mut cells, col, ascending);
             structural = true;
         }
         if let Some(r) = got.drop_row {
