@@ -435,6 +435,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("table_row", "Row", "Ligne"),
     ("table_col", "Column", "Colonne"),
     ("cell_merge", "Merge selected cells", "Fusionner les cellules sélectionnées"),
+    ("cell_merge_v", "Merge selected cells downwards", "Fusionner verticalement les cellules sélectionnées"),
     ("cell_split", "Split merged cell", "Séparer la cellule fusionnée"),
     ("sort_az", "Sort A → Z", "Trier A → Z"),
     ("sort_za", "Sort Z → A", "Trier Z → A"),

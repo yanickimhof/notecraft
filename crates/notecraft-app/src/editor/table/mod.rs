@@ -105,8 +105,12 @@ impl EditorState {
         // a caret sent into a cell hidden under a merged one goes to the merged cell
         if let Some((fb, fr, fc)) = self.table_focus.filter(|f| f.0 == bid && f.1 < g.rows && f.2 < g.cols) {
             let mut c = fc;
+            let mut fr = fr;
             while c > 0 && inline::span_of(&cells[fr][c]) == 0 {
                 c -= 1;
+            }
+            while fr > 0 && inline::is_under(&cells[fr][c]) {
+                fr -= 1;
             }
             self.table_focus = Some((fb, fr, c));
         }
@@ -154,6 +158,10 @@ impl EditorState {
                 move_col = Some((from, to));
             }
         }
+        if move_row.is_some() || got.drop_row.is_some() {
+            // rows shift under merged cells: vertical merges are undone first
+            grid::unmerge_vertical(&mut cells);
+        }
         if let Some((from, to)) = move_row {
             let row = cells.remove(from);
             cells.insert(to, row);
@@ -177,6 +185,11 @@ impl EditorState {
         if let Some((r, c0, c1)) = got.merge {
             grid::merge_cells(&mut cells, r, c0, c1);
             self.select_cells(&ctx, bid, (r, c0), (r, c0));
+            structural = true;
+        }
+        if let Some((c, r0, r1)) = got.vmerge {
+            grid::merge_down(&mut cells, c, r0, r1);
+            self.select_cells(&ctx, bid, (r0, c), (r0, c));
             structural = true;
         }
         if let Some((r, c)) = got.split {

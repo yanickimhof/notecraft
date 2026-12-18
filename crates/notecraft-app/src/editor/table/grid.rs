@@ -14,6 +14,8 @@ pub(super) struct Drawn {
     pub(super) sort: Option<(usize, bool)>,
     /// Merge the cells of a row, from a column to another; or split a merged cell.
     pub(super) merge: Option<(usize, usize, usize)>,
+    /// Merge a column's rows downwards: (column, first row, last row).
+    pub(super) vmerge: Option<(usize, usize, usize)>,
     pub(super) split: Option<(usize, usize)>,
     pub(super) drop_row: Option<usize>,
     pub(super) drop_col: Option<usize>,
@@ -41,6 +43,7 @@ impl EditorState {
             col_drag: None,
             sort: None,
             merge: None,
+            vmerge: None,
             split: None,
             drop_row: None,
             drop_col: None,
@@ -123,6 +126,38 @@ impl EditorState {
                             }
                         }
                     });
+                    // for each cell: the row of the cell it is merged under, and whether a cell hangs below it
+                    let owner_row: Vec<Vec<usize>> = (0..rows)
+                        .map(|r| {
+                            (0..cols)
+                                .map(|c| {
+                                    let mut o = r;
+                                    while o > 0 && cells[o].get(c).is_some_and(|t| inline::is_under(t)) {
+                                        o -= 1;
+                                    }
+                                    o
+                                })
+                                .collect()
+                        })
+                        .collect();
+                    let owner_fill: Vec<Vec<Option<String>>> = (0..rows)
+                        .map(|r| {
+                            (0..cols)
+                                .map(|c| {
+                                    cells[owner_row[r][c]].get(c).and_then(|t| inline::split_fill(t).0.map(str::to_string))
+                                })
+                                .collect()
+                        })
+                        .collect();
+                    let has_below: Vec<Vec<bool>> = (0..rows)
+                        .map(|r| {
+                            (0..cols)
+                                .map(|c| {
+                                    r + 1 < rows && cells[r + 1].get(c).is_some_and(|t| inline::is_under(t))
+                                })
+                                .collect()
+                        })
+                        .collect();
                     for (ri, row) in cells.iter_mut().enumerate() {
                         if ri > 0 && filter.as_ref().is_some_and(|f| !row_matches(row, f)) {
                             continue;
@@ -169,6 +204,31 @@ impl EditorState {
                                     continue;
                                 }
                                 let cell_w = span_width(col_ws, ci, span);
+                                if ri > 0 && inline::is_under(cell) {
+                                    // merged with the cell above: same fill, no line between, a click goes up
+                                    let fill = match owner_fill[ri][ci].as_deref() {
+                                        Some(n) => pal.option_tokens(n).0,
+                                        None => Color32::TRANSPARENT,
+                                    };
+                                    let shown = egui::Frame::NONE
+                                        .stroke(Stroke::new(1.0, pal.border))
+                                        .fill(fill)
+                                        .inner_margin(egui::Margin::symmetric(8, 5))
+                                        .show(ui, |ui| ui.set_min_size(Vec2::new(cell_w - 18.0, row_h)));
+                                    let rect = shown.response.rect;
+                                    let cover = if fill == Color32::TRANSPARENT { pal.bg } else { fill };
+                                    ui.painter().hline(rect.min.x + 1.0..=rect.max.x - 1.0, rect.min.y, Stroke::new(2.0, cover));
+                                    let hit = ui.interact(rect, Id::unique(("table-under", bid, ri, ci)), Sense::click());
+                                    if hit.clicked() {
+                                        self.table_focus = Some((bid, owner_row[ri][ci], ci));
+                                    }
+                                    for k in 0..span.max(1) {
+                                        if ci + k < cols {
+                                            got.cell_rects[ri][ci + k] = rect;
+                                        }
+                                    }
+                                    continue;
+                                }
                                 let fill_name = inline::split_fill(cell).0.map(str::to_string);
                                 let fill = match fill_name.as_deref() {
                                     Some(n) => pal.option_tokens(n).0,
@@ -231,8 +291,24 @@ impl EditorState {
                                             }
                                             ui.close();
                                         }
+                                        let one_col = g.selected.filter(|s| s.1 == s.3 && s.2 > s.0);
                                         if ui
-                                            .add_enabled(span > 1, egui::Button::new(tr(env.lang, "cell_split")))
+                                            .add_enabled(
+                                                one_col.is_some(),
+                                                egui::Button::new(tr(env.lang, "cell_merge_v")),
+                                            )
+                                            .clicked()
+                                        {
+                                            if let Some((r0, c, r1, _)) = one_col {
+                                                got.vmerge = Some((c, r0, r1));
+                                            }
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                span > 1 || has_below[ri][ci],
+                                                egui::Button::new(tr(env.lang, "cell_split")),
+                                            )
                                             .clicked()
                                         {
                                             got.split = Some((ri, ci));
@@ -362,8 +438,51 @@ pub(super) fn merge_cells(cells: &mut [Vec<String>], r: usize, c0: usize, c1: us
     cells[r][c0] = inline::set_span(&inline::set_fill(&text, fill.as_deref()), c1 - c0 + 1);
 }
 
-/// Give a merged cell back its columns.
+/// Merge the cells `r0..=r1` of a column into the first one, whose text takes the others' text.
+/// Cells already merged sideways are left alone (nothing happens).
+pub(super) fn merge_down(cells: &mut [Vec<String>], c: usize, r0: usize, r1: usize) {
+    if r1 >= cells.len() || r0 >= r1 || (r0..=r1).any(|r| cells[r].get(c).is_none_or(|t| inline::span_of(t) != 1)) {
+        return;
+    }
+    for r in r0..=r1 {
+        if inline::is_under(&cells[r][c]) {
+            cells[r][c] = inline::set_under(&cells[r][c], false);
+        }
+    }
+    let mut text = inline::split_fill(&cells[r0][c]).1.trim().to_string();
+    for r in r0 + 1..=r1 {
+        let other = inline::split_fill(&cells[r][c]).1.trim().to_string();
+        if !other.is_empty() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&other);
+        }
+        cells[r][c] = inline::set_under("", true);
+    }
+    let fill = inline::split_fill(&cells[r0][c]).0.map(str::to_string);
+    cells[r0][c] = inline::set_fill(&text, fill.as_deref());
+}
+
+/// Undo every vertical merge (before rows are moved, removed or sorted).
+pub(super) fn unmerge_vertical(cells: &mut [Vec<String>]) {
+    for row in cells.iter_mut() {
+        for cell in row.iter_mut() {
+            if inline::is_under(cell) {
+                *cell = inline::set_under(cell, false);
+            }
+        }
+    }
+}
+
+/// Give a merged cell back its columns and rows.
 pub(super) fn split_cell(cells: &mut [Vec<String>], r: usize, c: usize) {
+    for below in r + 1..cells.len() {
+        match cells[below].get(c) {
+            Some(t) if inline::is_under(t) => cells[below][c] = inline::set_under(&cells[below][c], false),
+            _ => break,
+        }
+    }
     let n = inline::span_of(&cells[r][c]);
     if n > 1 {
         for k in 0..n {
@@ -394,6 +513,7 @@ pub(super) fn sort_rows(cells: &mut [Vec<String>], col: usize, ascending: bool) 
         row.get(col).map(|c| inline::split_fill(c).1.trim().to_lowercase()).unwrap_or_default()
     };
     let number = |s: &str| s.replace(['\'', ' ', '\u{a0}'], "").replace(',', ".").parse::<f64>().ok();
+    unmerge_vertical(cells);
     if let Some((_, rest)) = cells.split_first_mut() {
         rest.sort_by(|a, b| {
             let (ka, kb) = (key(a), key(b));
@@ -445,6 +565,20 @@ mod tests {
         assert_eq!(inline::span_of(&t[1][0]), 3);
         split_cell(&mut t, 1, 0);
         assert!((0..3).all(|c| inline::span_of(&t[1][c]) == 1));
+    }
+
+    #[test]
+    fn rows_merge_downwards_and_split_again() {
+        let mut t = table(&[["H1", "H2"], ["a", "x"], ["b", "y"], ["c", "z"]]);
+        merge_down(&mut t, 0, 1, 3);
+        assert_eq!(inline::split_fill(&t[1][0]).1, "a b c");
+        assert!(inline::is_under(&t[2][0]) && inline::is_under(&t[3][0]));
+        assert!(!inline::is_under(&t[2][1]));
+        split_cell(&mut t, 1, 0);
+        assert!((1..4).all(|r| !inline::is_under(&t[r][0])));
+        merge_down(&mut t, 1, 1, 2);
+        sort_rows(&mut t, 0, false);
+        assert!(t.iter().all(|r| !inline::is_under(&r[1])), "a sort undoes vertical merges");
     }
 
     #[test]

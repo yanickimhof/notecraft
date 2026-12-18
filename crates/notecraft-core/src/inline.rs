@@ -64,9 +64,36 @@ fn fill_prefix(text: &str) -> Option<(&str, usize)> {
 
 const SPAN_OPEN: &str = "<!--span:";
 
+const UP_MARK: &str = "<!--up-->";
+
+/// Whether a table cell is merged with the one above it (stored as a hidden `<!--up-->` at its start),
+/// and the rest of the cell.
+fn up_prefix(cell: &str) -> (bool, &str) {
+    match cell.strip_prefix(UP_MARK) {
+        Some(rest) => (true, rest),
+        None => (false, cell),
+    }
+}
+
+/// True for a cell hidden under the cell above it (a vertical merge).
+pub fn is_under(cell: &str) -> bool {
+    up_prefix(cell).0
+}
+
+/// The cell merged with the one above (`true`) or free again; its text and merges are kept.
+pub fn set_under(cell: &str, under: bool) -> String {
+    let rest = up_prefix(cell).1;
+    if under {
+        format!("{UP_MARK}{rest}")
+    } else {
+        rest.to_string()
+    }
+}
+
 /// How many columns a table cell covers (stored as a hidden `<!--span:N-->` at its start) and the rest of
 /// the cell. A cell covered by the one on its left has a span of 0.
 fn span_prefix(cell: &str) -> (usize, &str) {
+    let cell = up_prefix(cell).1;
     if let Some(tail) = cell.strip_prefix(SPAN_OPEN) {
         if let Some(close) = tail.find("-->") {
             if let Ok(n) = tail[..close].parse::<usize>() {
@@ -84,12 +111,10 @@ pub fn span_of(cell: &str) -> usize {
 
 /// The cell merged over `n` columns (1 for an ordinary cell, 0 for one hidden under another).
 pub fn set_span(cell: &str, n: usize) -> String {
+    let under = up_prefix(cell).0;
     let (_, rest) = span_prefix(cell);
-    if n == 1 {
-        rest.to_string()
-    } else {
-        format!("{SPAN_OPEN}{n}-->{rest}")
-    }
+    let body = if n == 1 { rest.to_string() } else { format!("{SPAN_OPEN}{n}-->{rest}") };
+    set_under(&body, under)
 }
 
 /// A table cell's fill colour (stored as a hidden `<!--bg:NAME-->` at its start) and the text after it.
@@ -108,7 +133,7 @@ pub fn set_fill(cell: &str, fill: Option<&str>) -> String {
         Some(n) => format!("{FILL_OPEN}{n}-->{body}"),
         None => body.to_string(),
     };
-    set_span(&filled, span_prefix(cell).0)
+    set_under(&set_span(&filled, span_prefix(cell).0), up_prefix(cell).0)
 }
 
 const COLOR_OPEN: &str = "<span style=\"color:";
@@ -1202,5 +1227,11 @@ mod span_tests {
         assert_eq!(span_of("plain"), 1);
         assert_eq!(set_span(&merged, 1), "<!--bg:blue-->Total");
         assert_eq!(span_of(&set_span("", 0)), 0);
+        // a vertical merge rides along with the other marks
+        let under = set_under(&merged, true);
+        assert!(is_under(&under));
+        assert_eq!((span_of(&under), split_fill(&under)), (2, (Some("blue"), "Total")));
+        assert!(is_under(&set_fill(&set_span(&under, 3), None)));
+        assert!(!is_under(&set_under(&under, false)));
     }
 }

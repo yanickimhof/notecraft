@@ -403,18 +403,23 @@ impl R<'_, '_> {
         for (r, row) in grid.iter().enumerate() {
             s.push_str("<tr>");
             let tag = if r == 0 { "th" } else { "td" };
-            for cell in row {
+            for (c, cell) in row.iter().enumerate() {
                 let span = crate::inline::span_of(cell);
-                if span == 0 {
+                if span == 0 || crate::inline::is_under(cell) {
                     continue;
                 }
+                let down = grid[r + 1..]
+                    .iter()
+                    .take_while(|below| below.get(c).is_some_and(|b| crate::inline::is_under(b)))
+                    .count();
+                let rowspan = if down > 0 { format!(" rowspan=\"{}\"", down + 1) } else { String::new() };
                 let (fill, body) = crate::inline::split_fill(cell);
                 let style = match fill {
                     Some(n) if BLOCK_COLORS.contains(&n) => format!(" class=\"bg-{n}\""),
                     _ => String::new(),
                 };
                 let colspan = if span > 1 { format!(" colspan=\"{span}\"") } else { String::new() };
-                s.push_str(&format!("<{tag}{style}{colspan}>{}</{tag}>", self.text(body)));
+                s.push_str(&format!("<{tag}{style}{colspan}{rowspan}>{}</{tag}>", self.text(body)));
             }
             s.push_str("</tr>");
         }
