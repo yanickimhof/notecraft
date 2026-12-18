@@ -137,7 +137,8 @@ pub fn write_notes_with(
     let cleaned = segments.join("\n");
     let speakers = speaker_names(&segments);
     let finish = |md: String| -> String {
-        let md = tidy_lists(&clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes));
+        let md = clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes);
+        let md = tidy_lists(&list_the_invited(&md, &participants));
         if wants_times {
             // the times are the transcript's, not the model's: each one is looked up again from the words of its line
             ground_owners(&fix_times(&md, &tidy), &tidy)
@@ -688,7 +689,7 @@ fn single_pass_prompt(req: &NotesRequest, cleaned: &str, speakers: &[String]) ->
     let times = times_rule(structure_wants_times(req.structure));
     let lang = notes_language_rule(req.structure, req.transcript);
     let system = format!(
-        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. A decision is only what people explicitly agreed, a task only what somebody took on or was asked to do: the owner of a task is the person who took it on or was asked by name to do it, never the person who only raised the problem; a task somebody said has to be done but nobody took on stays in the list, with no owner; a joke, a remark or a suggestion is neither, and neither is a question, a draft or people thinking aloud about who should see or do what. Many meetings end without any decision: then say that none was taken and put the subject under the open points. A figure or date that was corrected during the meeting counts only in its last form. Never write \"Speaker 1\" or the like in the notes: say \"a participant\" when nobody is named. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
+        "{FORMAT} You turn the transcript of a recorded conversation into notes. The transcript is automatic speech recognition, so some words may be wrong: use the context to fix obvious errors, but never invent names, numbers, dates, decisions, tasks or owners that were not said. A decision is only what people explicitly agreed, a task only what somebody took on or was asked to do: the owner of a task is the person who took it on or was asked by name to do it, never the person who only raised the problem; a task somebody said has to be done but nobody took on stays in the list, with no owner; a joke, a remark or a suggestion is neither, and neither is a question, a draft or people thinking aloud about who should see or do what. Many meetings end without any decision: then say that none was taken and put the subject under the open points. A figure or date that was corrected during the meeting counts only in its last form. A date said without a year is the next one after the date of the meeting: the year of the meeting, or the following year when that day has already passed in it; never write another year. A past event (a pilot of 2024, a previous contract) is never a decision. Never write \"Speaker 1\" or the like in the notes: say \"a participant\" when nobody is named. If something is unclear, say it is unclear. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. {times}"
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}{}\n<transcript>\n{}\n</transcript>\n\nTask: {}\n\n{lang}",
@@ -800,7 +801,7 @@ fn write_prompt(
     };
     let lang = notes_language_rule(req.structure, req.transcript);
     let system = format!(
-        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. If a section of the template has nothing in the extracts, keep its heading and say in one short line that nothing was said. Where the template asks for actions, write them as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only. Write each open point as one complete sentence that can be read alone. A decision is a choice the participants agreed on and acted, never a joke, a remark about a person or an opinion: when there is none, say that no formal decision was taken. An action is a future task with an owner among the participants, never a gesture on the screen (sharing, going back a slide) and never a rhetorical request. {times} When the template gives no length, stay concise. Participants are only the speakers labelled in the transcript and the attendees written on the page. If an owner or a due date is not in an extract, write TBD."
+        "{FORMAT} You write meeting notes from verified extracts of an automatic speech recognition transcript. Use only the extracts: never add a name, number, date, decision, action or owner that is not in them. The template in the task is the authority on the structure, the headings, their order, the length and the level of detail of the notes: follow it exactly and add nothing it does not ask for. If a section of the template has nothing in the extracts, keep its heading and say in one short line that nothing was said. Where the template asks for actions, write them as \"- [ ] Action (owner, due date)\" and every other list as plain \"- \" bullets, never as checkboxes and never with | separators. Never move an item from one list to another: Decisions come only from DECISIONS, Actions only from ACTIONS, Open points only from OPEN QUESTIONS. Open questions belong in Open points only. Write each open point as one complete sentence that can be read alone. A decision is a choice the participants agreed on and acted, never a joke, a remark about a person or an opinion: when there is none, say that no formal decision was taken. An action is a future task with an owner among the participants, never a gesture on the screen (sharing, going back a slide) and never a rhetorical request. {times} When the template gives no length, stay concise. Participants are only the speakers labelled in the transcript and the attendees written on the page. If an owner or a due date is not in an extract, write TBD. A date said without a year is the next one after the date of the meeting: the year of the meeting, or the following year when that day has already passed in it; never write another year. A past event (a pilot of 2024, a previous contract) is never a decision."
     );
     let user = format!(
         "Meeting: {}\nDate: {}\n{}{}\nBriefing (may be incomplete; its terms are spellings to keep, not people; use it only to understand the extracts):\n{}\n\n<extracts>\n{}</extracts>\n\nThe extracts were taken in order from the whole transcript, part by part, so the same subject may appear in several places: merge it. Every stretch of the meeting must appear in the notes, each in proportion to what was said in it: the last stretch must not weigh more than the others. They are the only source of the notes.{}\n\nTask: {}\n\n{lang}",
@@ -1578,13 +1579,25 @@ pub fn participants_in(page: &str) -> Vec<String> {
                 _ => {}
             }
         }
-        plain
-            .replace(" et ", ",")
-            .replace(" and ", ",")
-            .replace(" und ", ",")
-            .split([',', ';', '/'])
+        // an address in <...> goes; a list cut by ";" holds "Last, First" entries (Outlook), turned around
+        let plain = plain.split('<').map(|part| part.split_once('>').map_or(part, |x| x.1)).collect::<String>();
+        let outlook = plain.contains(';');
+        let items: Vec<String> = if outlook {
+            plain.split(';').map(|it| turn_around(it.trim())).collect()
+        } else {
+            plain
+                .replace(" et ", ",")
+                .replace(" and ", ",")
+                .replace(" und ", ",")
+                .split([',', '/'])
+                .map(str::to_string)
+                .collect()
+        };
+        items
+            .into_iter()
             .map(|n| n.trim().trim_matches('.').to_string())
             .filter(|n| n.chars().any(char::is_alphabetic) && n.split_whitespace().count() <= 4)
+            .filter(|n| !is_role_label(n) && !is_room(n))
             .collect()
     }
     let lines: Vec<&str> = page.lines().collect();
@@ -1605,6 +1618,106 @@ pub fn participants_in(page: &str) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     out.retain(|n| seen.insert(fold(n)));
     out
+}
+
+/// "Pichon, Dominique" (Outlook) becomes "Dominique Pichon"; anything else is left as it is.
+fn turn_around(item: &str) -> String {
+    match item.split_once(',') {
+        Some((last, first)) if !first.contains(',') && !last.trim().is_empty() && !first.trim().is_empty() => {
+            format!("{} {}", first.trim(), last.trim())
+        }
+        _ => item.to_string(),
+    }
+}
+
+/// The words an invitation puts next to a name: the role, the answer. Never a person.
+fn is_role_label(name: &str) -> bool {
+    const LABELS: &[&str] = &[
+        "required",
+        "optional",
+        "resource",
+        "organizer",
+        "organiser",
+        "accepted",
+        "declined",
+        "tentative",
+        "not responded",
+        "none",
+        "no response",
+        "attendee",
+        "ressource",
+        "obligatoire",
+        "facultatif",
+        "organisateur",
+        "accepte",
+        "refuse",
+        "provisoire",
+        "sans reponse",
+        "requis",
+        "optionnel",
+    ];
+    let f = fold(name);
+    LABELS.contains(&f.as_str())
+}
+
+/// A meeting room or a video-conference equipment ("CH CR 123 - VC"), not a person.
+fn is_room(name: &str) -> bool {
+    let f = fold(name);
+    let words: Vec<&str> = f.split_whitespace().collect();
+    f.ends_with(" vc")
+        || f.contains(" - vc")
+        || f.starts_with("salle ")
+        || f.starts_with("room ")
+        || (words.len() >= 3
+            && words[0].len() == 2
+            && matches!(words[1], "cr" | "mr" | "vc")
+            && words[2].chars().any(|c| c.is_ascii_digit()))
+        || f.contains("meeting room")
+}
+
+/// The participants of the notes are the people invited on the page, not only the voices that were named:
+/// each invited name comes first, then anyone else the notes list who is not one of them.
+pub fn list_the_invited(notes: &str, invited: &[String]) -> String {
+    if invited.is_empty() {
+        return notes.to_string();
+    }
+    let same = |a: &str, b: &str| {
+        let (ta, tb) = (tokens(a), tokens(b));
+        !ta.is_empty() && ta.iter().all(|w| tb.iter().any(|x| fold(x) == fold(w)))
+            || !tb.is_empty() && tb.iter().all(|w| ta.iter().any(|x| fold(x) == fold(w)))
+    };
+    let lines: Vec<&str> = notes.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if !is_participants_line(lines[i]) {
+            out.push(lines[i].to_string());
+            i += 1;
+            continue;
+        }
+        let head = lines[i].trim_end();
+        let (label, inline) = match head.split_once(':') {
+            Some((a, b)) => (format!("{a}:"), b.trim().trim_matches('*').trim().to_string()),
+            None => (head.to_string(), String::new()),
+        };
+        let mut listed: Vec<String> =
+            inline.split([',', ';']).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        let mut j = i + 1;
+        while j < lines.len() && lines[j].trim_start().starts_with("- ") {
+            listed.push(lines[j].trim_start()[2..].trim().to_string());
+            j += 1;
+        }
+        let mut all: Vec<String> = invited.to_vec();
+        all.extend(listed.into_iter().filter(|n| !invited.iter().any(|v| same(v, n))));
+        if label.trim_start().starts_with('#') {
+            out.push(label.trim_end_matches(':').to_string());
+            out.extend(all.iter().map(|n| format!("- {n}")));
+        } else {
+            out.push(format!("{} {}", label.trim_end(), all.join(", ")));
+        }
+        i = j;
+    }
+    out.join("\n")
 }
 
 /// Keeps in the participants list only people who are speakers of the transcript or named on the page.
@@ -2130,6 +2243,25 @@ fn has_unknown_name(line: &str, known: &HashSet<String>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_notes_list_everyone_invited_not_only_the_voices_named() {
+        let notes = "# Participants\n- Yann Donon\n\nSummary";
+        let invited = vec!["Dominique Pichon".to_string(), "Yann Donon".to_string(), "Yanick Imhof".to_string()];
+        let out = list_the_invited(notes, &invited);
+        assert_eq!(out, "# Participants\n- Dominique Pichon\n- Yann Donon\n- Yanick Imhof\n\nSummary");
+        let inline = list_the_invited("Participants: Julie", &["Marc".to_string(), "Julie".to_string()]);
+        assert_eq!(inline, "Participants: Marc, Julie");
+        assert_eq!(list_the_invited("Participants: Julie", &[]), "Participants: Julie");
+    }
+
+    #[test]
+    fn an_outlook_list_loses_its_roles_and_rooms_and_turns_names_around() {
+        let page = "Participants: Pichon, Dominique <d.pichon@acme.test>; Required; Makuch, Ludovic; Resource; CH CR 123 - VC; Donon, Yann; Optional; Imhof, Yanick";
+        assert_eq!(participants_in(page), vec!["Dominique Pichon", "Ludovic Makuch", "Yann Donon", "Yanick Imhof"]);
+        // a list already cut by commas keeps its names, without the labels
+        assert_eq!(participants_in("Participants: Julie, Required, Marc, Optional"), vec!["Julie", "Marc"]);
+    }
+
     use super::*;
     use std::cell::RefCell;
 

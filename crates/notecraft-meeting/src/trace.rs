@@ -44,6 +44,13 @@ pub struct SessionTrace {
     pub audio: Vec<String>,
 }
 
+impl SessionTrace {
+    /// Whether both describe one recording: the same start and the same audio files.
+    pub fn same_recording(&self, other: &SessionTrace) -> bool {
+        self.started == other.started && self.audio == other.audio && !self.started.is_empty()
+    }
+}
+
 /// One piece of audio handed to the speech engine.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -113,7 +120,30 @@ pub fn meeting_dir(key: &str) -> PathBuf {
 impl Trace {
     pub fn load(key: &str) -> Option<Trace> {
         let text = std::fs::read_to_string(meeting_dir(key).join("trace.json")).ok()?;
-        serde_json::from_str(&text).ok()
+        let mut t: Trace = serde_json::from_str(&text).ok()?;
+        t.dedupe();
+        Some(t)
+    }
+
+    /// Older versions saved the end of a recording twice: two sessions with the same start and the same audio
+    /// files. Only the later (complete) one is kept, so the recordings are counted once.
+    pub fn dedupe(&mut self) {
+        let mut kept: Vec<SessionTrace> = Vec::with_capacity(self.sessions.len());
+        for s in std::mem::take(&mut self.sessions) {
+            match kept.last_mut() {
+                Some(last) if last.same_recording(&s) => *last = s,
+                _ => kept.push(s),
+            }
+        }
+        self.sessions = kept;
+    }
+
+    /// Adds a recording's session, or replaces the one already saved for it (the same start and audio files).
+    pub fn put_session(&mut self, session: SessionTrace) {
+        match self.sessions.iter_mut().rev().find(|s| s.same_recording(&session)) {
+            Some(old) => *old = session,
+            None => self.sessions.push(session),
+        }
     }
 
     pub fn save(&self, key: &str) -> std::io::Result<()> {
@@ -433,6 +463,23 @@ pub fn prune_audio(days: u64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_recording_saved_twice_is_counted_once() {
+        let a =
+            SessionTrace { started: "18 Dec 2026 10:00".into(), audio: vec!["1-mic.wav".into()], ..Default::default() };
+        let b = SessionTrace { seconds: 55, chunks: vec![ChunkTrace::default()], ..a.clone() };
+        let other =
+            SessionTrace { started: "18 Dec 2026 11:00".into(), audio: vec!["2-mic.wav".into()], ..Default::default() };
+        let mut t = Trace { sessions: vec![a.clone(), b.clone(), other.clone()], ..Default::default() };
+        t.dedupe();
+        assert_eq!(t.sessions, vec![b.clone(), other]);
+        // saving it again updates it instead of adding a second one
+        let mut t = Trace::default();
+        t.put_session(a);
+        t.put_session(b.clone());
+        assert_eq!(t.sessions, vec![b]);
+    }
+
     use super::*;
 
     fn sample() -> Trace {

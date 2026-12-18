@@ -262,6 +262,11 @@ pub(super) fn idle(
             {
                 *act = Some(Act::Notes(bid));
             }
+            // "Rewrite notes" only rewrites the notes: transcribing the audio again is a different thing, and
+            // sits next to it (it opens the Diagnostic, where the settings of the new transcription are)
+            if has_trace && crate::widgets::text_link(ui, pal, tr(lang, "meeting_replay")).clicked() {
+                *act = Some(Act::Diagnostic(bid));
+            }
             if let Some(a) = template_menu(ui, pal, lang, v) {
                 *act = Some(a);
             }

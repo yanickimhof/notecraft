@@ -82,16 +82,27 @@ fn cut(audio: &[f32]) -> Vec<(usize, Vec<f32>)> {
     out
 }
 
-/// Transcribes recording `n` (1 for the first) kept in `dir` again. `room` is true when the microphone
-/// alone was recorded with the voices told apart.
-pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress) -> Result<Outcome, String> {
-    let load = |name: &str| {
-        let p = dir.join(format!("{n}-{name}.wav"));
-        p.exists().then(|| crate::wav::read(&p)).transpose()
+/// A track in which nothing was ever said: every tenth of a second is below the noise floor.
+pub fn is_silent(audio: &[f32]) -> bool {
+    let window = crate::SAMPLE_RATE / 10;
+    audio.chunks(window.max(1)).all(|w| (w.iter().map(|x| x * x).sum::<f32>() / w.len() as f32).sqrt() < 0.001)
+}
+
+/// Transcribes a recording again from the audio files listed in its trace, kept in `dir`. `room` is true
+/// when the microphone alone was recorded with the voices told apart. A track with no sound is skipped.
+pub fn run(dir: &Path, audio: &[String], room: bool, opts: &Options, progress: &Progress) -> Result<Outcome, String> {
+    let load = |suffix: &str| {
+        let Some(name) = audio.iter().find(|a| a.ends_with(suffix)) else { return Ok(None) };
+        let p = dir.join(name);
+        if !p.exists() {
+            return Ok(None);
+        }
+        // a silent track would only give the engine something to invent
+        crate::wav::read(&p).map(|a| (!is_silent(&a)).then_some(a))
     };
-    let (mic, system) = (load("mic")?, load("system")?);
+    let (mic, system) = (load("-mic.wav")?, load("-system.wav")?);
     if mic.is_none() && system.is_none() {
-        return Err("no audio kept for this recording".into());
+        return Err("no audio kept for this recording (or only silence)".into());
     }
     let (mic_role, sys_role) = roles(mic.as_deref(), system.as_deref(), room);
     // every piece of both tracks, in the order they were spoken
@@ -170,7 +181,7 @@ pub fn run(dir: &Path, n: usize, room: bool, opts: &Options, progress: &Progress
         });
     }
     out.trace.seconds = started.elapsed().as_secs();
-    out.trace.audio = vec![format!("{n}-*.wav")];
+    out.trace.audio = audio.to_vec();
     Ok(out)
 }
 
@@ -206,7 +217,20 @@ mod tests {
     #[test]
     fn a_recording_without_audio_is_refused() {
         let dir = std::env::temp_dir().join(format!("nc-replay-{}", std::process::id()));
-        let r = run(&dir, 1, false, &Options::default(), &Progress::default());
+        let r = run(&dir, &["1-mic.wav".to_string()], false, &Options::default(), &Progress::default());
         assert!(r.unwrap_err().contains("no audio"));
+    }
+
+    #[test]
+    fn the_files_named_by_the_trace_are_used_and_silence_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("nc-replay-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // the recording is the third one saved: its files are not "1-..." and a trace with two saves must not matter
+        let mut w = crate::wav::WavWriter::create(&dir.join("3-mic.wav")).unwrap();
+        w.write(&vec![0.0f32; crate::SAMPLE_RATE * 2]).unwrap();
+        drop(w);
+        let r = run(&dir, &["3-mic.wav".to_string()], false, &Options::default(), &Progress::default());
+        assert!(r.unwrap_err().contains("silence"), "a silent track is not transcribed");
+        assert!(is_silent(&vec![0.0005; 5000]) && !is_silent(&vec![0.2; 5000]));
     }
 }

@@ -792,6 +792,19 @@ pub fn names_in(text: &str, max: usize) -> Vec<String> {
         "Mercredi",
         "Jeudi",
         "Vendredi",
+        "Required",
+        "Optional",
+        "Resource",
+        "Organizer",
+        "Organiser",
+        "Accepted",
+        "Declined",
+        "Tentative",
+        "Participants",
+        "Attendees",
+        "Teams",
+        "Zoom",
+        "Outlook",
     ];
     let mut out: Vec<String> = Vec::new();
     for line in text.lines() {

@@ -452,11 +452,11 @@ impl Session {
         self.trace.events.push(EventTrace { at: self.started.elapsed().as_secs_f32(), what: what.to_string() });
     }
 
-    /// Adds this recording to the meeting's trace on disk.
+    /// Adds this recording to the meeting's trace on disk, or brings the one already saved up to date.
     fn save_trace(&mut self) {
         self.trace.seconds = self.started.elapsed().as_secs();
         let mut t = Trace::load(&self.key).unwrap_or_default();
-        t.sessions.push(self.trace.clone());
+        t.put_session(self.trace.clone());
         if let Err(e) = t.save(&self.key) {
             notecraft_core::log::error(&format!("meeting: could not save the trace: {e}"));
         }
@@ -469,8 +469,8 @@ pub struct Diagnostic {
     target: Target,
     block: u64,
     report: String,
-    /// Recordings to transcribe again (1 for the first), and whether each was a room heard on the microphone.
-    recordings: Vec<(usize, bool)>,
+    /// Recordings to transcribe again (the audio files of each), and whether each was a room heard on the microphone.
+    recordings: Vec<(Vec<String>, bool)>,
     /// Recordings whose audio was not kept.
     missing: usize,
     engine: String,
@@ -481,11 +481,15 @@ pub struct Diagnostic {
     error: Option<String>,
 }
 
+/// What a new transcription sends back: the recordings done and the problems of the others, or why all failed.
+type ReplayMsg = Result<(Vec<replay::Outcome>, Vec<String>), String>;
+
 struct ReplayJob {
     progress: Arc<replay::Progress>,
     /// Recording being done, out of how many.
     part: Arc<std::sync::atomic::AtomicUsize>,
-    rx: Receiver<Result<Vec<replay::Outcome>, String>>,
+    /// The recordings transcribed again, and what went wrong with the others.
+    rx: Receiver<ReplayMsg>,
 }
 
 struct ReplayResult {
@@ -601,6 +605,11 @@ pub fn locate(blocks: &[Block], i: usize) -> Located {
         }
     }
     Located { transcript: None, notes: i + 1..i + 1 }
+}
+
+/// The toggle that holds a meeting's transcript.
+fn is_transcript_block(b: &Block) -> bool {
+    matches!(b.kind, BlockKind::Toggle { .. }) && is_transcript_title(&b.text)
 }
 
 /// The transcript text under the toggle at `j`: one paragraph per piece.
@@ -879,9 +888,9 @@ impl NcApp {
                 let dir = trace::meeting_dir(&key);
                 let mut recordings = Vec::new();
                 let mut missing = 0;
-                for (i, s) in t.sessions.iter().enumerate() {
+                for s in &t.sessions {
                     if s.audio.iter().any(|a| dir.join(a).exists()) {
-                        recordings.push((i + 1, s.chunks.iter().any(|c| c.track == "room")));
+                        recordings.push((s.audio.clone(), s.chunks.iter().any(|c| c.track == "room")));
                     } else {
                         missing += 1;
                     }
@@ -1580,6 +1589,10 @@ impl NcApp {
             let Some(i) = b.iter().position(|x| x.id == block) else { return };
             let depth = b[i].depth;
             let range = locate(b, i).notes;
+            // the notes are replaced, nothing else: never the meeting block or its transcript
+            if b[range.clone()].iter().any(|x| x.kind == BlockKind::Meeting || is_transcript_block(x)) {
+                return;
+            }
             b.drain(range.clone());
             for (k, nb) in new.into_iter().enumerate() {
                 let d = depth + nb.depth;
@@ -2168,18 +2181,20 @@ impl NcApp {
         let (p2, part2) = (progress.clone(), part.clone());
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let mut out = Vec::new();
-            for (k, (n, room)) in recordings.into_iter().enumerate() {
+            // one recording that fails does not cancel the others
+            let (mut out, mut failed) = (Vec::new(), Vec::new());
+            for (k, (audio, room)) in recordings.into_iter().enumerate() {
                 part2.store(k + 1, std::sync::atomic::Ordering::Relaxed);
-                match replay::run(&dir, n, room, &opts, &p2) {
+                match replay::run(&dir, &audio, room, &opts, &p2) {
                     Ok(o) => out.push(o),
-                    Err(e) => {
+                    Err(e) if e == "cancelled" => {
                         let _ = tx.send(Err(e));
                         return;
                     }
+                    Err(e) => failed.push(format!("{}: {e}", k + 1)),
                 }
             }
-            let _ = tx.send(Ok(out));
+            let _ = tx.send(if out.is_empty() { Err(failed.join(" · ")) } else { Ok((out, failed)) });
         });
         d.error = None;
         d.result = None;
@@ -2195,7 +2210,7 @@ impl NcApp {
             Err(_) => Err("the new transcription stopped unexpectedly".into()),
         };
         d.job = None;
-        let outcomes = match r {
+        let (outcomes, failed) = match r {
             Ok(o) => o,
             Err(e) if e == "cancelled" => return,
             Err(e) => {
@@ -2222,6 +2237,9 @@ impl NcApp {
         let after = trace::metrics(&lines, &after_chunks, &vocabulary);
         d.report = trace::report(&t, fr);
         d.result = Some(ReplayResult { table: trace::compare(&before, &after, fr), lines });
+        if !failed.is_empty() {
+            d.error = Some(format!("{} ({})", self.t("meeting_replay_partial"), failed.join(" · ")));
+        }
     }
 
     /// The words given to the speech engine: the person's vocabulary, then the names found in the page above
@@ -2256,7 +2274,13 @@ impl NcApp {
             }
             _ => String::new(),
         };
-        let names = notecraft_meeting::transcribe::names_in(&format!("{title}\n{page}"), 30);
+        // the title does not use up the places of the page's names
+        let mut names = notecraft_meeting::transcribe::names_in(&page, 30);
+        for n in notecraft_meeting::transcribe::names_in(&title, 10) {
+            if !names.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
+                names.push(n);
+            }
+        }
         let mut v = self.prefs.meeting.vocabulary.trim().to_string();
         for n in names {
             if !v.is_empty() {

@@ -328,7 +328,14 @@ fn main() {
         vad: notecraft_meeting::models::vad_installed(),
         speakers: limit,
     };
-    let outcome = replay::run(&kept, 1, is_room, &opts, &Progress::default()).expect("transcription");
+    let outcome = replay::run(
+        &kept,
+        &["1-mic.wav".to_string(), "1-system.wav".to_string()],
+        is_room,
+        &opts,
+        &Progress::default(),
+    )
+    .expect("transcription");
     let _ = std::fs::remove_dir_all(&kept);
 
     // 5. the result against the script

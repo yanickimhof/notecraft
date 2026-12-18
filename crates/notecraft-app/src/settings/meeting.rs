@@ -187,6 +187,19 @@ impl NcApp {
             });
         }
 
+        // names and terms every meeting should spell right (a word a line or separated by commas)
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(RichText::new(tr(lang, "meeting_vocabulary")).size(13.0).color(pal.text));
+        });
+        note(ui, tr(lang, "meeting_vocabulary_sub"), pal.text_faint);
+        ui.add(
+            egui::TextEdit::multiline(&mut self.prefs.meeting.vocabulary)
+                .hint_text(tr(lang, "meeting_vocabulary_hint"))
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        );
         ui.add_space(10.0);
         let cloud = self.prefs.ai.leaves_this_mac();
         note(

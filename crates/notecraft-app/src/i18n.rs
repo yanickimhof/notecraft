@@ -677,7 +677,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("meeting_replay", "Transcribe again", "Retranscrire"),
     ("meeting_replay_hint", "Transcribes the kept audio again with other settings, on this Mac, and compares it with the first transcript. The page changes only if you replace the transcript.", "Retranscrit l'audio conservé avec d'autres réglages, sur ce Mac, et le compare à la première transcription. La page ne change que si vous remplacez la transcription."),
     ("meeting_replay_no_audio", "No audio was kept for this meeting: it can't be transcribed again.", "Aucun audio conservé pour cette réunion : impossible de la retranscrire."),
-    ("meeting_replay_partial", "Some recordings of this meeting have no kept audio: only the others are transcribed again.", "Certains enregistrements de cette réunion n'ont pas d'audio conservé : seuls les autres sont retranscrits."),
+    ("meeting_replay_partial", "Some recordings of this meeting could not be transcribed again (no audio kept, or only silence): the others are done.", "Certains enregistrements de cette réunion n'ont pas pu être retranscrits (audio absent ou silence) : les autres sont faits."),
     ("meeting_replay_auto", "Automatic", "Automatique"),
     ("meeting_replay_start", "Transcribe again", "Retranscrire"),
     ("meeting_replay_running", "Transcribing", "Retranscription"),
