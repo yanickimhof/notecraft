@@ -2,6 +2,26 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
+## [0.9.3] - 2026-12-18
+
+**Cleaner meeting notes, PDFs and merged cells**
+
+### Added
+- The text of a PDF can be read (right-click on the attachment): its text layer, or the recognised text of scanned pages
+- Cells of a table can be merged downwards as well as sideways
+- A page named "Glossary" (or "Glossaire") is read as the vocabulary of the meetings; a line may be written "Elio, Helio → Surelio"
+- A recording can be transcribed again from its kept audio files, with a link next to "Rewrite the notes"
+- The meeting diagnostic warns when one voice carries over 80 % of the speech
+
+### Fixed
+- Invitation lists from Outlook are read properly: roles, rooms and addresses are dropped, "Name, First name" is turned around, and the invited people head the participants
+- An action keeps an owner only if that person speaks in the transcript, and the same fact is no longer repeated in several sections
+- A decision or an action that the transcript does not support is marked with (?)
+- A recording saved twice is counted once, and a failed recording no longer stops the others from being transcribed again
+- The meeting block and its transcript are never removed when the notes are rewritten
+- The custom vocabulary field is back in the settings, and the words of a title no longer use up its 30 names
+- An unchanged sync copy of a page such as "Page 2.md" is removed silently
+
 ## [0.9.2] - 2026-12-18
 
 **Better meeting notes, pictures and tables**
