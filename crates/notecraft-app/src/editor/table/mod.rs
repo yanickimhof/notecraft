@@ -110,6 +110,55 @@ impl EditorState {
             out.actions.push(open_link(address));
         }
 
+        // drag a row by its grip or a column by its strip: a line shows where it will land
+        let (mut move_row, mut move_col) = (None, None);
+        let pointer = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
+        if let (Some((from, stopped)), Some(p)) = (got.row_drag, pointer) {
+            let to = (0..g.rows)
+                .min_by(|&a, &b| {
+                    let d = |r: usize| (got.cell_rects[r][0].center().y - p.y).abs();
+                    d(a).total_cmp(&d(b))
+                })
+                .unwrap_or(from);
+            let rect = got.cell_rects[to][0];
+            let (first, last) = (got.cell_rects[to][0], got.cell_rects[to][g.cols - 1]);
+            let y = if to > from { rect.max.y } else { rect.min.y };
+            ui.painter().hline(first.min.x..=last.max.x, y, Stroke::new(2.5, env.pal.accent));
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            if stopped && to != from {
+                move_row = Some((from, to));
+            }
+        }
+        if let (Some((from, stopped)), Some(p)) = (got.col_drag, pointer) {
+            let to = (0..g.cols)
+                .min_by(|&a, &b| {
+                    let d = |c: usize| (got.cell_rects[0][c].center().x - p.x).abs();
+                    d(a).total_cmp(&d(b))
+                })
+                .unwrap_or(from);
+            let rect = got.cell_rects[0][to];
+            let (top, bottom) = (got.cell_rects[0][to], got.cell_rects[g.rows - 1][to]);
+            let x = if to > from { rect.max.x } else { rect.min.x };
+            ui.painter().vline(x, top.min.y..=bottom.max.y, Stroke::new(2.5, env.pal.accent));
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            if stopped && to != from {
+                move_col = Some((from, to));
+            }
+        }
+        if let Some((from, to)) = move_row {
+            let row = cells.remove(from);
+            cells.insert(to, row);
+            self.select_cells(&ctx, bid, (to, 0), (to, g.cols - 1));
+            structural = true;
+        }
+        if let Some((from, to)) = move_col {
+            for row in &mut cells {
+                let cell = row.remove(from);
+                row.insert(to, cell);
+            }
+            self.select_cells(&ctx, bid, (0, to), (g.rows - 1, to));
+            structural = true;
+        }
         add_row |= got.add_row;
         structural |= got.drop_row.is_some() || got.drop_col.is_some() || add_row || got.add_col;
         if let Some(r) = got.drop_row {

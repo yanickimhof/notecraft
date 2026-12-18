@@ -289,6 +289,78 @@ fn a_speaker_is_renamed_with_one_click_and_enter() {
     );
 }
 
+/// Drags with the primary button from `from` to `to`, running a few frames between the steps.
+fn drag_pointer(h: &mut egui_kittest::Harness<'_, (EditorState, Vec<Block>)>, from: egui::Pos2, to: egui::Pos2) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.event(egui::Event::PointerMoved(from));
+    h.run();
+    h.event(button(from, true));
+    h.run();
+    for step in 1..=6 {
+        h.event(egui::Event::PointerMoved(from + (to - from) * (step as f32 / 6.0)));
+        h.run();
+    }
+    h.event(button(to, false));
+    for _ in 0..3 {
+        h.run();
+    }
+}
+
+#[test]
+fn table_rows_and_columns_move_by_dragging() {
+    let tbl = Block::new(BlockKind::Table, "| a | b |\n| --- | --- |\n| c | d |\n| e | f |");
+    let bid = tbl.id;
+    let mut h = egui_kittest::Harness::builder().with_accessibility_check(false).allow_missing_glyphs().build_ui_state(
+        |ui, (state, blocks): &mut (EditorState, Vec<Block>)| {
+            let pal = Palette::light();
+            let titles = HashMap::new();
+            let meeting = crate::meeting::View::default();
+            let embed = |_: &mut Ui, _: u64, _: &str| {};
+            let env = Env {
+                pal: &pal,
+                lang: Lang::En,
+                root: Path::new("."),
+                titles: &titles,
+                key: "tbl",
+                meeting: &meeting,
+                db_titles: &[],
+                embed: &embed,
+            };
+            state.show(ui, blocks, &env);
+        },
+        (EditorState::default(), vec![tbl]),
+    );
+    theme::install_fonts(&h.ctx);
+    for _ in 0..4 {
+        h.run();
+    }
+    let cell = |h: &egui_kittest::Harness<'_, (EditorState, Vec<Block>)>, r: usize, c: usize| {
+        h.ctx.read_response(Id::unique(("table-cell", bid, r, c))).map(|resp| resp.rect).expect("cell drawn")
+    };
+    // the first row dragged by its grip, below the last row
+    let (first, last) = (cell(&h, 0, 0), cell(&h, 2, 0));
+    let grip = egui::pos2(first.min.x - 12.0, first.center().y);
+    drag_pointer(&mut h, grip, egui::pos2(first.center().x, last.center().y + 4.0));
+    let md = h.state().1[0].text.clone();
+    let order: Vec<&str> = md.lines().filter(|l| !l.contains("---")).collect();
+    assert_eq!(order, ["| c | d |", "| e | f |", "| a | b |"], "{md}");
+    // the first column dragged by its header, after the second
+    for _ in 0..3 {
+        h.run();
+    }
+    let (left, right) = (cell(&h, 0, 0), cell(&h, 0, 1));
+    let strip = egui::pos2(left.center().x, left.min.y - 8.0);
+    drag_pointer(&mut h, strip, egui::pos2(right.center().x + 4.0, strip.y));
+    let md = h.state().1[0].text.clone();
+    let order: Vec<&str> = md.lines().filter(|l| !l.contains("---")).collect();
+    assert_eq!(order, ["| d | c |", "| f | e |", "| b | a |"], "{md}");
+}
+
 #[test]
 fn simple_table_keeps_typed_spaces_and_arrows_move_between_cells() {
     let tbl = Block::new(BlockKind::Table, "| a | b |\n| --- | --- |\n| c | d |");

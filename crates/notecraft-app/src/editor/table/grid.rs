@@ -7,6 +7,9 @@ pub(super) struct Drawn {
     pub(super) cell_rects: Vec<Vec<Rect>>,
     pub(super) grip_clicked: Option<usize>,
     pub(super) strip_clicked: Option<usize>,
+    /// A row (grip) or column (strip) being dragged, and whether the mouse was just released.
+    pub(super) row_drag: Option<(usize, bool)>,
+    pub(super) col_drag: Option<(usize, bool)>,
     pub(super) drop_row: Option<usize>,
     pub(super) drop_col: Option<usize>,
     pub(super) add_row: bool,
@@ -29,6 +32,8 @@ impl EditorState {
             cell_rects: vec![vec![Rect::NOTHING; cols]; rows],
             grip_clicked: None,
             strip_clicked: None,
+            row_drag: None,
+            col_drag: None,
             drop_row: None,
             drop_col: None,
             add_row: false,
@@ -43,7 +48,7 @@ impl EditorState {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.add_space(GRIP_W);
                         for (c, &cw) in col_ws.iter().enumerate() {
-                            let (r, resp) = ui.allocate_exact_size(Vec2::new(cw, STRIP_H), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(Vec2::new(cw, STRIP_H), Sense::click_and_drag());
                             if ui.rect_contains_pointer(r.expand2(Vec2::new(0.0, 4.0))) {
                                 ui.painter().text(
                                     r.center(),
@@ -63,6 +68,9 @@ impl EditorState {
                                     FontId::proportional(15.0),
                                     pal.text_faint,
                                 );
+                            }
+                            if resp.dragged() || resp.drag_stopped() {
+                                got.col_drag = Some((c, resp.drag_stopped()));
                             }
                             if resp.clicked() {
                                 if cols > 1 && resp.interact_pointer_pos().is_some_and(|p| cross.contains(p)) {
@@ -91,7 +99,8 @@ impl EditorState {
                             .fold(row_base.size * 1.5, f32::max);
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            let (grip, gresp) = ui.allocate_exact_size(Vec2::new(GRIP_W, row_h + 10.0), Sense::click());
+                            let (grip, gresp) =
+                                ui.allocate_exact_size(Vec2::new(GRIP_W, row_h + 10.0), Sense::click_and_drag());
                             if ui.rect_contains_pointer(grip) {
                                 ui.painter().text(
                                     grip.center(),
@@ -100,6 +109,9 @@ impl EditorState {
                                     FontId::proportional(11.0),
                                     pal.text_faint,
                                 );
+                            }
+                            if gresp.dragged() || gresp.drag_stopped() {
+                                got.row_drag = Some((ri, gresp.drag_stopped()));
                             }
                             if gresp.clicked() {
                                 got.grip_clicked = Some(ri);

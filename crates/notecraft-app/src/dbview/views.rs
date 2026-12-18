@@ -48,11 +48,42 @@ impl DbUi {
         egui::ScrollArea::horizontal().id_salt(("tbl", db, &view.id)).show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.set_min_width(total_w);
+                let mut head_x0 = 0.0_f32;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for (ci, p) in props.iter().enumerate() {
                         let w = widths[ci];
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click_and_drag());
+                        if ci == 0 {
+                            head_x0 = rect.min.x;
+                        }
+                        // drag a header sideways to move its column
+                        if resp.dragged() || resp.drag_stopped() {
+                            let pointer = ui.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
+                            if let Some(px) = pointer.map(|p| p.x).filter(|_| p.kind != PropKind::Title) {
+                                let (mut edge, mut to) = (head_x0, props.len() - 1);
+                                for (k, wk) in widths.iter().enumerate() {
+                                    if px < edge + wk {
+                                        to = k;
+                                        break;
+                                    }
+                                    edge += wk;
+                                }
+                                if props.first().is_some_and(|f| f.kind == PropKind::Title) {
+                                    to = to.max(1);
+                                }
+                                let at =
+                                    widths[..to].iter().sum::<f32>() + head_x0 + if to > ci { widths[to] } else { 0.0 };
+                                ui.painter().vline(at, rect.y_range(), Stroke::new(2.5, pal.accent));
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                if resp.drag_stopped() && to != ci {
+                                    let mut order: Vec<String> = props.iter().map(|q| q.id.clone()).collect();
+                                    let moved = order.remove(ci);
+                                    order.insert(to, moved);
+                                    edit_view(ws, db, &view.id, actions, |v| v.visible = order.clone());
+                                }
+                            }
+                        }
                         if resp.hovered() {
                             ui.painter().rect_filled(rect, CornerRadius::ZERO, pal.hover);
                         }

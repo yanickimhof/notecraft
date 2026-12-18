@@ -8,6 +8,7 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ### Added
 - The level meter of a recording is in decibels, so a voice a few metres away is visible
+- Rows and columns of a table can be moved by dragging their grip or column header, and the columns of a database table by dragging their header
 - Simulated meetings to test the transcription and the notes without a real meeting (see docs/meeting-simulation.md)
 
 ### Fixed

@@ -257,3 +257,66 @@ fn a_text_cell_of_a_database_has_the_format_bar_and_takes_a_link() {
     assert!(linked.contains("](https://example.com)") && linked.contains("docs"), "{linked}");
     assert!(h.state().1.is_empty(), "no error");
 }
+
+#[test]
+fn a_table_column_moves_when_its_header_is_dragged() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "Crew").unwrap();
+    let mut ids = Vec::new();
+    for name in ["A", "B", "C"] {
+        ids.push(ws.add_property(&db, name, PropKind::Checkbox).unwrap());
+    }
+    ws.add_row(&db, None, "Row").unwrap();
+    // only the title and the three columns, so every header fits the window
+    let title = ws.dbs[&db].schema.title_prop().unwrap().id.clone();
+    ws.dbs.get_mut(&db).unwrap().schema.views[0].visible = [vec![title], ids].concat();
+    let view = ws.dbs[&db].schema.views[0].clone();
+    let names = |ws: &Workspace, db: &str| -> Vec<String> {
+        let d = &ws.dbs[db];
+        d.schema.visible_props(&d.schema.views[0]).iter().map(|p| p.name.clone()).collect()
+    };
+    let before = names(&ws, &db);
+    assert_eq!(before[before.len() - 3..], ["A", "B", "C"]);
+    let db_id = db.clone();
+    let mut h = Harness::builder().with_accessibility_check(false).allow_missing_glyphs().build_ui_state(
+        move |ui, (ws, ui_state, actions): &mut (Workspace, DbUi, Vec<DbAction>)| {
+            let pal = Palette::light();
+            let view = ws.dbs[&db_id].schema.views[0].clone();
+            ui_state.table(ui, ws, &db_id, &view, &pal, Lang::En, actions);
+        },
+        (ws, DbUi::default(), Vec::new()),
+    );
+    for _ in 0..3 {
+        h.run();
+    }
+    // the headers are laid out side by side: drag the one of column A over column C
+    let widths: Vec<f32> = {
+        let d = &h.state().0.dbs[&db];
+        d.schema.visible_props(&view).iter().map(|p| cells::col_width(&view, p)).collect()
+    };
+    let a = before.len() - 3;
+    let start: f32 = widths[..a].iter().sum();
+    let from = egui::pos2(start + widths[a] / 2.0 + 8.0, 16.0);
+    let to = egui::pos2(start + widths[a] + widths[a + 1] + widths[a + 2] * 0.5 + 8.0, 16.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.event(egui::Event::PointerMoved(from));
+    h.run();
+    h.event(button(from, true));
+    h.run();
+    for step in 1..=6 {
+        h.event(egui::Event::PointerMoved(from + (to - from) * (step as f32 / 6.0)));
+        h.run();
+    }
+    h.event(button(to, false));
+    for _ in 0..3 {
+        h.run();
+    }
+    let after = names(&h.state().0, &db);
+    assert_eq!(after[after.len() - 3..], ["B", "C", "A"], "{after:?}");
+}
