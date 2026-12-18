@@ -149,6 +149,11 @@ impl EditorState {
                                             }
                                         }
                                         if !crate::sealed::is_sealed(path)
+                                            && ui.button(tr(env.lang, "img_crop")).clicked()
+                                        {
+                                            self.crop = Some(super::crop::Crop::new(bid, path));
+                                        }
+                                        if !crate::sealed::is_sealed(path)
                                             && ui
                                                 .button(tr(env.lang, "img_read"))
                                                 .on_hover_text(tr(env.lang, "img_read_tip"))

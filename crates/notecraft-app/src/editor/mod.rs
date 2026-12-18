@@ -227,6 +227,8 @@ pub struct EditorState {
     caption_open: Option<u64>,
     /// Image bar of the last frame: (image block, rectangle), so it stays while the pointer is on it.
     img_bar: Option<(u64, Rect)>,
+    /// The picture being cropped.
+    crop: Option<crop::Crop>,
     /// First pointer position seen while files hover over the window, and whether it moved since:
     /// macOS sends no pointer moves during a drag from the Finder, so a stale position must not decide.
     hover_start: Option<Option<egui::Pos2>>,
@@ -321,6 +323,7 @@ impl Default for EditorState {
             focus_age: 0,
             caption_open: None,
             img_bar: None,
+            crop: None,
             hover_start: None,
             drop_by_pointer: false,
             toc_target: None,
@@ -632,6 +635,9 @@ impl EditorState {
                 }
             }
         }
+        if self.crop_window(&ctx, blocks, env) {
+            out.changed = true;
+        }
         // text read from a picture lands right below it, a line per paragraph
         while let Ok((bid, lines)) = self.ocr_rx.try_recv() {
             if let Some(at) = blocks.iter().position(|b| b.id == bid) {
@@ -927,6 +933,7 @@ impl EditorState {
 
 mod block_ui;
 mod callout;
+mod crop;
 mod floating;
 mod helpers;
 mod image_block;

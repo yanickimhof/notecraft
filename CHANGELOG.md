@@ -8,6 +8,7 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ### Added
 - The level meter of a recording is in decibels, so a voice a few metres away is visible
+- A picture can be cropped: drag over the part to keep, the original file stays and the page uses the cut copy
 - A picture has a Read text button: the text it contains is written below it, read on this Mac
 - Rows and columns of a table can be moved by dragging their grip or column header, and the columns of a database table by dragging their header
 - A table column has a menu: sort the rows (numbers as numbers), or show only the rows containing a text
