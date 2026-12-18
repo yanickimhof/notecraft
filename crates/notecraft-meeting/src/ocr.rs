@@ -157,8 +157,18 @@ fn candidate(raw: &str) -> Option<String> {
 }
 
 /// The lines of text of an image file, recognised by the system (empty when it cannot be read).
-#[cfg(target_os = "macos")]
+/// Names are read without language correction, which would "fix" them.
 pub fn read_lines(path: &Path) -> Vec<String> {
+    recognise(path, false)
+}
+
+/// The text of a picture or a screenshot, with the system's language correction on.
+pub fn read_text(path: &Path) -> Vec<String> {
+    recognise(path, true)
+}
+
+#[cfg(target_os = "macos")]
+fn recognise(path: &Path, correct: bool) -> Vec<String> {
     use objc2::rc::autoreleasepool;
     use objc2::AnyThread;
     use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
@@ -172,7 +182,7 @@ pub fn read_lines(path: &Path) -> Vec<String> {
             VNImageRequestHandler::initWithURL_options(VNImageRequestHandler::alloc(), &url, &NSDictionary::new());
         let request = VNRecognizeTextRequest::new();
         request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
-        request.setUsesLanguageCorrection(false);
+        request.setUsesLanguageCorrection(correct);
         let as_request: &VNRequest = &request;
         if let Err(e) = handler.performRequests_error(&NSArray::from_slice(&[as_request])) {
             eprintln!("ocr error: {e:?}");
@@ -191,7 +201,7 @@ pub fn read_lines(path: &Path) -> Vec<String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn read_lines(_path: &Path) -> Vec<String> {
+fn recognise(_path: &Path, _correct: bool) -> Vec<String> {
     Vec::new()
 }
 

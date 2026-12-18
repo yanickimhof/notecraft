@@ -2,6 +2,13 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
+## [0.9.3] - Unreleased
+
+**Pictures and tables**
+
+### Added
+- A picture has a Read text button: the text it contains is written below it, read on this Mac
+
 ## [0.9.2] - Unreleased
 
 **Better meeting notes**

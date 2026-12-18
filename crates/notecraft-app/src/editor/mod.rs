@@ -209,6 +209,9 @@ pub struct EditorState {
     /// Page titles found for bookmarks: (block, address, title).
     title_tx: std::sync::mpsc::Sender<(u64, String, String)>,
     title_rx: std::sync::mpsc::Receiver<(u64, String, String)>,
+    /// Text read from pictures: (image block, lines).
+    ocr_tx: std::sync::mpsc::Sender<(u64, Vec<String>)>,
+    ocr_rx: std::sync::mpsc::Receiver<(u64, Vec<String>)>,
     /// Address being typed in each empty bookmark block.
     bookmark_input: HashMap<u64, String>,
     at_first_row: bool,
@@ -294,10 +297,13 @@ pub struct EditorState {
 impl Default for EditorState {
     fn default() -> Self {
         let (title_tx, title_rx) = std::sync::mpsc::channel();
+        let (ocr_tx, ocr_rx) = std::sync::mpsc::channel();
         EditorState {
             date_key: "date_short",
             title_tx,
             title_rx,
+            ocr_tx,
+            ocr_rx,
             bookmark_input: HashMap::new(),
             histories: HashMap::new(),
             focus: None,
@@ -619,6 +625,19 @@ impl EditorState {
             if let Some(b) = blocks.iter_mut().find(|b| b.id == bid) {
                 if matches!(&b.kind, BlockKind::Bookmark { url: u } if *u == url) {
                     b.text = title;
+                    out.changed = true;
+                }
+            }
+        }
+        // text read from a picture lands right below it, a line per paragraph
+        while let Ok((bid, lines)) = self.ocr_rx.try_recv() {
+            if let Some(at) = blocks.iter().position(|b| b.id == bid) {
+                let before = blocks.to_vec();
+                for (k, line) in lines.iter().filter(|l| !l.trim().is_empty()).enumerate() {
+                    blocks.insert(at + 1 + k, Block::paragraph(line.trim()));
+                }
+                if blocks.len() != before.len() {
+                    self.record(env.key, &before, None);
                     out.changed = true;
                 }
             }

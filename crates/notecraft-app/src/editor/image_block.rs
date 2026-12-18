@@ -148,6 +148,19 @@ impl EditorState {
                                                 ui.ctx().request_repaint();
                                             }
                                         }
+                                        if !crate::sealed::is_sealed(path)
+                                            && ui
+                                                .button(tr(env.lang, "img_read"))
+                                                .on_hover_text(tr(env.lang, "img_read_tip"))
+                                                .clicked()
+                                        {
+                                            let (file, tx, ctx2) =
+                                                (env.root.join(path), self.ocr_tx.clone(), ui.ctx().clone());
+                                            std::thread::spawn(move || {
+                                                let _ = tx.send((bid, notecraft_meeting::ocr::read_text(&file)));
+                                                ctx2.request_repaint();
+                                            });
+                                        }
                                         if ui.button(tr(env.lang, "img_replace")).clicked() {
                                             out.actions.push(Action::PickFile { index: i, replace: true, image: true });
                                         }

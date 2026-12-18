@@ -371,6 +371,8 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("img_bar_right", "Right", "Droite"),
     ("img_caption", "Caption", "Légende"),
     ("img_replace", "Replace", "Remplacer"),
+    ("img_read", "Read text", "Lire le texte"),
+    ("img_read_tip", "Write the text of the picture below it (read on this Mac)", "Écrire le texte de l'image dessous (lu sur ce Mac)"),
     ("open", "Open", "Ouvrir"),
     ("drop_files", "Drop files to attach them", "Déposez des fichiers pour les joindre"),
     ("no_results", "No results", "Aucun résultat"),
