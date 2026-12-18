@@ -62,21 +62,53 @@ fn fill_prefix(text: &str) -> Option<(&str, usize)> {
     Some((name, FILL_OPEN.len() + close + 3))
 }
 
-/// A table cell's fill colour (stored as a hidden `<!--bg:NAME-->` at its start) and the text after it.
-pub fn split_fill(cell: &str) -> (Option<&str>, &str) {
-    match fill_prefix(cell) {
-        Some((name, len)) => (Some(name), &cell[len..]),
-        None => (None, cell),
+const SPAN_OPEN: &str = "<!--span:";
+
+/// How many columns a table cell covers (stored as a hidden `<!--span:N-->` at its start) and the rest of
+/// the cell. A cell covered by the one on its left has a span of 0.
+fn span_prefix(cell: &str) -> (usize, &str) {
+    if let Some(tail) = cell.strip_prefix(SPAN_OPEN) {
+        if let Some(close) = tail.find("-->") {
+            if let Ok(n) = tail[..close].parse::<usize>() {
+                return (n, &tail[close + 3..]);
+            }
+        }
+    }
+    (1, cell)
+}
+
+/// The number of columns of a cell: 1 for an ordinary cell, 0 for one hidden under a merged cell on its left.
+pub fn span_of(cell: &str) -> usize {
+    span_prefix(cell).0
+}
+
+/// The cell merged over `n` columns (1 for an ordinary cell, 0 for one hidden under another).
+pub fn set_span(cell: &str, n: usize) -> String {
+    let (_, rest) = span_prefix(cell);
+    if n == 1 {
+        rest.to_string()
+    } else {
+        format!("{SPAN_OPEN}{n}-->{rest}")
     }
 }
 
-/// The cell with its fill set (or removed with `None`).
+/// A table cell's fill colour (stored as a hidden `<!--bg:NAME-->` at its start) and the text after it.
+pub fn split_fill(cell: &str) -> (Option<&str>, &str) {
+    let rest = span_prefix(cell).1;
+    match fill_prefix(rest) {
+        Some((name, len)) => (Some(name), &rest[len..]),
+        None => (None, rest),
+    }
+}
+
+/// The cell with its fill set (or removed with `None`); a merge is kept.
 pub fn set_fill(cell: &str, fill: Option<&str>) -> String {
     let (_, body) = split_fill(cell);
-    match fill {
+    let filled = match fill {
         Some(n) => format!("{FILL_OPEN}{n}-->{body}"),
         None => body.to_string(),
-    }
+    };
+    set_span(&filled, span_prefix(cell).0)
 }
 
 const COLOR_OPEN: &str = "<span style=\"color:";
@@ -1153,5 +1185,22 @@ mod fill_tests {
     #[test]
     fn an_unknown_highlight_stays_plain_text() {
         assert!(parse("<mark class=\"nope\">x</mark>").iter().all(|s| !s.marker));
+    }
+}
+
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+
+    #[test]
+    fn a_merged_cell_keeps_its_text_and_fill() {
+        let merged = set_span(&set_fill("Total", Some("blue")), 2);
+        assert_eq!(span_of(&merged), 2);
+        assert_eq!(split_fill(&merged), (Some("blue"), "Total"));
+        // changing the fill leaves the merge alone, and a plain cell has a span of 1
+        assert_eq!(span_of(&set_fill(&merged, None)), 2);
+        assert_eq!(span_of("plain"), 1);
+        assert_eq!(set_span(&merged, 1), "<!--bg:blue-->Total");
+        assert_eq!(span_of(&set_span("", 0)), 0);
     }
 }

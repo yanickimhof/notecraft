@@ -404,12 +404,17 @@ impl R<'_, '_> {
             s.push_str("<tr>");
             let tag = if r == 0 { "th" } else { "td" };
             for cell in row {
+                let span = crate::inline::span_of(cell);
+                if span == 0 {
+                    continue;
+                }
                 let (fill, body) = crate::inline::split_fill(cell);
                 let style = match fill {
                     Some(n) if BLOCK_COLORS.contains(&n) => format!(" class=\"bg-{n}\""),
                     _ => String::new(),
                 };
-                s.push_str(&format!("<{tag}{style}>{}</{tag}>", self.text(body)));
+                let colspan = if span > 1 { format!(" colspan=\"{span}\"") } else { String::new() };
+                s.push_str(&format!("<{tag}{style}{colspan}>{}</{tag}>", self.text(body)));
             }
             s.push_str("</tr>");
         }

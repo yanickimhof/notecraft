@@ -212,6 +212,8 @@ pub struct EditorState {
     /// Text read from pictures: (image block, lines).
     ocr_tx: std::sync::mpsc::Sender<(u64, Vec<String>)>,
     ocr_rx: std::sync::mpsc::Receiver<(u64, Vec<String>)>,
+    /// The text each table is filtered by: (column, text), not saved with the page.
+    table_filter: HashMap<u64, (usize, String)>,
     /// Address being typed in each empty bookmark block.
     bookmark_input: HashMap<u64, String>,
     at_first_row: bool,
@@ -304,6 +306,7 @@ impl Default for EditorState {
             title_rx,
             ocr_tx,
             ocr_rx,
+            table_filter: HashMap::new(),
             bookmark_input: HashMap::new(),
             histories: HashMap::new(),
             focus: None,

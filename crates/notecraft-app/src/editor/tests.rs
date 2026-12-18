@@ -312,6 +312,50 @@ fn drag_pointer(h: &mut egui_kittest::Harness<'_, (EditorState, Vec<Block>)>, fr
 }
 
 #[test]
+fn a_merged_cell_is_typed_in_and_keeps_its_merge() {
+    let tbl = Block::new(BlockKind::Table, "| <!--span:2-->ab | <!--span:0--> |\n| --- | --- |\n| c | d |");
+    let bid = tbl.id;
+    let mut h = egui_kittest::Harness::builder().with_accessibility_check(false).allow_missing_glyphs().build_ui_state(
+        |ui, (state, blocks): &mut (EditorState, Vec<Block>)| {
+            let pal = Palette::light();
+            let titles = HashMap::new();
+            let meeting = crate::meeting::View::default();
+            let embed = |_: &mut Ui, _: u64, _: &str| {};
+            let env = Env {
+                pal: &pal,
+                lang: Lang::En,
+                root: Path::new("."),
+                titles: &titles,
+                key: "tbl",
+                meeting: &meeting,
+                db_titles: &[],
+                embed: &embed,
+            };
+            state.show(ui, blocks, &env);
+        },
+        (EditorState::default(), vec![tbl]),
+    );
+    theme::install_fonts(&h.ctx);
+    h.state_mut().0.table_focus = Some((bid, 0, 0));
+    for _ in 0..4 {
+        h.run();
+    }
+    h.event(egui::Event::Text("x".into()));
+    for _ in 0..3 {
+        h.run();
+    }
+    let md = h.state().1[0].text.clone();
+    assert!(md.starts_with("| <!--span:2-->abx | <!--span:0--> |"), "{md}");
+    // the merged cell spans both columns: its frame (18 points around the text) is counted once, not twice
+    let (merged, below) = (
+        h.ctx.read_response(Id::unique(("table-cell", bid, 0, 0))).unwrap().rect,
+        h.ctx.read_response(Id::unique(("table-cell", bid, 1, 0))).unwrap().rect,
+    );
+    let right = h.ctx.read_response(Id::unique(("table-cell", bid, 1, 1))).unwrap().rect;
+    assert!((merged.width() - (below.width() + right.width()) - 18.0).abs() < 2.0, "{merged:?} {below:?} {right:?}");
+}
+
+#[test]
 fn table_rows_and_columns_move_by_dragging() {
     let tbl = Block::new(BlockKind::Table, "| a | b |\n| --- | --- |\n| c | d |\n| e | f |");
     let bid = tbl.id;

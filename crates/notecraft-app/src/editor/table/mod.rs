@@ -102,6 +102,14 @@ impl EditorState {
         }
         structural |= self.selection_keys(&ctx, &g, focused, &mut cells);
         self.track_cell(&ctx, bid, focused, selected_now);
+        // a caret sent into a cell hidden under a merged one goes to the merged cell
+        if let Some((fb, fr, fc)) = self.table_focus.filter(|f| f.0 == bid && f.1 < g.rows && f.2 < g.cols) {
+            let mut c = fc;
+            while c > 0 && inline::span_of(&cells[fr][c]) == 0 {
+                c -= 1;
+            }
+            self.table_focus = Some((fb, fr, c));
+        }
         let got = self.draw_grid(ui, &g, &mut cells, &col_ws, env);
         self.pointer_selection(&ctx, &g, &got, focused);
         structural |= self.table_bar(ui, &g, &got, &mut cells, env, out);
@@ -115,6 +123,7 @@ impl EditorState {
         let pointer = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
         if let (Some((from, stopped)), Some(p)) = (got.row_drag, pointer) {
             let to = (0..g.rows)
+                .filter(|&r| got.cell_rects[r][0].is_positive())
                 .min_by(|&a, &b| {
                     let d = |r: usize| (got.cell_rects[r][0].center().y - p.y).abs();
                     d(a).total_cmp(&d(b))
@@ -151,6 +160,10 @@ impl EditorState {
             self.select_cells(&ctx, bid, (to, 0), (to, g.cols - 1));
             structural = true;
         }
+        if move_col.is_some() {
+            // columns shift under merged cells: the merges are undone first
+            grid::split_all(&mut cells);
+        }
         if let Some((from, to)) = move_col {
             for row in &mut cells {
                 let cell = row.remove(from);
@@ -161,6 +174,23 @@ impl EditorState {
         }
         add_row |= got.add_row;
         structural |= got.drop_row.is_some() || got.drop_col.is_some() || add_row || got.add_col;
+        if let Some((r, c0, c1)) = got.merge {
+            grid::merge_cells(&mut cells, r, c0, c1);
+            self.select_cells(&ctx, bid, (r, c0), (r, c0));
+            structural = true;
+        }
+        if let Some((r, c)) = got.split {
+            grid::split_cell(&mut cells, r, c);
+            structural = true;
+        }
+        if got.drop_col.is_some() {
+            // columns shift under merged cells: the merges are undone first
+            grid::split_all(&mut cells);
+        }
+        if let Some((col, ascending)) = got.sort {
+            grid::sort_rows(&mut cells, col, ascending);
+            structural = true;
+        }
         if let Some(r) = got.drop_row {
             cells.remove(r);
         }
