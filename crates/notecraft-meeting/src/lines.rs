@@ -470,3 +470,43 @@ mod order_tests {
         }
     }
 }
+
+/// The voice that says nearly everything: its label and its share (0 to 1) of what was said, when it is over
+/// 80 % of a transcript of some length. Several people told as one voice is the usual cause (one room
+/// microphone, voices too alike), and the notes then give all of it to one person.
+pub fn dominant_voice(lines: &[String]) -> Option<(String, f32)> {
+    let mut by: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut total = 0usize;
+    for l in lines {
+        let (_, text) = split_time(l.trim());
+        let Some((label, said)) = text.split_once(" : ") else { continue };
+        let n = said.chars().count();
+        *by.entry(label.trim().to_string()).or_default() += n;
+        total += n;
+    }
+    if total < 3000 {
+        return None;
+    }
+    let (label, n) = by.into_iter().max_by_key(|(_, n)| *n)?;
+    let share = n as f32 / total as f32;
+    (share > 0.8).then_some((label, share))
+}
+
+#[cfg(test)]
+mod dominant_tests {
+    use super::*;
+
+    #[test]
+    fn one_voice_over_eighty_percent_is_reported() {
+        let long = "mot ".repeat(300);
+        let mut lines = vec![format!("[00:10] Speaker 1 : {long}"); 4];
+        lines.push("[10:00] Speaker 2 : bonjour".to_string());
+        let (who, share) = dominant_voice(&lines).unwrap();
+        assert_eq!(who, "Speaker 1");
+        assert!(share > 0.95);
+        // a short transcript, or a shared one, says nothing
+        assert!(dominant_voice(&lines[4..]).is_none());
+        let shared = vec![format!("Speaker 1 : {long}"), format!("Speaker 2 : {long}"), format!("Speaker 3 : {long}")];
+        assert!(dominant_voice(&shared).is_none());
+    }
+}

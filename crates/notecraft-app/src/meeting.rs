@@ -895,9 +895,23 @@ impl NcApp {
                         missing += 1;
                     }
                 }
+                let mut report = trace::report(&t, fr);
+                // one voice for nearly everything: probably several people told as one
+                if let Some((who, share)) =
+                    notecraft_meeting::lines::dominant_voice(&self.transcript_lines(&target, block))
+                {
+                    report.push_str(&format!(
+                        "\n{}\n",
+                        if fr {
+                            format!("Attention : « {who} » porte {:.0} % de la parole. Plusieurs personnes ont sans doute été prises pour une seule voix : ne fiez pas aux noms et aux actions des notes sans vérifier.", share * 100.0)
+                        } else {
+                            format!("Warning: \"{who}\" carries {:.0}% of the speech. Several people were probably taken for one voice: check the names and the actions of the notes.", share * 100.0)
+                        }
+                    ));
+                }
                 let p = &self.prefs.meeting;
                 self.meeting.diagnostic = Some(Diagnostic {
-                    report: trace::report(&t, fr),
+                    report,
                     key,
                     target,
                     block,
@@ -1493,7 +1507,7 @@ impl NcApp {
             (prefs.template.clone(), prefs.custom.clone())
         };
         let structure = notecraft_ai::notes_structure(&tpl, &custom).to_string();
-        let vocabulary = prefs.vocabulary.clone();
+        let vocabulary = self.meeting_vocabulary(&target, block);
         // the "Voix : ..." line of the notes being replaced, as the person may have corrected it
         let voices = self
             .ws
@@ -2282,6 +2296,22 @@ impl NcApp {
             }
         }
         let mut v = self.prefs.meeting.vocabulary.trim().to_string();
+        // a page called "Glossary" or "Glossaire" holds more terms, one per line ("Elio, Helio → Surelio")
+        if let Some(ws) = self.ws.as_ref() {
+            let glossary = ws
+                .pages
+                .values()
+                .find(|p| matches!(p.meta.title.trim().to_lowercase().as_str(), "glossary" | "glossaire"));
+            for b in glossary.map(|p| p.blocks.as_slice()).unwrap_or_default() {
+                let t = b.text.trim();
+                if !t.is_empty() && t.chars().count() <= 120 {
+                    if !v.is_empty() {
+                        v.push('\n');
+                    }
+                    v.push_str(t);
+                }
+            }
+        }
         for n in names {
             if !v.is_empty() {
                 v.push('\n');

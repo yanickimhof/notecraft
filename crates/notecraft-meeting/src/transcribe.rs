@@ -500,6 +500,7 @@ const MAX_PROMPT_CHARS: usize = 500;
 /// The words the person typed (separated by commas, semicolons or lines), cleaned and without duplicates.
 /// A line "Term = variant / variant" holds a term and the ways it is wrongly heard: only the term is a word.
 pub fn vocabulary_terms(raw: &str) -> Vec<String> {
+    let raw = &arrows_to_equals(raw);
     let mut out: Vec<String> = Vec::new();
     for t in raw.split([',', ';', '\n']) {
         let t = t.split('=').next().unwrap_or("");
@@ -511,9 +512,28 @@ pub fn vocabulary_terms(raw: &str) -> Vec<String> {
     out
 }
 
+/// A glossary line may be written "Elio, Helio → Surelio" (the wrong spellings, then the right one): it is
+/// turned into "Surelio = Elio / Helio", the form the rest of the code reads.
+pub fn arrows_to_equals(raw: &str) -> String {
+    raw.lines()
+        .map(|line| {
+            let Some((wrong, right)) = line.split_once('→').or_else(|| line.split_once("->")) else {
+                return line.to_string();
+            };
+            let wrong: Vec<&str> = wrong.split([',', '/', ';']).map(str::trim).filter(|w| !w.is_empty()).collect();
+            if wrong.is_empty() || right.trim().is_empty() {
+                return line.to_string();
+            }
+            format!("{} = {}", right.trim(), wrong.join(" / "))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The terms and their wrong spellings: the lines "Term = variant / variant" of the vocabulary. The words of
 /// a field are the person's own and live in their settings, never in the code.
 pub fn vocabulary_aliases(raw: &str) -> Vec<(String, Vec<String>)> {
+    let raw = &arrows_to_equals(raw);
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for line in raw.lines() {
         let Some((term, variants)) = line.split_once('=') else { continue };
@@ -1270,6 +1290,19 @@ fn worker(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_glossary_line_with_an_arrow_is_read_like_the_equals_form() {
+        let raw = "Elio, Helio → Surelio\nEUDR -> EUDR regulation\nJulie";
+        assert_eq!(
+            vocabulary_aliases(raw),
+            vec![
+                ("Surelio".to_string(), vec!["Elio".to_string(), "Helio".to_string()]),
+                ("EUDR regulation".to_string(), vec!["EUDR".to_string()]),
+            ]
+        );
+        assert_eq!(vocabulary_terms(raw), vec!["Surelio", "EUDR regulation", "Julie"]);
+    }
+
     use super::*;
 
     #[test]

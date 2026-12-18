@@ -12,6 +12,9 @@ use crate::AiError;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod verify;
+pub use verify::{dedupe_sections, flag_ungrounded, normalise_actions};
+
 /// Below this size the transcript is read in one go: parts would only lose context.
 pub const SINGLE_PASS_CHARS: usize = 12_000;
 /// What the app lets a local model read in one go: about 75 minutes of speech, which fits the 32k tokens that are
@@ -139,6 +142,8 @@ pub fn write_notes_with(
     let finish = |md: String| -> String {
         let md = clean_participants(&drop_echoed_sections(&md, req.structure), &speakers, req.page_notes);
         let md = tidy_lists(&list_the_invited(&md, &participants));
+        // checks made by code: one shape for the actions, owners only when named, a fact in one section
+        let md = dedupe_sections(&normalise_actions(&md, req.transcript));
         if wants_times {
             // the times are the transcript's, not the model's: each one is looked up again from the words of its line
             ground_owners(&fix_times(&md, &tidy), &tidy)
@@ -166,10 +171,11 @@ pub fn write_notes_with(
         progress.advance();
         let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
         let (markdown, wrong_times) = flag_times(&markdown, req.transcript);
+        let (markdown, ungrounded) = flag_ungrounded(&markdown, req.transcript);
         warnings.truncate(20);
         return Ok(NotesOutput {
             markdown,
-            flagged: flagged + wrong_times,
+            flagged: flagged + wrong_times + ungrounded,
             parts: 1,
             warnings,
             voices: voices_text,
@@ -289,12 +295,13 @@ pub fn write_notes_with(
     progress.advance();
     let (markdown, flagged) = flag_unsupported(&md, req.transcript, &allowed_text(req));
     let (markdown, wrong_times) = flag_times(&markdown, req.transcript);
+    let (markdown, ungrounded) = flag_ungrounded(&markdown, req.transcript);
     // whatever the model left out of its own summary is still here: the summary of every stretch, as written
     let markdown = if req.detailed { with_detailed_notes(&markdown, &stretches, &titles, french) } else { markdown };
     warnings.truncate(20);
     Ok(NotesOutput {
         markdown,
-        flagged: flagged + wrong_times,
+        flagged: flagged + wrong_times + ungrounded,
         parts: parts.len(),
         warnings,
         voices: voices_text,
