@@ -26,8 +26,8 @@ A workspace is a folder you choose. Each page is a Markdown file inside it.
 - **Format**: bold, italic, underline, strikethrough, code, links, text and background colours.
 - **Several lines at once**: select them (⇧↓ or drag the handles), then turn into, colour, group, copy, move or delete.
 - **Columns**: drag a line to the right edge of another.
-- **Images**: hover to align, resize, caption, replace or delete. Drag the corner handle to resize freely.
-- **Simple tables**: select cells to format them together. A click in a cell shows the format bar. The crosses delete a column or a row (⌘Z brings it back). **Link** or ⌘K adds a link.
+- **Images**: hover to align, resize, caption, crop, read the text they contain, replace or delete. Drag the corner handle to resize freely.
+- **Simple tables**: select cells to format them together. A click in a cell shows the format bar. The crosses delete a column or a row (⌘Z brings it back). **Link** or ⌘K adds a link. Drag the grip of a row or the header of a column to move it. The menu of a column sorts the rows or shows only those holding a text. Right-click selected cells of a row to merge them, and a merged cell to split it.
 - **Emoji**: Ctrl ⌘ Space opens the Apple picker.
 - **Templates**: pages in the **Templates** section can be pasted anywhere with `/` then Template. `{{date}}` becomes today's date.
 

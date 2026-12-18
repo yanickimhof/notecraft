@@ -2,7 +2,7 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
-## [0.9.2] - Unreleased
+## [0.9.2] - 2026-12-18
 
 **Better meeting notes, pictures and tables**
 
