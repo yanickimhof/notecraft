@@ -42,6 +42,8 @@ More: [table](docs/screenshots/table.png), [calendar](docs/screenshots/calendar.
 
 A short assistant then helps you pick your language and folder. Nothing is downloaded without your click.
 
+Windows: a port builds and passes its tests in CI, with no installer yet.
+
 ## Learn more
 
 - [User guide](docs/user-guide.md)

@@ -18,7 +18,7 @@ scripts/screenshots.sh                           # regenerate docs/screenshots (
 
 App options: `--workspace <folder>`, `--dark`, `--open <title>`, `--view table|board|list|gallery|calendar`, `--panel ai|settings|tabs|remind|demo:<page>|present:<slide>`, `--screenshot <file.png>` (saves the window as PNG), `--export-icns <file>`.
 
-Checks run by CI (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the bundle script, `cargo audit` and `cargo deny`. `scripts/check.sh` runs the same format, lint and test checks locally; `git config core.hooksPath .githooks` runs it before every push.
+Checks run by CI (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the bundle script, `cargo audit` and `cargo deny`; `windows.yml` builds and tests on Windows. Actions are pinned by commit SHA: when updating one, resolve the new SHA with `gh api repos/<owner>/<action>/commits/<tag> --jq .sha` and keep the version in the comment. `scripts/check.sh` runs the same format, lint and test checks locally; `git config core.hooksPath .githooks` runs it before every push.
 
 ## Releases
 
@@ -40,6 +40,7 @@ Installing an update is manual (DMG or `scripts/install-macos.sh`). Notes are pl
 | `notecraft-app` | The desktop app (eframe and egui) |
 | `notecraft-cli` | The `notecraft` command: `reindex`, `search`, `import`, `export`, `bench`, `snapshots`, `restore` |
 | `notecraft-mcp` | MCP server over stdio |
+| `notecraft-net` | Network gatekeeper and only HTTP client (`Client`, `Purpose`, `check`, lockdown, activity log); owns the `ureq` dependency |
 | `notecraft-ai` | Ollama, Claude, OpenAI and Grok clients, model lists, prompts, Keychain access |
 | `notecraft-meeting` | Meeting notes: audio capture, chunking, Whisper transcription, model downloads, microphone permission |
 
@@ -110,6 +111,10 @@ Engines, chosen in Settings (icons: this Mac, Claude, OpenAI, Grok), each with a
 Review actions (Summarize, Improve, Proofread, Translate) are applied to the page as soon as the answer arrives, as one undoable edit (⌘Z); Ask stays in the panel as a draft, and so does any answer whose figures or dates differ from the original. Before sending, `ai_review::prepare` replaces tables, databases, images, code and transcripts with `@@KEEPn@@` markers and `restore` puts them back, so they never reach the engine and cannot be altered.
 
 Local requests (Ollama) are streamed (`stream: true`, one JSON line per chunk). The panel shows seconds, part and characters received, and the timeout applies to silence between chunks rather than to the whole answer. They bypass any system or corporate proxy (`local_agent`), which would otherwise intercept `localhost`. Models that echo the request (`Page title:`, `<page>` tags) are cleaned by `clean_answer`. Cloud engines still answer in one piece.
+
+## Network guard
+
+`notecraft_net::Client::new(purpose, configure)` is the only way to send a request. `get`, `post`, `put` and `delete` call `check(purpose, url)` first and return a `Blocked` error instead of a request when the host is not allowed for that purpose (local AI: loopback only; model download: Hugging Face; publishing: Cloudflare; update check: GitHub) or when lockdown is on. Redirects are followed by hand where it matters (link previews check every hop). `notecraft-ai` and `notecraft-meeting` use `notecraft_net::ureq` for answer and error types only. `crates/notecraft-net/tests/guard_is_the_only_way.rs` fails if another crate builds an agent, opens a socket or lists an HTTP library in its `Cargo.toml`.
 
 ## Update check
 

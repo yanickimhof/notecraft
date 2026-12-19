@@ -20,7 +20,7 @@ A workspace is a folder you choose. Each page is a Markdown file inside it.
 
 ## Write
 
-- **Add anything** with `/`: headings, lists, to-dos, toggles, quotes, callouts, code, dividers, images, files, bookmarks, columns, tables, databases. Markdown shortcuts work too.
+- **Add anything** with `/`: headings, lists, to-dos, toggles, quotes, callouts, code, dividers, images, files, bookmarks, columns, tables, databases. Markdown shortcuts work too. `/table` gives a simple table; the database in table view is "Table view" just below it.
 - **Organise**: pages inside pages, drag to reorder, favourites, tabs (⌘T), icons, covers, trash with restore.
 - **Link** pages with `[[Page name]]`. The other page shows a backlink.
 - **Format**: bold, italic, underline, strikethrough, code, links, text and background colours.
@@ -57,7 +57,7 @@ All of these are in the page menu (•••).
 | PDF, Word, HTML | A page or a database, with images and tables |
 | Email | Your mail app opens with the title as subject. Paste the formatted page with ⌘V |
 
-- A database shown in a page is exported as a table (its first view).
+- A database shown in a page is exported as a table (its first view). Merged cells keep their shape in Word, PDF and HTML.
 - **Include sub-pages** (switch in the Export menu) adds them to any format. It is off by default. Encrypted sub-pages are never included.
 - PDF supports emoji and most alphabets, but not right to left layout.
 

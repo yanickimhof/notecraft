@@ -4,10 +4,16 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ## [0.9.5] - 2026-12-19
 
-**Fixes**
+**Fixes, and the 0.9.4 changes in one place**
+
+### Added
+- Merged cells keep their shape when a page is exported to Word, PDF, HTML or plain text
+- `/page` in a database row creates a page under that database, linked from the row
+- Every network request goes through one guard that knows its purpose, so nothing can connect around the network lockdown
+- The Windows port is part of the main line
 
 ### Fixed
-- Menu and Windows build fixes, and the secret of a published page comes from the system random source on every platform
+- `/table` inserts a simple table again, the Windows build and tests pass, and the secret of a published page comes from the system random source on every platform
 
 ## [0.9.4] - 2026-12-19
 

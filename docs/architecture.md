@@ -10,10 +10,11 @@ NøteCraft is a Cargo workspace. The core has no UI dependency, so the app, the 
 | `notecraft-app` | Desktop app (eframe and egui): sidebar, page view, block editor, database views, quick finder, AI panel, settings, first launch assistant (`app/onboarding.rs`) and the built in demo window (`demo.rs`) |
 | `notecraft-cli` | `notecraft` command: `reindex`, `search`, `import`, `export`, `bench`, `snapshots`, `restore`, `version` |
 | `notecraft-mcp` | MCP server over stdio, optional `--read-only`, `--allow-delete`, `--scope` |
+| `notecraft-net` | The network gatekeeper and the only HTTP client: a `Client` is made for one purpose (AI request, update check, model download, publishing, link title) and checks every address, the lockdown switch and the activity log before a request exists |
 | `notecraft-ai` | AI engines (Ollama on the Mac, Claude, OpenAI and Grok APIs), API keys in the macOS Keychain, prompts, review markers that protect tables and code, streamed local answers |
 | `notecraft-meeting` | Meeting notes: audio capture, chunking, Whisper transcription, model downloads, microphone permission, voice book, participant screenshot reading |
 
-Dependencies point one way: `app`, `cli` and `mcp` depend on `core`; `app` also depends on `ai` and `meeting`. The core never depends on them. Large modules are folders (`app/`, `editor/`, `dbview/`, `workspace/`) whose helpers and tests sit in their own files.
+Dependencies point one way: `app`, `cli` and `mcp` depend on `core`; `app` also depends on `ai` and `meeting`; `ai` and `meeting` reach the network only through `net`. The core never depends on them, and the MCP server has no network code at all. Large modules are folders (`app/`, `meeting/`, `editor/`, `dbview/`, `workspace/`, `pipeline/`, `transcribe/`) whose helpers and tests sit in their own files.
 
 ## Data layout
 
@@ -46,7 +47,7 @@ The first opening of a format 1 workspace converts it (`workspace/upgrade.rs`): 
 1. Plain files are the source of truth; the index can be deleted at any time.
 2. Sync is left to the folder provider (kDrive, Dropbox, iCloud Drive). The app watches files, merges outside edits with unsaved typing and keeps a "conflict copy" when both sides changed.
 3. The app never runs git and never writes a `.git` folder.
-4. Network access happens only for what the person asks for: an AI engine (local Ollama, or Claude, OpenAI, Grok with their own key), publishing, a speech model download, the title of a pasted link. The one automatic request is the update check, once per launch, which can be switched off. A lockdown switch refuses everything. There is no telemetry.
+4. Network access happens only for what the person asks for: an AI engine (local Ollama, or Claude, OpenAI, Grok with their own key), publishing, a speech model download, the title of a pasted link. The one automatic request is the update check, once per launch, which can be switched off. A lockdown switch refuses everything. There is no telemetry. The guard cannot be bypassed by accident: `ureq` is a dependency of `notecraft-net` only, and a test fails when another crate opens a connection or depends on an HTTP library.
 
 ## Build and release
 
@@ -57,7 +58,7 @@ cargo test --workspace
 ./scripts/bundle-macos.sh        # target/NoteCraft.noindex/NoteCraft.app with the MCP server and the CLI inside
 ```
 
-Continuous integration runs the same checks (`.github/workflows/ci.yml`).
+Continuous integration runs the same checks plus `cargo audit` and `cargo deny` (`.github/workflows/ci.yml`), and the tests and the build on Windows (`windows.yml`; the Windows port is tested but no installer is published yet). Every GitHub Action is pinned by commit SHA and the workflow token is read-only.
 
 ## Performance budget
 
