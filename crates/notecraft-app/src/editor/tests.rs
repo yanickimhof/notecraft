@@ -1473,3 +1473,93 @@ fn a_cell_with_a_fill_keeps_it_when_linked() {
     type_link(&mut h, "example.com");
     assert_eq!(h.state().1[0].text, "| a | b |\n| --- | --- |\n| c | <!--bg:blue-->[docs](https://example.com) |");
 }
+
+/// A page with one editor, drawn in a harness; `root` is where attachments are looked for.
+fn page_harness(
+    blocks: Vec<Block>,
+    root: std::path::PathBuf,
+) -> egui_kittest::Harness<'static, (EditorState, Vec<Block>)> {
+    let mut h = egui_kittest::Harness::builder().with_accessibility_check(false).allow_missing_glyphs().build_ui_state(
+        move |ui, (state, blocks): &mut (EditorState, Vec<Block>)| {
+            let pal = Palette::light();
+            let titles = HashMap::new();
+            let meeting = crate::meeting::View::default();
+            let embed = |_: &mut Ui, _: u64, _: &str| {};
+            let env = Env {
+                pal: &pal,
+                lang: Lang::En,
+                root: root.as_path(),
+                titles: &titles,
+                key: "ui",
+                meeting: &meeting,
+                db_titles: &[],
+                embed: &embed,
+            };
+            state.show(ui, blocks, &env);
+        },
+        (EditorState::default(), blocks),
+    );
+    theme::install_fonts(&h.ctx);
+    h.run();
+    h
+}
+
+#[test]
+fn a_cell_merged_downwards_is_one_tall_cell_that_is_typed_in_from_its_top() {
+    let tbl = Block::new(BlockKind::Table, "| a | b |\n| --- | --- |\n| <!--up-->c | d |");
+    let bid = tbl.id;
+    let mut h = page_harness(vec![tbl], std::path::PathBuf::from("."));
+    h.state_mut().0.table_focus = Some((bid, 0, 0));
+    for _ in 0..4 {
+        h.run();
+    }
+    h.event(egui::Event::Text("x".into()));
+    for _ in 0..3 {
+        h.run();
+    }
+    let md = h.state().1[0].text.clone();
+    assert!(md.contains("| ax | b |"), "the text goes into the top cell: {md}");
+    assert!(md.contains("<!--up-->") && md.contains("| d |"), "the merge and the next column are kept: {md}");
+    // the cell below the top one holds no editor of its own
+    assert!(h.ctx.read_response(Id::unique(("table-cell", bid, 1, 0))).is_none(), "no editor in the covered cell");
+    assert!(h.ctx.read_response(Id::unique(("table-cell", bid, 1, 1))).is_some());
+}
+
+/// Right-click a PDF attachment, choose "Read text": its text is written below it (macOS reads it with PDFKit).
+#[cfg(target_os = "macos")]
+#[test]
+fn read_text_of_a_pdf_writes_it_below_the_attachment() {
+    use egui_kittest::kittest::Queryable;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+    let pdf = notecraft_core::pdf::to_pdf(
+        "Report",
+        &[Block::new(BlockKind::Paragraph, "Invoice number 4242 for the garden")],
+        &|_| None,
+    );
+    std::fs::write(dir.path().join("assets/report.pdf"), pdf).unwrap();
+    let mut h = page_harness(
+        vec![Block::new(BlockKind::File { path: "assets/report.pdf".into() }, "report.pdf")],
+        dir.path().to_path_buf(),
+    );
+    for _ in 0..3 {
+        h.run();
+    }
+    h.get_by_label_contains("report.pdf").click_secondary();
+    for _ in 0..3 {
+        h.run();
+    }
+    h.get_by_label("Read text").click();
+    for _ in 0..80 {
+        h.run();
+        if h.state().1.len() > 1 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let blocks = &h.state().1;
+    assert!(blocks.len() > 1, "the text was not written: {blocks:?}");
+    assert!(matches!(blocks[0].kind, BlockKind::File { .. }), "the attachment stays first");
+    let below: String = blocks[1..].iter().map(|b| b.text.clone()).collect::<Vec<_>>().join(" ");
+    assert!(below.contains("4242"), "{below}");
+}
