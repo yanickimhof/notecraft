@@ -134,7 +134,10 @@ fn fetch(
     fallback_total: u64,
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<(), String> {
-    let resp = client().get(url).map_err(|b| b.to_string())?.call().map_err(|e| explain(url, &e.to_string()))?;
+    let resp = client().get_following(url, &[]).map_err(|e| match e {
+        notecraft_net::FetchError::Blocked(b) => b.to_string(),
+        other => explain(url, &other.to_string()),
+    })?;
     let total = resp
         .headers()
         .get("content-length")

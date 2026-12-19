@@ -1,5 +1,6 @@
 //! Fetching the title of a web page, for bookmark blocks. Only runs when the person pastes a link.
 
+use notecraft_net::resolve_location;
 use std::time::Duration;
 
 /// The text of the `<title>` of the page at `url` (http or https only), or `None` when it cannot be read.
@@ -32,19 +33,6 @@ pub fn page_title(url: &str) -> Option<String> {
     None
 }
 
-/// The absolute address a `Location` header points to (http or https only).
-fn resolve_location(base: &str, location: &str) -> Option<String> {
-    let next = if location.starts_with("http://") || location.starts_with("https://") {
-        location.to_string()
-    } else {
-        let path = location.strip_prefix('/')?;
-        let (scheme, rest) = base.split_once("://")?;
-        let host = rest.split(['/', '?', '#']).next()?;
-        format!("{scheme}://{host}/{path}")
-    };
-    (next.starts_with("http://") || next.starts_with("https://")).then_some(next)
-}
-
 /// The decoded text of the first `<title>` element.
 pub fn title_of(html: &str) -> Option<String> {
     let lower = html.to_lowercase();
@@ -72,6 +60,8 @@ mod tests {
         assert_eq!(resolve_location("https://a.com/", "https://b.com/q").as_deref(), Some("https://b.com/q"));
         assert_eq!(resolve_location("https://a.com/", "file:///etc/passwd"), None);
         assert_eq!(resolve_location("https://a.com/", "relative"), None);
+        // a scheme-relative address leaves the host: it must be read as another host, not as a path
+        assert_eq!(resolve_location("https://a.com/x", "//b.com/y").as_deref(), Some("https://b.com/y"));
     }
 
     #[test]

@@ -7,13 +7,13 @@
 //! * model downloads only go to Hugging Face, publishing only to Cloudflare, cloud AI only when not locked;
 //! * link previews never reach a private network address (a pasted link must not probe the local network).
 //!
-//! Redirects are followed by the callers themselves, which check each address again.
+//! A client never follows a redirect inside ureq: `Client::get_following` follows them and checks each address again.
 #![forbid(unsafe_code)]
 
 pub mod dirs;
 mod http;
 
-pub use http::Client;
+pub use http::{Client, FetchError};
 /// The HTTP types callers need for answers and errors. Opening a connection goes through [`Client`] only.
 pub use ureq;
 
@@ -110,6 +110,21 @@ pub fn host_of(url: &str) -> String {
         auth.split(':').next().unwrap_or("")
     };
     host.trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// The absolute address a redirect `Location` points to, from the address it answered (http or https only).
+pub fn resolve_location(base: &str, location: &str) -> Option<String> {
+    let (scheme, rest) = base.split_once("://")?;
+    let next = if location.starts_with("http://") || location.starts_with("https://") {
+        location.to_string()
+    } else if location.starts_with("//") {
+        format!("{scheme}:{location}")
+    } else {
+        let path = location.strip_prefix('/')?;
+        let host = rest.split(['/', '?', '#']).next()?;
+        format!("{scheme}://{host}/{path}")
+    };
+    (next.starts_with("http://") || next.starts_with("https://")).then_some(next)
 }
 
 /// True for this Mac: `localhost` and real loopback addresses (not names that merely look like one).

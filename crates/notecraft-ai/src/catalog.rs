@@ -199,7 +199,7 @@ pub fn refresh() -> Option<Catalog> {
             .timeout_global(Some(Duration::from_secs(8)))
             .http_status_as_error(false)
     });
-    let mut resp = client.get(URL).ok()?.header("User-Agent", "NoteCraft").call().ok()?;
+    let mut resp = client.get_following(URL, &[("User-Agent", "NoteCraft")]).ok()?;
     if !resp.status().is_success() {
         return None;
     }

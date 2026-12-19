@@ -22,13 +22,8 @@ pub fn latest_release() -> Option<Release> {
             .timeout_global(Some(Duration::from_secs(8)))
             .http_status_as_error(false)
     });
-    let mut resp = client
-        .get(API)
-        .ok()?
-        .header("User-Agent", "NoteCraft")
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .ok()?;
+    let mut resp =
+        client.get_following(API, &[("User-Agent", "NoteCraft"), ("Accept", "application/vnd.github+json")]).ok()?;
     if !resp.status().is_success() {
         return None;
     }
