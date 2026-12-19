@@ -18,7 +18,7 @@ impl NcApp {
     }
 
     fn default_folder() -> Option<PathBuf> {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents").join("NoteCraft"))
+        std::env::home_dir().map(|h| h.join("Documents").join("NoteCraft"))
     }
 
     /// Create the folder and open it: the tour page appears in it.

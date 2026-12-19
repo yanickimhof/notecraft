@@ -136,7 +136,7 @@ impl NcApp {
                 egui::Button::new(RichText::new("‹").size(20.0).color(pal.text_secondary)),
             );
             widgets::a11y(&back, self.t("back"));
-            if back.on_hover_text(format!("{}  ⌘[", self.t("back"))).clicked() {
+            if back.on_hover_text(format!("{}  {}", self.t("back"), crate::platform::text("⌘["))).clicked() {
                 self.go_back();
             }
             let fwd = ui.add_enabled(
@@ -144,7 +144,7 @@ impl NcApp {
                 egui::Button::new(RichText::new("›").size(20.0).color(pal.text_secondary)),
             );
             widgets::a11y(&fwd, self.t("forward"));
-            if fwd.on_hover_text(format!("{}  ⌘]", self.t("forward"))).clicked() {
+            if fwd.on_hover_text(format!("{}  {}", self.t("forward"), crate::platform::text("⌘]"))).clicked() {
                 self.go_forward();
             }
             // breadcrumbs
@@ -332,7 +332,9 @@ impl NcApp {
                             remind = true;
                         }
                     }
-                    if matches!(doc, DocId::Page(_)) && ui.button(format!("{}  ⌥⌘P", self.t("present"))).clicked() {
+                    if matches!(doc, DocId::Page(_))
+                        && ui.button(format!("{}  {}", self.t("present"), crate::platform::text("⌥⌘P"))).clicked()
+                    {
                         present = true;
                     }
                     if ui.button(self.t("history")).clicked() {
@@ -396,7 +398,7 @@ impl NcApp {
                         ui.separator();
                     }
                     if let Some(ws) = &self.ws {
-                        if ui.button("Copy link  ⌘L").clicked() {
+                        if ui.button(crate::platform::text("Copy link  ⌘L")).clicked() {
                             ui.ctx().copy_text(format!("[[{}]]", ws.title(&doc)));
                         }
                     }
@@ -668,7 +670,7 @@ impl NcApp {
             ui.add_space(22.0);
             let big = |t: &str| egui::Button::new(RichText::new(t).size(15.0)).min_size(Vec2::new(340.0, 40.0));
             if ui.add(big(self.t("welcome_create")).fill(pal.accent_soft)).clicked() {
-                let docs = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents").join("NoteCraft"));
+                let docs = std::env::home_dir().map(|h| h.join("Documents").join("NoteCraft"));
                 match docs {
                     Some(d) if std::fs::create_dir_all(&d).is_ok() => self.open_workspace(&d, false),
                     _ => self.pick_workspace(),

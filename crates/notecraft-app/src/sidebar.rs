@@ -54,7 +54,8 @@ impl NcApp {
                 FontId::proportional(16.0),
                 if hide.hovered() { pal.text } else { pal.text_faint },
             );
-            if hide.on_hover_text(format!("{}  ⌘\\", tr(lang, "toggle_sidebar"))).clicked() {
+            if hide.on_hover_text(format!("{}  {}", tr(lang, "toggle_sidebar"), crate::platform::text("⌘\\"))).clicked()
+            {
                 self.prefs.sidebar_open = false;
             }
         }
@@ -141,10 +142,10 @@ impl NcApp {
             self.open_workspace(&p, false);
         }
         ui.add_space(2.0);
-        if nav_item(ui, &pal, Icon::Search, tr(lang, "search"), Some("⌘P")).clicked() {
+        if nav_item(ui, &pal, Icon::Search, tr(lang, "search"), Some(crate::platform::text("⌘P"))).clicked() {
             self.finder = Some(crate::finder::Finder::new(crate::finder::FinderMode::Jump));
         }
-        if nav_item(ui, &pal, Icon::General, tr(lang, "settings"), Some("⌘,")).clicked() {
+        if nav_item(ui, &pal, Icon::General, tr(lang, "settings"), Some(crate::platform::text("⌘,"))).clicked() {
             self.close_windows();
             self.settings_open = true;
         }
@@ -165,7 +166,7 @@ impl NcApp {
             2 => self.import_folder(),
             _ => {}
         }
-        if nav_item(ui, &pal, Icon::Plus, tr(lang, "new_page"), Some("⌘N")).clicked() {
+        if nav_item(ui, &pal, Icon::Plus, tr(lang, "new_page"), Some(crate::platform::text("⌘N"))).clicked() {
             self.new_page(None);
         }
         let has_brain = self.ws.as_ref().is_some_and(|w| w.pages.values().any(|p| p.meta.title == "Second cerveau"));

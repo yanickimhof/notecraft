@@ -68,7 +68,7 @@ pub fn write_snapshot(
             fs::create_dir_all(parent)?;
         }
         fs::copy(f, &target)?;
-        rels.push(rel.to_string_lossy().to_string());
+        rels.push(crate::fsutil::rel_string(root, f));
     }
     let info = SnapshotInfo { id, time: crate::now_string(), reason: reason.to_string(), items, files: rels };
     fs::write(dir.join("manifest.json"), serde_json::to_vec_pretty(&info)?)?;

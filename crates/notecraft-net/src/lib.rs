@@ -9,6 +9,8 @@
 //!
 //! Redirects are followed by the callers themselves, which check each address again.
 
+pub mod dirs;
+
 use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};

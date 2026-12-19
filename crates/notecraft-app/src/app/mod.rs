@@ -94,7 +94,16 @@ pub struct Prefs {
     pub mcp_delete: bool,
 }
 
-/// French when the Mac's first preferred language is French, English otherwise.
+/// French when the computer's preferred language is French, English otherwise.
+#[cfg(windows)]
+fn system_lang() -> Lang {
+    match sys_locale::get_locale() {
+        Some(l) if l.to_ascii_lowercase().starts_with("fr") => Lang::Fr,
+        _ => Lang::En,
+    }
+}
+
+#[cfg(not(windows))]
 fn system_lang() -> Lang {
     let out = std::process::Command::new("defaults").args(["read", "-g", "AppleLanguages"]).output();
     match out {

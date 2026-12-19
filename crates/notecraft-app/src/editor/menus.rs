@@ -310,11 +310,11 @@ impl EditorState {
                         (tr(lang, "turn_into"), "", 1, "turn"),
                         (tr(lang, "block_color"), "", 2, "color"),
                         (tr(lang, "block_select"), "Esc", 0, "select"),
-                        (tr(lang, "block_copy"), "⌘C", 0, "copy"),
-                        (tr(lang, "block_cut"), "⌘X", 0, "cut"),
-                        (tr(lang, "duplicate"), "⌘D", 0, "dup"),
-                        (tr(lang, "move_up"), "⌘⇧↑", 0, "up"),
-                        (tr(lang, "move_down"), "⌘⇧↓", 0, "down"),
+                        (tr(lang, "block_copy"), crate::platform::text("⌘C"), 0, "copy"),
+                        (tr(lang, "block_cut"), crate::platform::text("⌘X"), 0, "cut"),
+                        (tr(lang, "duplicate"), crate::platform::text("⌘D"), 0, "dup"),
+                        (tr(lang, "move_up"), crate::platform::text("⌘⇧↑"), 0, "up"),
+                        (tr(lang, "move_down"), crate::platform::text("⌘⇧↓"), 0, "down"),
                         (tr(lang, "delete"), "⌫", 0, "del"),
                     ];
                     for (label, hint, has_sub, id) in rows {
