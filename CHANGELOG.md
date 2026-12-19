@@ -2,6 +2,13 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
+## [0.9.5] - 2026-12-19
+
+**Fixes**
+
+### Fixed
+- Menu and Windows build fixes, and the secret of a published page comes from the system random source on every platform
+
 ## [0.9.4] - 2026-12-19
 
 **Merged cells in exports, sub-pages from database rows, stricter network guard**
