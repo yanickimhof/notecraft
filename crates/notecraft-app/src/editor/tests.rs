@@ -1563,3 +1563,30 @@ fn read_text_of_a_pdf_writes_it_below_the_attachment() {
     let below: String = blocks[1..].iter().map(|b| b.text.clone()).collect::<Vec<_>>().join(" ");
     assert!(below.contains("4242"), "{below}");
 }
+
+/// A new letter in the "/" menu selects the best match again: "/table" is the simple table, not the
+/// database that sat on the row selected before (by the pointer or the arrows).
+#[test]
+fn typing_in_the_slash_menu_goes_back_to_the_best_match() {
+    assert_eq!(filter_items("table", &SlashMode::Insert)[0].key, "simple_table");
+    let p = Block::paragraph("");
+    let bid = p.id;
+    let mut h = page_harness(vec![p], std::path::PathBuf::from("."));
+    h.state_mut().0.request_focus(bid, Caret::End);
+    for _ in 0..3 {
+        h.run();
+    }
+    h.event(egui::Event::Text("/tab".into()));
+    for _ in 0..3 {
+        h.run();
+    }
+    assert_eq!(h.state().0.slash.as_ref().map(|s| s.query.as_str()), Some("tab"));
+    h.state_mut().0.slash.as_mut().unwrap().selected = 1;
+    h.event(egui::Event::Text("l".into()));
+    for _ in 0..3 {
+        h.run();
+    }
+    let s = h.state().0.slash.clone().expect("the menu is still open");
+    assert_eq!(s.query, "tabl");
+    assert_eq!(s.selected, 0, "a new letter starts again from the best match");
+}

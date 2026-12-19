@@ -402,7 +402,9 @@ impl EditorState {
                     let keep = self
                         .slash
                         .as_ref()
-                        .filter(|s| s.block == bid && s.start == start)
+                        // the choice is kept only while the query is the same: a new letter starts again
+                        // from the best match, not from the row the pointer or the arrows left selected
+                        .filter(|s| s.block == bid && s.start == start && s.query == q)
                         .map(|s| s.selected)
                         .unwrap_or(0);
                     self.slash = Some(Slash { block: bid, start, query: q, selected: keep, mode: SlashMode::Insert });
