@@ -107,7 +107,10 @@ pub(crate) fn table_rows(text: &str) -> Vec<Vec<Cell>> {
                         span: crate::inline::span_of(raw),
                         under,
                         down,
-                        merged_below: grid.get(r + 1).and_then(|n| n.get(c)).is_some_and(|b| crate::inline::is_under(b)),
+                        merged_below: grid
+                            .get(r + 1)
+                            .and_then(|n| n.get(c))
+                            .is_some_and(|b| crate::inline::is_under(b)),
                     }
                 })
                 .collect()
@@ -512,10 +515,10 @@ pub fn plain_text(blocks: &[Block]) -> String {
         }
         match &it.kind {
             Kind::Table(rows) => {
-                let lines: Vec<String> =
-                    rows.iter()
-                        .map(|r| r.iter().filter(|c| !c.hidden()).map(|c| joined(&c.runs)).collect::<Vec<_>>().join(" | "))
-                        .collect();
+                let lines: Vec<String> = rows
+                    .iter()
+                    .map(|r| r.iter().filter(|c| !c.hidden()).map(|c| joined(&c.runs)).collect::<Vec<_>>().join(" | "))
+                    .collect();
                 out.push_str(&lines.join("\n"));
             }
             Kind::Divider => out.push_str("---"),

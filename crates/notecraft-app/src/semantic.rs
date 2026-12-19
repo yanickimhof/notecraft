@@ -80,6 +80,7 @@ pub fn mac_ram_gb() -> u32 {
     // SAFETY: a plain structure of integers, with its size set as the call requires.
     let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: `status` is a valid structure with `dwLength` set, as the call requires.
     if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
         return 8;
     }

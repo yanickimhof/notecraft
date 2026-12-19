@@ -14,6 +14,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# the token of a run can only read the repository
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 

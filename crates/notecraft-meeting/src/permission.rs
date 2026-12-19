@@ -13,7 +13,9 @@ pub enum MicAccess {
 #[cfg(target_os = "macos")]
 pub fn status() -> MicAccess {
     use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+    // SAFETY: reading an AVFoundation constant, then a class method of AVCaptureDevice with that constant.
     let Some(kind) = (unsafe { AVMediaTypeAudio }) else { return MicAccess::Authorized };
+    // SAFETY: a plain query of the authorisation status, with no object kept.
     let s = unsafe { AVCaptureDevice::authorizationStatusForMediaType(kind) };
     if s == AVAuthorizationStatus::Authorized {
         MicAccess::Authorized
@@ -28,8 +30,10 @@ pub fn status() -> MicAccess {
 #[cfg(target_os = "macos")]
 pub fn request() {
     use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio};
+    // SAFETY: reading an AVFoundation constant.
     let Some(kind) = (unsafe { AVMediaTypeAudio }) else { return };
     let handler = block2::RcBlock::new(|_granted: objc2::runtime::Bool| {});
+    // SAFETY: the handler block lives for the call and does nothing; AVFoundation copies it if it keeps it.
     unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(kind, &handler) };
 }
 

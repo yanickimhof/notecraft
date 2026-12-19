@@ -1,10 +1,14 @@
 name: Windows
 
-# The Windows build of NoteCraft: tests on every push of the windows branch, and a package to try.
+# The Windows build of NoteCraft: tests on every push of main (and of the windows branch), and a package to try.
 on:
   push:
-    branches: [windows]
+    branches: [main, windows]
   workflow_dispatch:
+
+# the token of a run can only read the repository
+permissions:
+  contents: read
 
 concurrency:
   group: windows-${{ github.ref }}
