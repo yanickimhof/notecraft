@@ -2,6 +2,19 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
+## [0.9.4] - 2026-12-19
+
+**Merged cells in exports, sub-pages from database rows, stricter network guard**
+
+### Added
+- Merged cells keep their shape when a page is exported to Word, PDF, HTML or plain text
+- `/page` in a database row creates a page under that database, linked from the row
+- Every network request now goes through one guard that knows its purpose, so nothing can connect around the network lockdown
+- The Windows port is part of the main line
+
+### Fixed
+- Various fixes and internal clean-ups, including a security audit of the code and its dependencies
+
 ## [0.9.3] - 2026-12-18
 
 **Cleaner meeting notes, PDFs and merged cells**
