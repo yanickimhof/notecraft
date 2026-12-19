@@ -88,15 +88,18 @@ pub(crate) fn app_data() -> PathBuf {
     notecraft_net::dirs::data_dir()
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(std::time::Duration::from_secs(15)))
-        // This limit covers the whole body, not each read: it must outlast the largest model on a slow line.
-        .timeout_recv_body(Some(std::time::Duration::from_secs(45 * 60)))
-        // The macOS certificate store, so a company proxy or antivirus that re-signs HTTPS is trusted.
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
-        .build()
-        .into()
+fn client() -> notecraft_net::Client {
+    notecraft_net::Client::new(notecraft_net::Purpose::ModelDownload, |b| {
+        b.timeout_connect(Some(std::time::Duration::from_secs(15)))
+            // This limit covers the whole body, not each read: it must outlast the largest model on a slow line.
+            .timeout_recv_body(Some(std::time::Duration::from_secs(45 * 60)))
+            // The macOS certificate store, so a company proxy or antivirus that re-signs HTTPS is trusted.
+            .tls_config(
+                notecraft_net::ureq::tls::TlsConfig::builder()
+                    .root_certs(notecraft_net::ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
+    })
 }
 
 /// A network error in words a person can act on, with the technical detail kept at the end.
@@ -131,8 +134,7 @@ fn fetch(
     fallback_total: u64,
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<(), String> {
-    notecraft_net::check(notecraft_net::Purpose::ModelDownload, url).map_err(|b| b.to_string())?;
-    let resp = agent().get(url).call().map_err(|e| explain(url, &e.to_string()))?;
+    let resp = client().get(url).map_err(|b| b.to_string())?.call().map_err(|e| explain(url, &e.to_string()))?;
     let total = resp
         .headers()
         .get("content-length")

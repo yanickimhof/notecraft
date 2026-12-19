@@ -10,7 +10,6 @@ publish.workspace = true
 notecraft-net = { path = "../notecraft-net" }
 serde.workspace = true
 serde_json.workspace = true
-ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Released cpal versions up to 0.18.2 deliver no audio when recording what the Mac plays; the fix is on the

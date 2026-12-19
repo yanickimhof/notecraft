@@ -165,21 +165,11 @@ impl Engine {
 }
 
 pub use notecraft_net::is_local_url;
+use notecraft_net::{ureq, Blocked, Client, Purpose};
 
 /// Lets the app talk to an Ollama that is not on this Mac (off by default).
 pub fn set_allow_remote_ollama(on: bool) {
     notecraft_net::set_allow_remote_local_ai(on);
-}
-
-/// Network guard for the local engine.
-fn guard_local(url: &str) -> Result<(), AiError> {
-    notecraft_net::check(notecraft_net::Purpose::LocalAi, url)
-        .map_err(|_| AiError::RemoteBlocked(url.trim().to_string()))
-}
-
-/// Network guard for a cloud service the user chose.
-fn guard_cloud(url: &str) -> Result<(), AiError> {
-    notecraft_net::check(notecraft_net::Purpose::CloudAi, url).map_err(|b| AiError::Network(b.to_string()))
 }
 
 /// How long to wait.
@@ -246,25 +236,50 @@ impl std::fmt::Display for AiError {
 
 impl std::error::Error for AiError {}
 
-fn agent(t: Timeouts) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(t.connect))
-        .timeout_global(Some(t.total))
-        .http_status_as_error(false)
-        .build()
-        .new_agent()
+/// An HTTP client that asks the network guard before every request: for the model on this Mac
+/// (`local`) or for a cloud service the user chose.
+struct Net {
+    client: Client,
+    local: bool,
 }
 
-/// An agent for the local model: never goes through a proxy (a company proxy must not see, or block,
+impl Net {
+    fn refused(&self, b: Blocked, url: &str) -> AiError {
+        if self.local {
+            AiError::RemoteBlocked(url.trim().to_string())
+        } else {
+            AiError::Network(b.to_string())
+        }
+    }
+
+    fn get(&self, url: &str) -> Result<ureq::RequestBuilder<ureq::typestate::WithoutBody>, AiError> {
+        self.client.get(url).map_err(|b| self.refused(b, url))
+    }
+
+    fn delete(&self, url: &str) -> Result<ureq::RequestBuilder<ureq::typestate::WithoutBody>, AiError> {
+        self.client.delete(url).map_err(|b| self.refused(b, url))
+    }
+
+    fn post(&self, url: &str) -> Result<ureq::RequestBuilder<ureq::typestate::WithBody>, AiError> {
+        self.client.post(url).map_err(|b| self.refused(b, url))
+    }
+}
+
+/// A cloud service the user chose.
+fn agent(t: Timeouts) -> Net {
+    let client = Client::new(Purpose::CloudAi, |b| {
+        b.timeout_connect(Some(t.connect)).timeout_global(Some(t.total)).http_status_as_error(false)
+    });
+    Net { client, local: false }
+}
+
+/// The local model: never goes through a proxy (a company proxy must not see, or block,
 /// requests to this Mac).
-fn local_agent(t: Timeouts) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(t.connect))
-        .timeout_global(Some(t.total))
-        .http_status_as_error(false)
-        .proxy(None)
-        .build()
-        .new_agent()
+fn local_agent(t: Timeouts) -> Net {
+    let client = Client::new(Purpose::LocalAi, |b| {
+        b.timeout_connect(Some(t.connect)).timeout_global(Some(t.total)).http_status_as_error(false).proxy(None)
+    });
+    Net { client, local: true }
 }
 
 fn map_err(e: ureq::Error, ollama_url: Option<&str>) -> AiError {
@@ -416,9 +431,8 @@ pub fn is_embedding_model(name: &str) -> bool {
 
 /// Models installed in Ollama (`GET /api/tags`). Never downloads anything.
 pub fn ollama_models(url: &str, t: Timeouts) -> Result<Vec<String>, AiError> {
-    guard_local(url)?;
     let base = trim_url(url);
-    let mut resp = local_agent(t).get(format!("{base}/api/tags")).call().map_err(|e| map_err(e, Some(&base)))?;
+    let mut resp = local_agent(t).get(&format!("{base}/api/tags"))?.call().map_err(|e| map_err(e, Some(&base)))?;
     let status = resp.status().as_u16();
     let body = resp.body_mut().read_to_string().map_err(|e| map_err(e, Some(&base)))?;
     if status != 200 {
@@ -437,11 +451,10 @@ pub fn ollama_models(url: &str, t: Timeouts) -> Result<Vec<String>, AiError> {
 
 /// Removes a model from Ollama (`DELETE /api/delete`).
 pub fn ollama_delete(url: &str, model: &str) -> Result<(), AiError> {
-    guard_local(url)?;
     let base = trim_url(url);
     let t = Timeouts { connect: Duration::from_secs(4), total: Duration::from_secs(30) };
     let resp = local_agent(t)
-        .delete(format!("{base}/api/delete"))
+        .delete(&format!("{base}/api/delete"))?
         .force_send_body()
         .send_json(json!({"model": model}))
         .map_err(|e| map_err(e, Some(&base)))?;
@@ -455,11 +468,10 @@ pub fn ollama_delete(url: &str, model: &str) -> Result<(), AiError> {
 /// `progress(done, total)` is called as bytes arrive and returns false to stop.
 pub fn ollama_pull(url: &str, model: &str, mut progress: impl FnMut(u64, u64) -> bool) -> Result<(), AiError> {
     use std::io::BufRead;
-    guard_local(url)?;
     let base = trim_url(url);
     let t = Timeouts { connect: Duration::from_secs(4), total: Duration::from_secs(4 * 3600) };
     let mut resp = local_agent(t)
-        .post(format!("{base}/api/pull"))
+        .post(&format!("{base}/api/pull"))?
         .send_json(json!({"model": model, "stream": true}))
         .map_err(|e| map_err(e, Some(&base)))?;
     let status = resp.status().as_u16();
@@ -511,13 +523,12 @@ pub const EMBEDDING_MODELS: &[EmbeddingModel] = &[
 /// Vectors for `texts`, one per text, in order (`POST /api/embed`). Local Ollama only. Text longer than
 /// the model reads is cut by Ollama, not refused.
 pub fn ollama_embed(url: &str, model: &str, texts: &[String], t: Timeouts) -> Result<Vec<Vec<f32>>, AiError> {
-    guard_local(url)?;
     if texts.is_empty() {
         return Ok(vec![]);
     }
     let base = trim_url(url);
     let mut resp = local_agent(t)
-        .post(format!("{base}/api/embed"))
+        .post(&format!("{base}/api/embed"))?
         .send_json(json!({"model": model, "input": texts, "truncate": true}))
         .map_err(|e| map_err(e, Some(&base)))?;
     let status = resp.status().as_u16();
@@ -549,10 +560,9 @@ pub fn claude_models(url: &str, api_key: &str, t: Timeouts) -> Result<Vec<String
     if api_key.trim().is_empty() {
         return Err(AiError::NoApiKey);
     }
-    guard_cloud(url)?;
     let base = trim_url(url);
     let mut resp = agent(t)
-        .get(format!("{base}/v1/models?limit=100"))
+        .get(&format!("{base}/v1/models?limit=100"))?
         .header("x-api-key", api_key.trim())
         .header("anthropic-version", ANTHROPIC_VERSION)
         .call()
@@ -594,10 +604,9 @@ fn compatible_models(url: &str, api_key: &str, t: Timeouts, keep: fn(&str) -> bo
     if api_key.trim().is_empty() {
         return Err(AiError::NoApiKey);
     }
-    guard_cloud(url)?;
     let base = trim_url(url);
     let mut resp = agent(t)
-        .get(format!("{base}/v1/models"))
+        .get(&format!("{base}/v1/models"))?
         .header("authorization", format!("Bearer {}", api_key.trim()))
         .call()
         .map_err(|e| map_err(e, None))?;
@@ -859,7 +868,6 @@ fn complete_raw(
             if model.trim().is_empty() {
                 return Err(AiError::NoModel);
             }
-            guard_local(url)?;
             let base = trim_url(url);
             // a local model can be slow (cold start, long page): wait longer than for a cloud API
             let t = if t.total >= Duration::from_secs(60) {
@@ -870,7 +878,7 @@ fn complete_raw(
             let body = ollama_body(model, prompt);
             let num_ctx = body["options"]["num_ctx"].as_u64().unwrap_or(0);
             let mut resp = local_agent(t)
-                .post(format!("{base}/api/chat"))
+                .post(&format!("{base}/api/chat"))?
                 .send_json(&body)
                 .map_err(|e| map_err(e, Some(&base)))?;
             let status = resp.status().as_u16();
@@ -891,10 +899,9 @@ fn complete_raw(
             if api_key.trim().is_empty() {
                 return Err(AiError::NoApiKey);
             }
-            guard_cloud(url)?;
             let base = trim_url(url);
             let mut resp = agent(t)
-                .post(format!("{base}/v1/messages"))
+                .post(&format!("{base}/v1/messages"))?
                 .header("x-api-key", api_key.trim())
                 .header("anthropic-version", ANTHROPIC_VERSION)
                 .send_json(claude_body(model, prompt))
@@ -915,10 +922,9 @@ fn complete_raw(
             if model.trim().is_empty() {
                 return Err(AiError::NoModel);
             }
-            guard_cloud(url)?;
             let base = trim_url(url);
             let mut resp = agent(t)
-                .post(format!("{base}/v1/chat/completions"))
+                .post(&format!("{base}/v1/chat/completions"))?
                 .header("authorization", format!("Bearer {}", api_key.trim()))
                 .send_json(openai_body(model, prompt))
                 .map_err(|e| map_err(e, None))?;

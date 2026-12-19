@@ -194,14 +194,12 @@ pub fn load_cached() -> Catalog {
 
 /// Downloads the list and keeps it on disk. `None` when offline, refused or in lockdown.
 pub fn refresh() -> Option<Catalog> {
-    notecraft_net::check(notecraft_net::Purpose::UpdateCheck, URL).ok()?;
-    let agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(4)))
-        .timeout_global(Some(Duration::from_secs(8)))
-        .http_status_as_error(false)
-        .build()
-        .new_agent();
-    let mut resp = agent.get(URL).header("User-Agent", "NoteCraft").call().ok()?;
+    let client = notecraft_net::Client::new(notecraft_net::Purpose::UpdateCheck, |b| {
+        b.timeout_connect(Some(Duration::from_secs(4)))
+            .timeout_global(Some(Duration::from_secs(8)))
+            .http_status_as_error(false)
+    });
+    let mut resp = client.get(URL).ok()?.header("User-Agent", "NoteCraft").call().ok()?;
     if !resp.status().is_success() {
         return None;
     }

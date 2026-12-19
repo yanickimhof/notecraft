@@ -3502,7 +3502,6 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
- "ureq",
 ]
 
 [[package]]
@@ -3590,13 +3589,15 @@ dependencies = [
  "parakeet-rs",
  "serde",
  "serde_json",
- "ureq",
  "whisper-rs",
 ]
 
 [[package]]
 name = "notecraft-net"
 version = "0.9.3"
+dependencies = [
+ "ureq",
+]
 
 [[package]]
 name = "notify"

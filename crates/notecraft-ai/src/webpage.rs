@@ -9,20 +9,18 @@ pub fn page_title(url: &str) -> Option<String> {
     }
     // a pasted link must never probe this Mac or the local network, nor leave in lockdown; every hop of a
     // redirect is checked again, and a name that resolves to a private address is refused
-    let agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(Duration::from_secs(8)))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build()
-        .new_agent();
+    let client = notecraft_net::Client::new(notecraft_net::Purpose::LinkPreview, |b| {
+        b.timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_global(Some(Duration::from_secs(8)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+    });
     let mut current = url.to_string();
     for _ in 0..4 {
-        notecraft_net::check(notecraft_net::Purpose::LinkPreview, &current).ok()?;
         if notecraft_net::resolves_privately(&current) {
             return None;
         }
-        let mut resp = agent.get(&current).header("User-Agent", "Mozilla/5.0 NoteCraft").call().ok()?;
+        let mut resp = client.get(&current).ok()?.header("User-Agent", "Mozilla/5.0 NoteCraft").call().ok()?;
         if resp.status().is_redirection() {
             let next = resp.headers().get("location")?.to_str().ok()?.to_string();
             current = resolve_location(&current, &next)?;

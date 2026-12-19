@@ -7,3 +7,4 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls", "json", "platform-verifier"] }

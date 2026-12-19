@@ -17,15 +17,18 @@ pub struct Release {
 
 /// The latest release, or `None` when it cannot be read (offline, refused, lockdown).
 pub fn latest_release() -> Option<Release> {
-    notecraft_net::check(notecraft_net::Purpose::UpdateCheck, API).ok()?;
-    let agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(4)))
-        .timeout_global(Some(Duration::from_secs(8)))
-        .http_status_as_error(false)
-        .build()
-        .new_agent();
-    let mut resp =
-        agent.get(API).header("User-Agent", "NoteCraft").header("Accept", "application/vnd.github+json").call().ok()?;
+    let client = notecraft_net::Client::new(notecraft_net::Purpose::UpdateCheck, |b| {
+        b.timeout_connect(Some(Duration::from_secs(4)))
+            .timeout_global(Some(Duration::from_secs(8)))
+            .http_status_as_error(false)
+    });
+    let mut resp = client
+        .get(API)
+        .ok()?
+        .header("User-Agent", "NoteCraft")
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .ok()?;
     if !resp.status().is_success() {
         return None;
     }

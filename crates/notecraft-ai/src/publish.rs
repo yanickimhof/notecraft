@@ -5,7 +5,8 @@
 //! `<secret>/a/<file>`; unpublishing deletes them. The secret is random, so an address cannot be
 //! guessed, and the Worker answers 404 for anything else. The API token comes from the Keychain.
 
-use super::{agent, Timeouts};
+use super::Timeouts;
+use notecraft_net::{ureq, Blocked, Client, Purpose};
 use serde_json::{json, Value};
 use std::fmt;
 
@@ -51,8 +52,15 @@ pub struct Cloudflare {
     t: Timeouts,
 }
 
-fn guard(url: &str) -> Result<(), PubError> {
-    notecraft_net::check(notecraft_net::Purpose::Publish, url).map_err(|b| PubError::Network(b.to_string()))
+/// The client of the Cloudflare account: every request is checked by the network guard first.
+fn client(t: Timeouts) -> Client {
+    Client::new(Purpose::Publish, |b| {
+        b.timeout_connect(Some(t.connect)).timeout_global(Some(t.total)).http_status_as_error(false)
+    })
+}
+
+fn blocked(b: Blocked) -> PubError {
+    PubError::Network(b.to_string())
 }
 
 fn net(e: ureq::Error) -> PubError {
@@ -150,9 +158,9 @@ impl Cloudflare {
     }
 
     fn get(&self, path: &str) -> Result<Value, PubError> {
-        guard(API)?;
-        let resp = agent(self.t)
-            .get(format!("{API}{path}"))
+        let resp = client(self.t)
+            .get(&format!("{API}{path}"))
+            .map_err(blocked)?
             .header("Authorization", format!("Bearer {}", self.token))
             .call()
             .map_err(net)?;
@@ -162,10 +170,10 @@ impl Cloudflare {
     }
 
     fn send(&self, put: bool, path: &str, ctype: &str, body: &[u8]) -> Result<Value, PubError> {
-        guard(API)?;
-        let a = agent(self.t);
+        let a = client(self.t);
         let url = format!("{API}{path}");
-        let resp = if put { a.put(url) } else { a.post(url) }
+        let resp = if put { a.put(&url) } else { a.post(&url) }
+            .map_err(blocked)?
             .header("Authorization", format!("Bearer {}", self.token))
             .content_type(ctype)
             .send(body)
@@ -176,9 +184,9 @@ impl Cloudflare {
     }
 
     fn delete(&self, path: &str) -> Result<Value, PubError> {
-        guard(API)?;
-        let resp = agent(self.t)
-            .delete(format!("{API}{path}"))
+        let resp = client(self.t)
+            .delete(&format!("{API}{path}"))
+            .map_err(blocked)?
             .header("Authorization", format!("Bearer {}", self.token))
             .call()
             .map_err(net)?;

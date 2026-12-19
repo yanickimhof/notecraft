@@ -10,6 +10,11 @@
 //! Redirects are followed by the callers themselves, which check each address again.
 
 pub mod dirs;
+mod http;
+
+pub use http::Client;
+/// The HTTP types callers need for answers and errors. Opening a connection goes through [`Client`] only.
+pub use ureq;
 
 use std::collections::VecDeque;
 use std::net::IpAddr;
