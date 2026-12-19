@@ -342,7 +342,14 @@ impl Layout {
                 .iter()
                 .enumerate()
                 .map(|(ci, w)| {
-                    let runs = rows[ri].get(ci).map(|c| c.runs.as_slice()).unwrap_or_default();
+                    let cell = rows[ri].get(ci);
+                    // a covered cell holds nothing; a merged one wraps over the width of all its columns
+                    if cell.is_some_and(|c| c.hidden()) {
+                        return Vec::new();
+                    }
+                    let span = cell.map_or(1, |c| c.span.max(1));
+                    let w = widths.iter().skip(ci).take(span).sum::<f32>().max(*w);
+                    let runs = cell.map(|c| c.runs.as_slice()).unwrap_or_default();
                     let base = if ri == 0 { F::Bold } else { F::Regular };
                     Self::wrap(words_of(runs, base, SIZE, color), w - 2.0 * PAD, SIZE)
                 })
@@ -381,9 +388,17 @@ impl Layout {
         const EDGE: Rgb = (0xdd, 0xdd, 0xd9);
         let top = self.y;
         let mut cx = x;
-        for (ci, (w, cell)) in widths.iter().zip(lines).enumerate() {
-            let fill = cells
-                .get(ci)
+        for (ci, (col_w, cell)) in widths.iter().zip(lines).enumerate() {
+            let info = cells.get(ci);
+            // a cell covered from the left is drawn by the wider cell before it
+            if info.is_some_and(|c| c.span == 0) {
+                cx += col_w;
+                continue;
+            }
+            let span = info.map_or(1, |c| c.span.max(1));
+            let w = &widths.iter().skip(ci).take(span).sum::<f32>().max(*col_w);
+            let under = info.is_some_and(|c| c.under);
+            let fill = info
                 .and_then(|c| c.fill.as_deref())
                 .and_then(|f| css_color(&format!("bg-{f}")))
                 .map(|(hex, _)| hex_rgb(hex))
@@ -394,15 +409,19 @@ impl Layout {
             for (k, line) in cell.into_iter().enumerate() {
                 self.line(line, cx + PAD, top + PAD + k as f32 * LEAD, SIZE, LEAD);
             }
-            for (x1, y1, x2, y2) in [
-                (cx, top, cx + w, top),
-                (cx, top + h, cx + w, top + h),
-                (cx, top, cx, top + h),
-                (cx + w, top, cx + w, top + h),
-            ] {
+            // no border between a cell and the cells merged below it
+            let merged_below = info.is_some_and(|c| c.merged_below);
+            let mut edges = vec![(cx, top, cx, top + h), (cx + w, top, cx + w, top + h)];
+            if !under {
+                edges.push((cx, top, cx + w, top));
+            }
+            if !merged_below {
+                edges.push((cx, top + h, cx + w, top + h));
+            }
+            for (x1, y1, x2, y2) in edges {
                 self.cur.push(Cmd::Line { x1, y1, x2, y2, w: 0.6, color: EDGE });
             }
-            cx += w;
+            cx += col_w;
         }
         self.y += h;
     }

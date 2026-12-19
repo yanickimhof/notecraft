@@ -64,6 +64,65 @@ pub(crate) struct Cell {
     /// Fill colour name.
     pub(crate) fill: Option<String>,
     pub(crate) runs: Vec<Run>,
+    /// Columns covered: 1 for an ordinary cell, 0 for one hidden under a merged cell on its left.
+    pub(crate) span: usize,
+    /// Hidden under the cell above it (a vertical merge).
+    pub(crate) under: bool,
+    /// Rows merged below this cell into it.
+    pub(crate) down: usize,
+    /// The row below holds a cell merged into this one.
+    pub(crate) merged_below: bool,
+}
+
+impl Cell {
+    /// A cell that draws nothing of its own: covered from the left or from above.
+    pub(crate) fn hidden(&self) -> bool {
+        self.span == 0 || self.under
+    }
+}
+
+/// The rows of a table block with their merges: horizontal (`span`) and vertical (`under`, `down`).
+pub(crate) fn table_rows(text: &str) -> Vec<Vec<Cell>> {
+    let grid = crate::blocks::table_cells(text);
+    let mut rows: Vec<Vec<Cell>> = grid
+        .iter()
+        .enumerate()
+        .map(|(r, row)| {
+            row.iter()
+                .enumerate()
+                .map(|(c, raw)| {
+                    let (fill, body) = crate::inline::split_fill(raw);
+                    let under = crate::inline::is_under(raw);
+                    let down = if under {
+                        0
+                    } else {
+                        grid[r + 1..]
+                            .iter()
+                            .take_while(|below| below.get(c).is_some_and(|b| crate::inline::is_under(b)))
+                            .count()
+                    };
+                    Cell {
+                        fill: fill.map(str::to_string),
+                        runs: if under { Vec::new() } else { runs_of(body) },
+                        span: crate::inline::span_of(raw),
+                        under,
+                        down,
+                        merged_below: grid.get(r + 1).and_then(|n| n.get(c)).is_some_and(|b| crate::inline::is_under(b)),
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    // a cell merged into the one above takes its fill, so the merged area looks like one cell
+    for r in 1..rows.len() {
+        for c in 0..rows[r].len() {
+            if rows[r][c].under {
+                let fill = rows[r - 1].get(c).and_then(|above| above.fill.clone());
+                rows[r][c].fill = fill;
+            }
+        }
+    }
+    rows
 }
 
 /// Relative width of each column, from the longest text it holds (within bounds, so none gets crushed).
@@ -74,6 +133,7 @@ pub(crate) fn column_weights(rows: &[Vec<Cell>]) -> Vec<f32> {
             let longest = rows
                 .iter()
                 .filter_map(|r| r.get(c))
+                .filter(|cell| cell.span == 1)
                 .map(|cell| cell.runs.iter().map(|r| r.text.chars().count()).sum::<usize>())
                 .max()
                 .unwrap_or(0);
@@ -154,17 +214,7 @@ pub(crate) fn items(blocks: &[Block]) -> Vec<Item> {
             continue;
         }
         if b.kind == BlockKind::Table {
-            let rows = crate::blocks::table_cells(&b.text)
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|c| {
-                            let (fill, text) = crate::inline::split_fill(c);
-                            Cell { fill: fill.map(str::to_string), runs: runs_of(text) }
-                        })
-                        .collect()
-                })
-                .collect();
+            let rows = table_rows(&b.text);
             out.push(Item {
                 kind: Kind::Table(rows),
                 marker: Marker::None,
@@ -386,6 +436,9 @@ pub fn html_body(blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec<u8>>)
                 for (ri, row) in rows.iter().enumerate() {
                     body.push_str("<tr>");
                     for c in row {
+                        if c.hidden() {
+                            continue;
+                        }
                         let cell = html_runs(&c.runs);
                         let bg = c
                             .fill
@@ -395,8 +448,10 @@ pub fn html_body(blocks: &[Block], read_asset: &dyn Fn(&str) -> Option<Vec<u8>>)
                             .or(if ri == 0 { Some("#f4f3f3") } else { None });
                         let weight = if ri == 0 { "font-weight:600;" } else { "" };
                         let bg = bg.map(|h| format!("background:{h};")).unwrap_or_default();
+                        let colspan = if c.span > 1 { format!(" colspan=\"{}\"", c.span) } else { String::new() };
+                        let rowspan = if c.down > 0 { format!(" rowspan=\"{}\"", c.down + 1) } else { String::new() };
                         body.push_str(&format!(
-                            "<td style=\"border:1px solid #ddd;padding:4px 8px;vertical-align:top;{weight}{bg}\">{cell}</td>"
+                            "<td{colspan}{rowspan} style=\"border:1px solid #ddd;padding:4px 8px;vertical-align:top;{weight}{bg}\">{cell}</td>"
                         ));
                     }
                     body.push_str("</tr>\n");
@@ -458,7 +513,9 @@ pub fn plain_text(blocks: &[Block]) -> String {
         match &it.kind {
             Kind::Table(rows) => {
                 let lines: Vec<String> =
-                    rows.iter().map(|r| r.iter().map(|c| joined(&c.runs)).collect::<Vec<_>>().join(" | ")).collect();
+                    rows.iter()
+                        .map(|r| r.iter().filter(|c| !c.hidden()).map(|c| joined(&c.runs)).collect::<Vec<_>>().join(" | "))
+                        .collect();
                 out.push_str(&lines.join("\n"));
             }
             Kind::Divider => out.push_str("---"),
@@ -659,6 +716,12 @@ fn docx_table(rows: &[Vec<Cell>], indent: u32, links: &mut Vec<String>) -> Strin
         }
         for (ci, w) in widths.iter().enumerate() {
             let cell = row.get(ci);
+            // a cell covered from the left is part of the wider cell before it
+            if cell.is_some_and(|c| c.span == 0) {
+                continue;
+            }
+            let span = cell.map_or(1, |c| c.span.max(1));
+            let cell_w: u32 = widths.iter().skip(ci).take(span).sum::<u32>().max(*w);
             let fill = cell
                 .and_then(|c| c.fill.as_deref())
                 .and_then(|f| css_color(&format!("bg-{f}")))
@@ -666,8 +729,14 @@ fn docx_table(rows: &[Vec<Cell>], indent: u32, links: &mut Vec<String>) -> Strin
                 .or_else(|| (ri == 0).then(|| "F4F3F3".to_string()));
             let shade = fill.map(|f| format!("<w:shd w:val=\"clear\" w:fill=\"{f}\"/>")).unwrap_or_default();
             let runs = cell.map(|c| docx_runs(&c.runs, links, None, ri == 0)).unwrap_or_default();
+            let grid_span = if span > 1 { format!("<w:gridSpan w:val=\"{span}\"/>") } else { String::new() };
+            let v_merge = match cell {
+                Some(c) if c.under => "<w:vMerge/>",
+                Some(c) if c.down > 0 => "<w:vMerge w:val=\"restart\"/>",
+                _ => "",
+            };
             o.push_str(&format!(
-                "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{shade}</w:tcPr><w:p><w:pPr><w:pStyle w:val=\"TableText\"/></w:pPr>{runs}</w:p></w:tc>"
+                "<w:tc><w:tcPr><w:tcW w:w=\"{cell_w}\" w:type=\"dxa\"/>{grid_span}{v_merge}{shade}</w:tcPr><w:p><w:pPr><w:pStyle w:val=\"TableText\"/></w:pPr>{runs}</w:p></w:tc>"
             ));
         }
         o.push_str("</w:tr>");
@@ -941,6 +1010,56 @@ mod tests {
 
         let long = format!("| h |\n|---|\n{}", "| row |\n".repeat(120));
         assert!(crate::pdf::to_pdf("T", &[Block::new(BlockKind::Table, &long)], &|_| None).starts_with(b"%PDF"));
+    }
+
+    fn merged_table() -> Vec<Block> {
+        // "Total" covers two columns; "Team" covers two rows
+        vec![Block::new(
+            BlockKind::Table,
+            "| Name | Q1 | Q2 |\n|---|---|---|\n| Team | <!--span:2-->Total | <!--span:0--> |\n| <!--up-->x | 1 | 2 |",
+        )]
+    }
+
+    fn docx_xml(blocks: &[Block]) -> String {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(to_docx("T", blocks, &|_| None))).unwrap();
+        let mut xml = String::new();
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).unwrap();
+            if entry.name().is_ok_and(|n| n == "word/document.xml") {
+                std::io::Read::read_to_string(&mut entry, &mut xml).unwrap();
+            }
+        }
+        xml
+    }
+
+    #[test]
+    fn merged_cells_keep_their_shape_in_word() {
+        let xml = docx_xml(&merged_table());
+        assert!(xml.contains("<w:gridSpan w:val=\"2\"/>"), "a sideways merge is a grid span: {xml}");
+        assert!(xml.contains("<w:vMerge w:val=\"restart\"/>"), "a downward merge starts on its first cell");
+        assert!(xml.contains("<w:vMerge/>"), "and continues on the cells below it");
+        // row 2 holds Team and a merged Total (the covered cell is not written); row 3 holds its 3 cells
+        assert_eq!(xml.matches("<w:tr>").count(), 3);
+        assert_eq!(xml.matches("<w:tc>").count(), 3 + 2 + 3, "{xml}");
+        assert!(xml.contains("Total") && !xml.contains("span:") && !xml.contains("<!--up"));
+    }
+
+    #[test]
+    fn merged_cells_keep_their_shape_in_html_and_text() {
+        let html = email_html(&merged_table(), &|_| None);
+        assert!(html.contains("colspan=\"2\""), "{html}");
+        assert!(html.contains("rowspan=\"2\""), "{html}");
+        assert!(!html.contains("span:") && !html.contains("<!--up"), "{html}");
+        // 3 + 2 cells are drawn in the first two rows, then the 3 cells of the last row
+        assert_eq!(html.matches("<td").count(), 3 + 2 + 3 - 1, "{html}");
+        let text = plain_text(&merged_table());
+        assert_eq!(text, "Name | Q1 | Q2\nTeam | Total\n1 | 2\n");
+    }
+
+    #[test]
+    fn a_table_with_merged_cells_makes_a_pdf() {
+        let pdf = crate::pdf::to_pdf("T", &merged_table(), &|_| None);
+        assert!(pdf.starts_with(b"%PDF"));
     }
 
     #[test]
