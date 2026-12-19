@@ -83,15 +83,9 @@ pub fn enc(key: &str) -> String {
 /// A new secret for a published page or section: 128 random bits, URL safe (22 characters).
 pub fn new_secret() -> String {
     let mut bytes = [0u8; 16];
-    let mut filled = false;
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            filled = f.read_exact(&mut bytes).is_ok();
-        }
-    }
-    if !filled {
+    // the system's random source, on every platform: a secret must not be guessable
+    if getrandom::fill(&mut bytes).is_err() {
+        // last resort if the system refuses: per-process random keys mixed with the clock
         use std::hash::{BuildHasher, Hasher};
         for (i, chunk) in bytes.chunks_mut(8).enumerate() {
             let mut h = std::collections::hash_map::RandomState::new().build_hasher();

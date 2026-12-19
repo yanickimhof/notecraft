@@ -1,10 +1,19 @@
 //! Manual check: how far apart do the macOS voices sound to the speaker model?
 //! Usage: voices "Voice one" "Voice two" ...   (all the French voices when none is given)
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("voices uses the macOS voices and the macOS speaker model only");
+}
+
+#[cfg(target_os = "macos")]
 use notecraft_meeting::speaker_net::{cosine, SpeakerNet};
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
+#[cfg(target_os = "macos")]
 const TEXT: &str = "Bonjour à tous, merci d'être venus. Nous allons commencer par le point sur le budget du trimestre, puis nous parlerons du calendrier. Je pense que le projet avance bien, mais il faudra encore valider les tests avant la fin du mois.";
 
+#[cfg(target_os = "macos")]
 fn main() {
     let mut voices: Vec<String> = std::env::args().skip(1).collect();
     if voices.is_empty() {
