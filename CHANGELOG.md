@@ -2,11 +2,6 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
-## [Unreleased]
-
-### Added
-- The network guard also checks every redirect, so a server cannot send a request to a host the guard refuses
-
 ## [0.9.5] - 2026-12-19
 
 **Fixes, and the 0.9.4 changes in one place**
@@ -14,7 +9,7 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 ### Added
 - Merged cells keep their shape when a page is exported to Word, PDF, HTML or plain text
 - `/page` in a database row creates a page under that database, linked from the row
-- Every network request goes through one guard that knows its purpose, so nothing can connect around the network lockdown
+- Every network request, and every redirect it meets, goes through one guard that knows its purpose, so nothing can connect around the network lockdown
 - The Windows port is part of the main line
 
 ### Fixed
