@@ -1,6 +1,7 @@
 //! Hostile input: the importers, parsers and renderers must never panic, hang or write outside
 //! their folder, whatever a stranger's file contains. Inputs are mutated with a fixed seed so a
 //! failure can be replayed.
+#![allow(clippy::unwrap_used)]
 
 use notecraft_core::{
     blocks, formula, frontmatter, import_csv, import_zip, page::Page, publish_html, render, Workspace,

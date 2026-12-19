@@ -1,5 +1,6 @@
 //! Integration tests: start the real `notecraft-mcp` binary and talk to it
 //! over stdin/stdout like an MCP client does.
+#![allow(clippy::unwrap_used)]
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};

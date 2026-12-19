@@ -9,6 +9,7 @@
 //!   kept the same way. Text leaves the Mac.
 //!
 //! Results are always returned as drafts; the app asks before applying them.
+#![forbid(unsafe_code)]
 
 pub mod catalog;
 pub mod keychain;

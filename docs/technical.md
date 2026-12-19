@@ -18,7 +18,11 @@ scripts/screenshots.sh                           # regenerate docs/screenshots (
 
 App options: `--workspace <folder>`, `--dark`, `--open <title>`, `--view table|board|list|gallery|calendar`, `--panel ai|settings|tabs|remind|demo:<page>|present:<slide>`, `--screenshot <file.png>` (saves the window as PNG), `--export-icns <file>`.
 
-Checks run by CI (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the bundle script, `cargo audit` and `cargo deny`; `windows.yml` builds and tests on Windows. Actions are pinned by commit SHA: when updating one, resolve the new SHA with `gh api repos/<owner>/<action>/commits/<tag> --jq .sha` and keep the version in the comment. `scripts/check.sh` runs the same format, lint and test checks locally; `git config core.hooksPath .githooks` runs it before every push.
+Checks run by CI (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, the bundle script, `cargo audit` and `cargo deny`; `windows.yml` builds and tests on Windows. CI also runs every Monday, so a new advisory shows up without a push. Dependabot (`.github/dependabot.yml`) opens a weekly pull request for the Actions and the Cargo dependencies. Actions are pinned by commit SHA: when updating one, resolve the new SHA with `gh api repos/<owner>/<action>/commits/<tag> --jq .sha` and keep the version in the comment. `scripts/check.sh` runs the same format, lint and test checks locally; `git config core.hooksPath .githooks` runs it before every push.
+
+## Code rules enforced by the build
+
+`#![forbid(unsafe_code)]` is set in every crate without `unsafe` (core, ai, net, mcp, cli); the `app` and `meeting` crates keep it, each block with a `SAFETY` comment. `clippy::unwrap_used` is a warning, so an `unwrap` outside tests, build scripts and the demo builders (`sample.rs`, `tour.rs`) fails CI; use `?`, `let ... else` or `expect` with the invariant. `rust-version` in `Cargo.toml` is the toolchain the code is built and tested with.
 
 ## Releases
 

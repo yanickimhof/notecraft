@@ -20,6 +20,7 @@
 //! Modules are deliberately small; the desktop app (`notecraft-app`) and the
 //! command line (`notecraft-cli`) both sit on top of [`workspace::Workspace`].
 //! A future MCP server or sync layer only needs this crate.
+#![forbid(unsafe_code)]
 
 pub mod backup;
 pub mod blocks;

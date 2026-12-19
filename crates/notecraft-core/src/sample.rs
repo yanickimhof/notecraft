@@ -1,5 +1,6 @@
 //! A small sample workspace: a few pages and a task database, used for the
 //! screenshots and for tests.
+#![allow(clippy::unwrap_used)] // the sample workspace is built from ids it has just created
 
 use crate::blocks::{Block, BlockKind};
 use crate::database::{PropKind, PropValue, SelectOption, View, ViewKind};

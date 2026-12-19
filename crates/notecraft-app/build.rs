@@ -1,3 +1,5 @@
+// A build script that cannot do its job should stop the build: unwrap is the right tool here.
+#![allow(clippy::unwrap_used)]
 //! Renders the application icon from `assets/icon.svg` (workspace root) into
 //! PNG (window icon) and ICNS (macOS bundle) files in OUT_DIR.
 

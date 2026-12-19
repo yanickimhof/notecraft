@@ -35,6 +35,8 @@ The code was audited on 2026-12-19 (formatting, `clippy -D warnings`, `cargo den
 
 ## Dependencies and builds
 
+- The build refuses new `unsafe` code in the crates that have none, and new `unwrap` calls in app code. A weekly CI run and Dependabot watch for new advisories and updates.
+
 - `cargo deny` checks advisories, licences and sources in CI. The few accepted advisories are listed with their reason in `deny.toml`.
 - The SHA-256 of each DMG is published with its release.
 - `cargo audit` reports no vulnerability. It lists a few unmaintained libraries without a fix: build-time macros, the Linux-only menu stack, the PDF font reader (bundled fonts only) and the YAML reader of the page header. None has a known flaw; they are watched at each release.

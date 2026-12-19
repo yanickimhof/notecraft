@@ -5,6 +5,7 @@
 //! (every page as `notecraft://page/<id>`, Markdown). Writes go through the
 //! core crate (atomic, conflict-checked); files changed by the desktop app or
 //! a sync tool are re-read before each request. No network is used.
+#![forbid(unsafe_code)]
 
 pub mod audit;
 pub mod policy;

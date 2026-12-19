@@ -51,7 +51,7 @@ impl NcApp {
                         Some((t, b)) if *t == dirty_target => b.clone(),
                         _ => Vec::new(),
                     };
-                    let ws = self.ws.as_mut().unwrap();
+                    let Some(ws) = self.ws.as_mut() else { return };
                     ws.touch(d);
                     match ws.merge_external(d, &base) {
                         Ok(true) => message = Some(tr(lang, "merged_typing").to_string()),
@@ -62,7 +62,7 @@ impl NcApp {
                 _ => self.flush_save(),
             }
         }
-        let ws = self.ws.as_mut().unwrap();
+        let Some(ws) = self.ws.as_mut() else { return };
         if let Err(e) = ws.reload() {
             message = Some(e.to_string());
         }
@@ -125,7 +125,7 @@ impl NcApp {
         ui.add_space(6.0);
         if let Some(how) = choice {
             self.flush_save();
-            let ws = self.ws.as_mut().unwrap();
+            let Some(ws) = self.ws.as_mut() else { return };
             match ws.resolve_conflict(doc, how) {
                 Ok(Some(new_doc)) => {
                     let title = ws.title(&new_doc);

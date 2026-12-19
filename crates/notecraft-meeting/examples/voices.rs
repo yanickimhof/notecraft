@@ -1,5 +1,6 @@
 //! Manual check: how far apart do the macOS voices sound to the speaker model?
 //! Usage: voices "Voice one" "Voice two" ...   (all the French voices when none is given)
+#![allow(clippy::unwrap_used)]
 #[cfg(not(target_os = "macos"))]
 fn main() {
     eprintln!("voices uses the macOS voices and the macOS speaker model only");

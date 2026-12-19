@@ -258,8 +258,7 @@ impl EditorState {
         } else if consume(cmd, Key::Slash) {
             self.slash =
                 Some(Slash { block: sel, start: 0, query: String::new(), selected: 0, mode: SlashMode::TurnInto });
-        } else if self.slash.as_ref().is_some_and(|s| s.mode == SlashMode::TurnInto) {
-            let slash = self.slash.clone().unwrap();
+        } else if let Some(slash) = self.slash.clone().filter(|s| s.mode == SlashMode::TurnInto) {
             let items = filter_items("", &SlashMode::TurnInto);
             let n = items.len();
             if consume(Modifiers::NONE, Key::ArrowDown) {

@@ -1,6 +1,7 @@
 //! A hostile or confused MCP client: junk arguments, every tool aimed at a page outside the
 //! scope, and file paths that try to reach secrets through links. Nothing may panic, leak the
 //! protected page, or touch a file outside the allowed folders.
+#![allow(clippy::unwrap_used)]
 
 use notecraft_mcp::{Policy, Server};
 use serde_json::{json, Value};

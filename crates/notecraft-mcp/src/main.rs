@@ -3,6 +3,7 @@
 //! Register it with an MCP client (see the README for Claude Desktop and
 //! Claude Code). Messages are newline-delimited JSON-RPC 2.0 on stdin/stdout;
 //! logs go to stderr. No network is used.
+#![forbid(unsafe_code)]
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;

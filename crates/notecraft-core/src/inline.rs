@@ -168,7 +168,7 @@ fn parse_range(text: &str, start: usize, end: usize, base: &Style, out: &mut Vec
     let mut i = start;
     while i < end {
         let rest = &text[i..end];
-        let c = rest.chars().next().unwrap();
+        let Some(c) = rest.chars().next() else { break };
         let clen = c.len_utf8();
         // table cell fill, hidden: <!--bg:NAME-->
         if i == start && base == &Style::default() {

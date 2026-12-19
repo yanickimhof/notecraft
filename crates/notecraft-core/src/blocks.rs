@@ -458,18 +458,20 @@ fn is_table_separator(line: &str) -> bool {
 fn split_row(line: &str) -> Vec<String> {
     let inner = line.trim().strip_prefix('|').unwrap_or(line.trim());
     let inner = inner.strip_suffix('|').filter(|_| !inner.ends_with("\\|")).unwrap_or(inner);
-    let mut cells = vec![String::new()];
+    let mut cells = Vec::new();
+    let mut cell = String::new();
     let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '\\' if chars.peek() == Some(&'|') => {
                 chars.next();
-                cells.last_mut().unwrap().push('|');
+                cell.push('|');
             }
-            '|' => cells.push(String::new()),
-            c => cells.last_mut().unwrap().push(c),
+            '|' => cells.push(std::mem::take(&mut cell)),
+            c => cell.push(c),
         }
     }
+    cells.push(cell);
     cells.into_iter().map(|c| c.trim().to_string()).collect()
 }
 

@@ -1,2 +1,5 @@
 # egui widgets take the context they draw in (ui, palette, language, state...): allow a few more than 7
 too-many-arguments-threshold = 10
+# tests may unwrap: a panic there is the failure we want
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

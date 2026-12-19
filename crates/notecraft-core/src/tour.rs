@@ -1,5 +1,6 @@
 //! The page a new workspace opens on: a tour of everything NøteCraft can do, written with the
 //! app's own blocks so each line is also an example. English or French.
+#![allow(clippy::unwrap_used)] // the tour is built from ids it has just created
 
 use crate::blocks::{from_markdown, Block, BlockKind};
 use crate::database::{PropKind, PropValue, View, ViewKind};

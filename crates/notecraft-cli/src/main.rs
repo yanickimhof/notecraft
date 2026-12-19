@@ -12,6 +12,7 @@
 //! notecraft snapshots <workspace>          list the automatic snapshots, newest first
 //! notecraft restore <workspace> <id>       put a snapshot's files back
 //! ```
+#![forbid(unsafe_code)]
 
 use notecraft_core::{import_export, Workspace};
 mod bench;

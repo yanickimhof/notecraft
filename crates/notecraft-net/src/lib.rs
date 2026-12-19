@@ -8,6 +8,7 @@
 //! * link previews never reach a private network address (a pasted link must not probe the local network).
 //!
 //! Redirects are followed by the callers themselves, which check each address again.
+#![forbid(unsafe_code)]
 
 pub mod dirs;
 mod http;

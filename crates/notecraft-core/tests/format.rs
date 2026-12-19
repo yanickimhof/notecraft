@@ -1,4 +1,5 @@
 //! File format versioning: files carry `format:`, newer ones are read but never rewritten.
+#![allow(clippy::unwrap_used)]
 
 use notecraft_core::{DocId, Error, Workspace, FORMAT_VERSION};
 use std::fs;

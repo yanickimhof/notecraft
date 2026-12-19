@@ -1,5 +1,6 @@
 //! The network guard only protects if nothing can connect around it. This test reads the source of every
 //! other crate and fails when one builds its own HTTP agent, opens a socket, or depends on an HTTP library.
+#![allow(clippy::unwrap_used)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

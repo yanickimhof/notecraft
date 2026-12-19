@@ -1,0 +1,19 @@
+# Keeps the pinned GitHub Actions (commit SHAs) and the Cargo dependencies up to date, one pull request
+# per week and per ecosystem, so a security fix is never missed and nothing is updated unseen.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      rust-dependencies:
+        patterns: ["*"]
+    open-pull-requests-limit: 3

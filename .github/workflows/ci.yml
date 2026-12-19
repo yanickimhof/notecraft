@@ -9,6 +9,9 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  # weekly: a new advisory or a yanked crate shows up even when nobody pushed
+  schedule:
+    - cron: "17 5 * * 1"
 
 concurrency:
   group: ci-${{ github.ref }}

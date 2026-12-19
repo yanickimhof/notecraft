@@ -41,7 +41,7 @@ pub fn fuzzy_score_folded(q: &str, title: &str) -> Option<i32> {
         return Some(800 - t.len().min(200) as i32);
     }
     if let Some(pos) = t.find(q) {
-        let word_start = pos == 0 || !t[..pos].chars().last().unwrap().is_alphanumeric();
+        let word_start = pos == 0 || !t[..pos].chars().next_back().is_some_and(char::is_alphanumeric);
         let base = if word_start { 600 } else { 400 };
         return Some(base - pos.min(100) as i32);
     }

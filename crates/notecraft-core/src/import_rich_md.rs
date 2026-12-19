@@ -219,7 +219,7 @@ fn tokenize(text: &str) -> Vec<Tok> {
                 continue;
             }
         }
-        let ch = text[i..].chars().next().unwrap();
+        let Some(ch) = text[i..].chars().next() else { break };
         buf.push(ch);
         line_start = ch == '\n';
         i += ch.len_utf8();
@@ -234,30 +234,32 @@ fn build(toks: Vec<Tok>) -> Vec<Node> {
         attrs: BTreeMap<String, String>,
         children: Vec<Node>,
     }
+    fn add(stack: &mut [Frame], node: Node) {
+        if let Some(top) = stack.last_mut() {
+            top.children.push(node);
+        }
+    }
+    // the root frame is never popped (`len() > 1`), so the stack is never empty
     let mut stack: Vec<Frame> = vec![Frame { name: String::new(), attrs: BTreeMap::new(), children: Vec::new() }];
     for t in toks {
         match t {
-            Tok::Text(s) => stack.last_mut().unwrap().children.push(Node::Text(s)),
+            Tok::Text(s) => add(&mut stack, Node::Text(s)),
             Tok::Open { name, attrs, selfclose } => {
                 if selfclose || VOID.contains(&name.as_str()) {
-                    stack.last_mut().unwrap().children.push(Node::Tag { name, attrs, children: Vec::new() });
+                    add(&mut stack, Node::Tag { name, attrs, children: Vec::new() });
                 } else {
                     stack.push(Frame { name, attrs, children: Vec::new() });
                 }
             }
             Tok::Close(name) => {
                 if !stack.iter().skip(1).any(|f| f.name == name) {
-                    stack.last_mut().unwrap().children.push(Node::Text(format!("</{name}>")));
+                    add(&mut stack, Node::Text(format!("</{name}>")));
                     continue;
                 }
                 while stack.len() > 1 {
-                    let f = stack.pop().unwrap();
+                    let Some(f) = stack.pop() else { break };
                     let done = f.name == name;
-                    stack.last_mut().unwrap().children.push(Node::Tag {
-                        name: f.name,
-                        attrs: f.attrs,
-                        children: f.children,
-                    });
+                    add(&mut stack, Node::Tag { name: f.name, attrs: f.attrs, children: f.children });
                     if done {
                         break;
                     }
@@ -266,10 +268,10 @@ fn build(toks: Vec<Tok>) -> Vec<Node> {
         }
     }
     while stack.len() > 1 {
-        let f = stack.pop().unwrap();
-        stack.last_mut().unwrap().children.push(Node::Tag { name: f.name, attrs: f.attrs, children: f.children });
+        let Some(f) = stack.pop() else { break };
+        add(&mut stack, Node::Tag { name: f.name, attrs: f.attrs, children: f.children });
     }
-    stack.pop().unwrap().children
+    stack.pop().map(|f| f.children).unwrap_or_default()
 }
 
 /// A callout whose icon is glued to its first line (`⚠️ **Title**`): split the pictogram from the text.

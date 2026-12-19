@@ -3,8 +3,12 @@ name = "notecraft-net"
 description = "Network guard for NoteCraft: who may connect where, and a log of every attempt"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "json", "platform-verifier"] }

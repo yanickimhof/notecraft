@@ -1,4 +1,5 @@
 //! Manual check: download a model (default base), transcribe a 16 kHz mono f32 raw file.
+#![allow(clippy::unwrap_used)]
 use notecraft_meeting::{models, transcribe::Event, Transcriber, WhisperModel};
 
 fn main() {
