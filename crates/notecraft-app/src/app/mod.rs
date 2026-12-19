@@ -849,14 +849,14 @@ impl NcApp {
                     }
                 }
                 Action::CreateSubpage { index, replace } => {
-                    // a database row cannot hold pages: the new page goes next to the database, linked from the row
+                    // a database row cannot hold pages: the new page is a sub-page of its database, linked from the row
                     let in_row = match &self.current {
                         Some(Target::Doc(DocId::Row(db, _))) => Some(db.clone()),
                         _ => None,
                     };
                     let parent = match &self.current {
-                        Some(Target::Doc(DocId::Page(p))) => Some(p.clone()),
-                        _ => in_row.as_ref().and_then(|db| self.ws.as_ref()?.dbs.get(db)?.schema.parent.clone()),
+                        Some(Target::Doc(DocId::Page(p) | DocId::Database(p))) => Some(p.clone()),
+                        _ => in_row.clone(),
                     };
                     let untitled = self.t("untitled");
                     let Some(ws) = self.ws.as_mut() else { continue };

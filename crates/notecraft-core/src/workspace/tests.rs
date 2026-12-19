@@ -698,3 +698,15 @@ fn round_trip_of_a_copy() {
     println!("all {} pages identical after the round trip", ids.len());
     assert!(wrong.is_empty(), "{} pages differ: {:?}", wrong.len(), &wrong[..wrong.len().min(15)]);
 }
+
+#[test]
+fn a_page_made_from_a_database_row_lives_under_the_database_and_survives_a_reload() {
+    let (dir, mut w) = ws();
+    let db = w.create_database(None, "Tasks").unwrap();
+    let page = w.create_page(Some(&db), "Notes on a task").unwrap();
+    let under = |w: &Workspace| w.children(Some(&db)).into_iter().map(|t| t.doc).collect::<Vec<_>>();
+    assert_eq!(under(&w), vec![DocId::Page(page.clone())]);
+    assert!(w.children(None).iter().all(|t| t.doc != DocId::Page(page.clone())), "not at the top level");
+    let w2 = Workspace::open(dir.path()).unwrap();
+    assert_eq!(under(&w2), vec![DocId::Page(page)], "still under the database after a reload");
+}
