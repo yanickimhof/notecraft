@@ -3,3 +3,4 @@
 *.token
 /export
 .DS_Store
+/.private-tests
