@@ -8,6 +8,7 @@ impl Workspace {
     /// Copy a file into `assets/` and return its workspace-relative path.
     pub fn add_asset(&mut self, src: &Path) -> Result<String> {
         let dir = self.root.join(ASSETS_DIR);
+        self.ensure_inside(&dir)?;
         fs::create_dir_all(&dir)?;
         if src.starts_with(&dir) {
             return Ok(rel_string(&self.root, src));
@@ -58,6 +59,7 @@ impl Workspace {
     /// Store `bytes` as an attachment named like `name`; returns its workspace-relative path.
     pub fn add_asset_bytes(&mut self, name: &str, bytes: &[u8]) -> Result<String> {
         let dir = self.root.join(ASSETS_DIR);
+        self.ensure_inside(&dir)?;
         fs::create_dir_all(&dir)?;
         let name = Path::new(name)
             .file_name()

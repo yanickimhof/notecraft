@@ -5,7 +5,8 @@ use crate::blocks;
 use crate::import_docx::{import_docx, looks_like_docx};
 use crate::import_enex::{import_enex, looks_like_enex};
 use crate::import_export::{
-    clean_title, import_markdown_file, import_markdown_folder_with, localize_assets, take_title, ImportReport, Lookup,
+    clean_title, import_markdown_file, import_markdown_folder_with, localize_assets, plain_entry, take_title,
+    ImportReport, Lookup,
 };
 use crate::import_html::{html_to_markdown, Res};
 use crate::import_zip::{extract_zip, looks_like_zip};
@@ -64,13 +65,11 @@ fn ext(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-fn visible(p: &Path) -> bool {
-    !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
-}
-
+/// What is inside `dir`, hidden entries and symbolic links left out.
 fn children(dir: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> =
-        fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| visible(p)).collect()).unwrap_or_default();
+    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| plain_entry(p)).collect())
+        .unwrap_or_default();
     v.sort();
     v
 }
@@ -352,7 +351,7 @@ fn convert_html(html: &str, base: &Path, out: &Path, copy_local: bool) -> (Optio
         }
         let rel = crate::import_export::percent_decode(src.split(['?', '#']).next().unwrap_or(""));
         // only files that live in the folder of the page
-        let local = crate::fsutil::confined_file(base, &rel)?;
+        let local = crate::import_export::export_file(base, &rel)?;
         let image = tag == "img" || matches!(ext(&local).as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp");
         if tag == "a" && ext(&local) == "html" {
             return None;
@@ -571,11 +570,16 @@ pub fn import_jex(ws: &mut Workspace, file: &Path, parent: Option<&str>, name: &
                     format!(".{}", r.file_ext)
                 }
             );
-            let dir = scratch.0.join(&r.id);
-            fs::create_dir_all(&dir)?;
+            // the id and the name come from the archive: both stay inside the scratch folder
             let safe: String =
                 Path::new(&fname).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| r.id.clone());
-            let p = dir.join(safe);
+            let Some(p) = crate::fsutil::confined(&scratch.0, &r.id)
+                .and_then(|dir| crate::fsutil::confined(&dir, &safe))
+                .filter(|p| p.parent().is_some_and(|d| fs::create_dir_all(d).is_ok()))
+            else {
+                report.skipped.push(format!("resource with an unusable name: {}", r.id));
+                continue;
+            };
             fs::write(&p, bytes)?;
             assets.insert(r.id.clone(), ws.add_asset(&p)?);
             report.assets += 1;

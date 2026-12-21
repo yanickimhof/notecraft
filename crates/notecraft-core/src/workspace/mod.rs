@@ -682,12 +682,23 @@ impl Workspace {
 
     /// Write a document, with its attachment links made relative to the file.
     pub(crate) fn write_text(&self, target: &Path, text: &str) -> Result<()> {
+        self.ensure_inside(target)?;
         atomic_write(target, layout::to_disk(text, self.depth_of(target)).as_bytes())?;
         Ok(())
     }
 
+    /// Refuse to write `target` unless it lies below the workspace with no symbolic link on the way:
+    /// a synced folder can hold a link (a page folder, a database folder) that leads elsewhere.
+    pub(crate) fn ensure_inside(&self, target: &Path) -> Result<()> {
+        let refuse = || Error::Invalid(format!("{} is outside the workspace or behind a link", target.display()));
+        let rel = target.strip_prefix(&self.root).map_err(|_| refuse())?;
+        crate::fsutil::confined(&self.root, &rel.to_string_lossy()).map(|_| ()).ok_or_else(refuse)
+    }
+
     /// Move a page file, and with it the folder of the pages inside it.
     fn move_page_files(&mut self, old: &Path, new: &Path) -> Result<()> {
+        self.ensure_inside(new)?;
+        self.ensure_inside(&new.with_extension(""))?;
         if let Some(dir) = new.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -817,6 +828,8 @@ impl Workspace {
                 return self.divert_to_conflict_copy(&DocId::Database(id.into()), &on_disk, &format!("{json}\n"));
             }
         }
+        self.ensure_inside(&target.join("schema.json"))?;
+        self.ensure_inside(&target.join("rows"))?;
         let d = self.dbs.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
         let moved = d.dir != target && d.dir.exists() && !target.exists();
         if moved {

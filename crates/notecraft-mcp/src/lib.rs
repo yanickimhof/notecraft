@@ -187,10 +187,13 @@ impl Server {
             {
                 let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
                 let name = uri.trim_start_matches("notecraft://asset/");
-                let path = self.ws.root.join(notecraft_core::workspace::ASSETS_DIR).join(name);
-                if name.contains("..") || name.contains('/') || !path.is_file() {
-                    error(&id, -32002, "resource not found")
-                } else {
+                // one file name in `assets/`, never through a symbolic link (it may have been synced in)
+                let path = notecraft_core::fsutil::confined_file(
+                    &self.ws.root,
+                    &format!("{}/{name}", notecraft_core::workspace::ASSETS_DIR),
+                )
+                .filter(|_| !name.contains(['/', '\\']));
+                if let Some(path) = path {
                     let mime = notecraft_core::fsutil::mime_type(&path);
                     let bytes = std::fs::read(&path).unwrap_or_default();
                     let content = if mime.starts_with("text/") || mime == "application/json" {
@@ -199,6 +202,8 @@ impl Server {
                         json!({"uri": uri, "mimeType": mime, "blob": base64(&bytes)})
                     };
                     ok(&id, json!({"contents": [content]}))
+                } else {
+                    error(&id, -32002, "resource not found")
                 }
             }
             "resources/read" => {

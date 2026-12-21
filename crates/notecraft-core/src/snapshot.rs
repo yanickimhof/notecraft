@@ -75,13 +75,19 @@ pub fn write_snapshot(
     Ok(Some(info))
 }
 
-/// All snapshots below `base`, newest first.
+/// All snapshots below `base`, newest first. A manifest is a plain file: one whose id is not the
+/// name of its own folder (a forged `../…` or absolute path), or that lies behind a link, is ignored,
+/// so nothing that removes or reads a snapshot by its id can reach outside `base`.
 pub fn list_snapshots_in(base: &Path) -> Vec<SnapshotInfo> {
     let mut out: Vec<SnapshotInfo> = fs::read_dir(base)
         .map(|rd| {
             rd.flatten()
-                .filter_map(|e| fs::read(e.path().join("manifest.json")).ok())
-                .filter_map(|b| serde_json::from_slice(&b).ok())
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let manifest = crate::fsutil::confined_file(base, &format!("{name}/manifest.json"))?;
+                    let info: SnapshotInfo = serde_json::from_slice(&fs::read(manifest).ok()?).ok()?;
+                    (info.id == name).then_some(info)
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -143,8 +149,16 @@ impl Workspace {
     /// through an absolute path, a `..`, or a symbolic link (or junction) leading out.
     fn checked_target(&self, dir: &Path, rel: &str) -> Result<(PathBuf, PathBuf)> {
         let refuse = || Error::Invalid(format!("snapshot file outside the workspace: {rel}"));
-        // the saved copy itself is read only from inside the snapshot, never through a link
-        let source = crate::fsutil::confined(&dir.join("files"), rel).ok_or_else(refuse)?;
+        // the saved copy itself is read only from inside the snapshot, never through a link (the
+        // snapshot folder and its `files` folder included)
+        let base = self.snapshot_dir();
+        let inner = dir.strip_prefix(&base).map_err(|_| refuse())?.join("files");
+        let files = crate::fsutil::confined(&base, &inner.to_string_lossy()).ok_or_else(refuse)?;
+        let source = crate::fsutil::confined(&files, rel).ok_or_else(refuse)?;
+        // a folder, a pipe or a device is not a saved copy (reading a pipe would never end)
+        if !is_plain_file(&source) {
+            return Err(Error::NotFound(format!("{}/{rel}", dir.display())));
+        }
         let target = self.restore_target(&source, &rel.replace('\\', "/"));
         let inside = target.strip_prefix(&self.root).map_err(|_| refuse())?;
         let target = crate::fsutil::confined(&self.root, &inside.to_string_lossy()).ok_or_else(refuse)?;
@@ -216,7 +230,9 @@ impl Workspace {
     pub fn prune_snapshots(&self, keep: usize) {
         let manual = self.list_snapshots().into_iter().filter(|i| i.reason != crate::backup::AUTO_REASON);
         for old in manual.skip(keep) {
-            let _ = fs::remove_dir_all(self.snapshot_dir().join(old.id));
+            if let Some(dir) = crate::fsutil::confined(&self.snapshot_dir(), &old.id) {
+                let _ = fs::remove_dir_all(dir);
+            }
         }
     }
 
@@ -224,7 +240,9 @@ impl Workspace {
     /// Returns the number of files restored.
     pub fn restore_snapshot(&mut self, id: &str) -> Result<usize> {
         let dir = self.snapshot_dir().join(checked_id(id)?);
-        let bytes = fs::read(dir.join("manifest.json")).map_err(|_| Error::NotFound(format!("snapshot {id}")))?;
+        let manifest = crate::fsutil::confined_file(&self.snapshot_dir(), &format!("{id}/manifest.json"))
+            .ok_or_else(|| Error::NotFound(format!("snapshot {id}")))?;
+        let bytes = fs::read(manifest).map_err(|_| Error::NotFound(format!("snapshot {id}")))?;
         let info: SnapshotInfo = serde_json::from_slice(&bytes)?;
         // every path is checked before anything is written: one bad entry refuses the whole restore
         let pairs: Vec<(PathBuf, PathBuf)> =

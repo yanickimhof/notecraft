@@ -260,7 +260,7 @@ pub fn cell_editor(
                         .unwrap_or_else(|| f.clone());
                     let r = ui.add(egui::Button::new(RichText::new(format!("📎 {name}")).size(12.5).color(pal.text)));
                     if r.clicked() {
-                        crate::app::open_external(&ws.root.join(f).display().to_string());
+                        crate::app::open_workspace_file(&ws.root, f);
                     }
                     r.context_menu(|ui| {
                         if ui.button(tr(lang, "remove")).clicked() {

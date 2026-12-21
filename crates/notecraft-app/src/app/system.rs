@@ -99,6 +99,20 @@ pub(super) fn runs_a_program(path: &Path) -> bool {
     false
 }
 
+/// Open a file named by a page or a database cell, only when it lies inside the workspace: the name
+/// comes from a file that may have been synced in, so an absolute path, a `..` or a symbolic link
+/// could otherwise open any file or program on the Mac.
+pub fn open_workspace_file(root: &std::path::Path, rel: &str) {
+    if let Some(p) = workspace_file(root, rel) {
+        open_external(&p.display().to_string());
+    }
+}
+
+/// The file [`open_workspace_file`] would open.
+pub fn workspace_file(root: &std::path::Path, rel: &str) -> Option<std::path::PathBuf> {
+    notecraft_core::fsutil::confined_file(root, rel)
+}
+
 /// Open a link or file with the system's default program (see [`is_openable`]).
 pub fn open_external(target: &str) {
     if !is_openable(target) {
@@ -160,4 +174,27 @@ pub fn is_image(path: &Path) -> bool {
         path.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref(),
         Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp")
     )
+}
+
+#[cfg(test)]
+mod workspace_file_tests {
+    use super::workspace_file;
+
+    #[test]
+    fn only_files_inside_the_workspace_are_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(root.join("assets/report.pdf"), b"pdf").unwrap();
+        std::fs::write(dir.path().join("Tool.command"), b"#!/bin/sh").unwrap();
+        assert!(workspace_file(&root, "assets/report.pdf").is_some());
+        for bad in ["/System/Applications/Calculator.app", "../Tool.command", "assets/../../Tool.command", "assets"] {
+            assert!(workspace_file(&root, bad).is_none(), "{bad} would be opened");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("Tool.command"), root.join("assets/run.pdf")).unwrap();
+            assert!(workspace_file(&root, "assets/run.pdf").is_none(), "a link is not followed");
+        }
+    }
 }

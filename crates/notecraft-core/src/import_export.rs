@@ -120,11 +120,8 @@ fn import_dir(
     pre: &Prepare,
 ) -> Result<()> {
     let top = at.root;
-    let mut entries: Vec<PathBuf> = fs::read_dir(at.dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
-        .collect();
+    let mut entries: Vec<PathBuf> =
+        fs::read_dir(at.dir)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| plain_entry(p)).collect();
     entries.sort();
     let mut md_pages: BTreeMap<String, String> = BTreeMap::new(); // stem → page id
     for p in entries.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))) {
@@ -200,7 +197,7 @@ pub fn import_markdown_file(ws: &mut Workspace, file: &Path, parent: Option<&str
 fn contains_markdown(dir: &Path) -> bool {
     fs::read_dir(dir)
         .map(|rd| {
-            rd.filter_map(|e| e.ok()).any(|e| {
+            rd.filter_map(|e| e.ok()).filter(|e| plain_entry(&e.path())).any(|e| {
                 let p = e.path();
                 p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md")) || (p.is_dir() && contains_markdown(&p))
             })
@@ -279,9 +276,25 @@ impl<'a> Lookup<'a> {
     }
 
     fn file(&self, rel: &str) -> Option<PathBuf> {
-        crate::fsutil::confined_file(self.dir, rel)
-            .or_else(|| (self.root != self.dir).then(|| crate::fsutil::confined_file(self.root, rel)).flatten())
+        export_file(self.dir, rel).or_else(|| (self.root != self.dir).then(|| export_file(self.root, rel)).flatten())
     }
+}
+
+/// A file named by an imported page, below `dir`: [`crate::fsutil::confined_file`], and never a hidden
+/// file or a file in a hidden folder (`.ssh/…`, `.git/…`, `.env`), which no export links to.
+pub(crate) fn export_file(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let hidden = rel.replace('\\', "/").split('/').any(|c| c.starts_with('.') && c != ".");
+    if hidden {
+        return None;
+    }
+    crate::fsutil::confined_file(dir, rel)
+}
+
+/// Whether an entry found while walking an export is imported: not hidden, and not a symbolic link
+/// (a link in a downloaded export can point anywhere on the disk).
+pub(crate) fn plain_entry(p: &Path) -> bool {
+    !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        && fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink())
 }
 
 /// The attachment a link points to, when it is a file of the export.

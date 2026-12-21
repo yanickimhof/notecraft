@@ -303,7 +303,9 @@ pub fn confined(root: &Path, rel: &str) -> Option<PathBuf> {
     use std::path::Component;
     let rel = rel.replace('\\', "/");
     let path = Path::new(&rel);
+    // an empty part (`a//b`) would hide a root once the path is put after a folder name
     let plain = !rel.is_empty()
+        && !rel.contains("//")
         && !path.has_root()
         && path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
         && !(cfg!(windows) && rel.contains(':'));
@@ -345,7 +347,15 @@ mod confined_tests {
         assert!(confined_file(dir.path(), "assets/missing.png").is_none());
         assert!(confined(dir.path(), "assets/missing.png").is_some(), "a path to write need not exist");
         assert!(confined_file(dir.path(), "assets").is_none(), "a folder is not a file");
-        for bad in ["", "../x.png", "assets/../../x.png", "/etc/passwd", "\\etc\\passwd", "assets/..\\..\\x"] {
+        for bad in [
+            "",
+            "../x.png",
+            "assets/../../x.png",
+            "/etc/passwd",
+            "assets//etc/passwd",
+            "\\etc\\passwd",
+            "assets/..\\..\\x",
+        ] {
             assert!(confined(dir.path(), bad).is_none(), "{bad:?} accepted");
         }
         assert!(confined(dir.path(), outside.path().join("secret.png").to_str().unwrap()).is_none());

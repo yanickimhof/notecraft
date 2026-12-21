@@ -136,23 +136,30 @@ fn prune_auto_at(base: &Path, now: i64) -> usize {
             info.files.iter().filter(|f| !all[pos..].iter().any(|(_, n)| n.files.contains(f))).collect();
         if !orphans.is_empty() {
             if let Some((_, next)) = all.get_mut(pos) {
-                let from = base.join(&info.id).join("files");
-                let to = base.join(&next.id).join("files");
-                for rel in orphans {
-                    let dest = to.join(rel);
-                    if let Some(parent) = dest.parent() {
-                        let _ = fs::create_dir_all(parent);
+                // ids and paths come from manifests: every one stays below the snapshots folder
+                let from = crate::fsutil::confined(base, &format!("{}/files", info.id));
+                let to = crate::fsutil::confined(base, &format!("{}/files", next.id));
+                if let (Some(from), Some(to)) = (from, to) {
+                    for rel in orphans {
+                        let (Some(src), Some(dest)) =
+                            (crate::fsutil::confined_file(&from, rel), crate::fsutil::confined(&to, rel))
+                        else {
+                            continue;
+                        };
+                        if let Some(parent) = dest.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        if fs::copy(src, &dest).is_ok() {
+                            next.files.push(rel.clone());
+                        }
                     }
-                    if fs::copy(from.join(rel), &dest).is_ok() {
-                        next.files.push(rel.clone());
+                    if let Ok(bytes) = serde_json::to_vec_pretty(&*next) {
+                        let _ = fs::write(to.with_file_name("manifest.json"), bytes);
                     }
-                }
-                if let Ok(bytes) = serde_json::to_vec_pretty(&*next) {
-                    let _ = fs::write(base.join(&next.id).join("manifest.json"), bytes);
                 }
             }
         }
-        if fs::remove_dir_all(base.join(&info.id)).is_ok() {
+        if crate::fsutil::confined(base, &info.id).is_some_and(|dir| fs::remove_dir_all(dir).is_ok()) {
             removed += 1;
         }
     }
@@ -220,7 +227,8 @@ pub fn purge_files(base: &Path, rels: &[String]) {
         let dir = d.path();
         let mut gone = Vec::new();
         for rel in rels {
-            if std::fs::remove_file(dir.join("files").join(rel)).is_ok() {
+            let file = crate::fsutil::confined(&dir, &format!("files/{rel}"));
+            if file.is_some_and(|f| std::fs::remove_file(f).is_ok()) {
                 gone.push(rel.clone());
             }
         }
@@ -262,7 +270,8 @@ pub fn versions_of_doc(base: &Path, rel: &str, page_id: Option<&str>) -> Vec<(Sn
         .into_iter()
         .filter_map(|info| {
             let files = base.join(&info.id).join("files");
-            let same = |f: &str| id_in_file(&files.join(f)).as_deref() == Some(id);
+            let same =
+                |f: &str| crate::fsutil::confined_file(&files, f).and_then(|p| id_in_file(&p)).as_deref() == Some(id);
             let found = info
                 .files
                 .iter()

@@ -840,12 +840,7 @@ impl NcApp {
                 Action::OpenFile(rel) => {
                     if let Some(ws) = &self.ws {
                         // only files inside the workspace: a `../` link must not reach elsewhere
-                        let root = ws.root.canonicalize().unwrap_or_else(|_| ws.root.clone());
-                        if let Ok(p) = ws.root.join(&rel).canonicalize() {
-                            if p.starts_with(&root) {
-                                open_external(&p.display().to_string());
-                            }
-                        }
+                        open_workspace_file(&ws.root, &rel);
                     }
                 }
                 Action::CreateSubpage { index, replace } => {

@@ -38,6 +38,7 @@ struct Env {
     _tmp: tempfile::TempDir,
     root: PathBuf,
     index: PathBuf,
+    outside: PathBuf,
     secret: PathBuf,
 }
 
@@ -50,7 +51,7 @@ fn env() -> Env {
     fs::create_dir_all(&outside).unwrap();
     let secret = outside.join("secret.png");
     fs::write(&secret, SECRET).unwrap();
-    Env { index: base.join("idx").join("index.db"), _tmp: tmp, root, secret }
+    Env { index: base.join("idx").join("index.db"), _tmp: tmp, root, outside, secret }
 }
 
 impl Env {
@@ -224,4 +225,233 @@ fn an_obsidian_note_in_a_folder_still_finds_the_attachments_of_the_vault() {
     walk(&e.root.join("assets"), &mut files);
     let contents: Vec<Vec<u8>> = files.iter().map(|f| fs::read(f).unwrap()).collect();
     assert!(contents.iter().any(|c| c == b"PNG-VAULT") && contents.iter().any(|c| c == b"PDF-VAULT"));
+}
+
+// ------------------------------------------------------------ archives and manifests: ids used as names
+
+fn tar_entry(name: &str, body: &[u8]) -> Vec<u8> {
+    let mut h = vec![0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[124..135].copy_from_slice(format!("{:011o}", body.len()).as_bytes());
+    h[156] = b'0';
+    h.extend_from_slice(body);
+    h.resize(512 + body.len().div_ceil(512) * 512, 0);
+    h
+}
+
+#[cfg(unix)]
+#[test]
+fn a_page_file_that_is_a_link_out_of_the_workspace_is_not_read() {
+    let e = env();
+    drop(e.open()); // creates the layout
+    let target = e.outside.join("notes-of-someone-else.md");
+    fs::write(&target, format!("---\nid: leak1\ntitle: Leak\n---\n\n{}\n", String::from_utf8_lossy(SECRET))).unwrap();
+    std::os::unix::fs::symlink(&target, e.root.join("pages").join("leak.md")).unwrap();
+    let ws = e.open();
+    let shown = ws.pages.values().any(|p| p.blocks.iter().any(|b| b.text.contains("SECRET-OUTSIDE")));
+    assert!(!shown, "a symbolic link in the synced folder made a file outside the workspace readable");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_database_folder_that_is_a_link_out_of_the_workspace_is_never_written() {
+    let e = env();
+    let db_id;
+    {
+        let mut ws = e.open();
+        db_id = ws.create_database(None, "Tasks").unwrap();
+    }
+    // move the real database outside, leave a link in its place (a synced folder can carry one)
+    let dbs = e.root.join("databases");
+    let dir = fs::read_dir(&dbs).unwrap().flatten().find(|d| d.path().is_dir()).unwrap().path();
+    let elsewhere = e.outside.join("db");
+    fs::rename(&dir, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+    let before = {
+        let mut v = Vec::new();
+        walk(&elsewhere, &mut v);
+        v.len()
+    };
+    let mut ws = e.open();
+    let _ = ws.add_row(&db_id, None, "written where?");
+    let mut after = Vec::new();
+    walk(&elsewhere, &mut after);
+    assert_eq!(after.len(), before, "a row was written outside the workspace through a linked folder: {after:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn restoring_a_snapshot_never_reads_through_a_linked_files_folder() {
+    let e = env();
+    let mut ws = e.open();
+    let id = ws.create_page(None, "Doc").unwrap();
+    let doc = DocId::Page(id);
+    ws.blocks_mut(&doc).unwrap().push(Block::new(BlockKind::Paragraph, "mine"));
+    ws.save(&doc).unwrap();
+    let snap = ws.snapshot_docs(std::slice::from_ref(&doc), "test").unwrap().unwrap();
+    let dir = ws.snapshot_dir().join(&snap);
+    // the snapshot folder is a plain folder on disk: its `files` becomes a link to the user's home
+    let home = e.outside.join("home");
+    fs::create_dir_all(home.join("assets")).unwrap();
+    fs::copy(&e.secret, home.join("assets/id_rsa.png")).unwrap();
+    fs::remove_dir_all(dir.join("files")).unwrap();
+    std::os::unix::fs::symlink(&home, dir.join("files")).unwrap();
+    let mut info: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    info["files"] = serde_json::json!(["assets/id_rsa.png"]);
+    fs::write(dir.join("manifest.json"), serde_json::to_vec(&info).unwrap()).unwrap();
+    let _ = ws.restore_snapshot(&snap);
+    assert!(leaked_into(&e.root).is_empty(), "a restore copied a file from outside into the synced notes");
+}
+
+#[test]
+fn a_joplin_archive_never_writes_outside_its_scratch_folder() {
+    let e = env();
+    let victim = tempfile::Builder::new().prefix("jexvictim").tempdir().unwrap();
+    let target = victim.path().join("planted");
+    let rid = target.display().to_string();
+    assert!(!rid.contains('.'), "the test needs a path without dots: {rid}");
+    let mut tar = Vec::new();
+    tar.extend(tar_entry("n1.md", b"Note\n\nbody\n\nid: n1\nparent_id: \ntype_: 1"));
+    tar.extend(tar_entry("r1.md", format!("x.txt\n\nid: {rid}\nfile_extension: txt\ntype_: 4").as_bytes()));
+    tar.extend(tar_entry(&format!("resources/{rid}"), b"written by the archive"));
+    tar.extend(vec![0u8; 1024]);
+    let file = e.outside.join("evil.jex");
+    fs::write(&file, tar).unwrap();
+    let mut ws = e.open();
+    let _ = notecraft_core::import_any::import_any(&mut ws, &file, None);
+    assert!(!target.exists(), "the archive created {}", target.display());
+}
+
+#[test]
+fn a_forged_snapshot_manifest_cannot_make_pruning_delete_a_folder_elsewhere() {
+    let e = env();
+    let ws = e.open();
+    let victim = e.outside.join("Documents");
+    fs::create_dir_all(&victim).unwrap();
+    fs::write(victim.join("thesis.docx"), b"years of work").unwrap();
+    let base = ws.snapshot_dir();
+    for (dir, id) in
+        [("20990101T000000", "20990101T000000".to_string()), ("20000101T000000", victim.display().to_string())]
+    {
+        fs::create_dir_all(base.join(dir)).unwrap();
+        let info = serde_json::json!({"id": id, "time": "", "reason": "forged", "items": [], "files": []});
+        fs::write(base.join(dir).join("manifest.json"), info.to_string()).unwrap();
+    }
+    ws.prune_snapshots(1);
+    assert!(victim.join("thesis.docx").exists(), "pruning deleted a folder outside the snapshots");
+}
+
+#[test]
+fn automatic_backups_never_remove_a_folder_named_by_a_forged_manifest() {
+    let e = env();
+    let ws = e.open();
+    let victim = e.outside.join("Photos");
+    fs::create_dir_all(&victim).unwrap();
+    fs::write(victim.join("a.jpg"), b"jpg").unwrap();
+    let base = ws.snapshot_dir();
+    let now = jiff::Timestamp::now().to_string();
+    for (dir, id) in
+        [("20990101T000001", "20990101T000001".to_string()), ("20990101T000000", victim.display().to_string())]
+    {
+        fs::create_dir_all(base.join(dir).join("files")).unwrap();
+        let info = serde_json::json!({"id": id, "time": now, "reason": notecraft_core::backup::AUTO_REASON, "items": [], "files": []});
+        fs::write(base.join(dir).join("manifest.json"), info.to_string()).unwrap();
+    }
+    notecraft_core::backup::prune_auto(&base);
+    assert!(victim.join("a.jpg").exists(), "the automatic backups removed a folder outside the snapshots");
+    let listed: Vec<String> = notecraft_core::snapshot::list_snapshots_in(&base).into_iter().map(|i| i.id).collect();
+    assert!(listed.iter().all(|id| !id.contains('/')), "a forged id is listed: {listed:?}");
+}
+
+// ------------------------------------------------------------ imports: hidden files and links in the export
+
+#[test]
+fn an_import_never_takes_hidden_files() {
+    let e = env();
+    let export = e._tmp.path().join("export");
+    fs::create_dir_all(export.join(".ssh")).unwrap();
+    fs::create_dir_all(export.join("img")).unwrap();
+    fs::copy(&e.secret, export.join(".ssh/id_rsa.png")).unwrap();
+    fs::copy(&e.secret, export.join("img/.env.png")).unwrap();
+    fs::write(
+        export.join("note.md"),
+        "# Note\n\n![a](.ssh/id_rsa.png)\n\n![b](img/.env.png)\n\n[c](.ssh/id_rsa.png)\n",
+    )
+    .unwrap();
+    fs::write(export.join("page.html"), "<p><img src=\".ssh/id_rsa.png\"><a href=\"img/.env.png\">x</a></p>").unwrap();
+    let mut ws = e.open();
+    let _ = notecraft_core::import_any::import_any(&mut ws, &export.join("note.md"), None);
+    let _ = notecraft_core::import_any::import_any(&mut ws, &export.join("page.html"), None);
+    let _ = notecraft_core::import_any::import_any(&mut ws, &export, None);
+    assert!(leaked_into(&e.root).is_empty(), "a hidden file of the export was copied into the notes");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_import_does_not_follow_links() {
+    use std::os::unix::fs::symlink;
+    let e = env();
+    let private = e.outside.join("Notes elsewhere");
+    fs::create_dir_all(&private).unwrap();
+    fs::write(private.join("diary.md"), format!("# Diary\n\n{}\n", String::from_utf8_lossy(SECRET))).unwrap();
+    fs::write(private.join("diary.html"), format!("<h1>Diary</h1><p>{}</p>", String::from_utf8_lossy(SECRET))).unwrap();
+    for (kind, page) in [("md", "# Index\n\nhello\n"), ("html", "<h1>Index</h1><p>hello</p>")] {
+        let export = e._tmp.path().join(format!("export-{kind}"));
+        fs::create_dir_all(&export).unwrap();
+        fs::write(export.join(format!("index.{kind}")), page).unwrap();
+        symlink(&private, export.join("linked")).unwrap();
+        symlink(private.join(format!("diary.{kind}")), export.join(format!("diary.{kind}"))).unwrap();
+        symlink(&e.secret, export.join("picture.png")).unwrap();
+        let mut ws = e.open();
+        let _ = notecraft_core::import_any::import_any(&mut ws, &export, None);
+        let shown = ws.pages.values().any(|p| p.blocks.iter().any(|b| b.text.contains("SECRET-OUTSIDE")));
+        assert!(!shown && leaked_into(&e.root).is_empty(), "a {kind} folder import followed a link");
+    }
+}
+
+// ------------------------------------------------------------ synced folder: writes through a link
+
+#[cfg(unix)]
+#[test]
+fn a_linked_page_folder_or_attachment_folder_is_never_written_through() {
+    use std::os::unix::fs::symlink;
+    let e = env();
+    let parent;
+    {
+        let mut ws = e.open();
+        parent = ws.create_page(None, "Parent").unwrap();
+        ws.create_page(Some(&parent), "First child").unwrap();
+    }
+    // the folder of the parent's sub-pages becomes a link to somewhere else
+    let mut folders = Vec::new();
+    walk_dirs(&e.root.join("pages"), &mut folders);
+    let folder = folders.into_iter().next().expect("a sub-page folder");
+    let elsewhere = e.outside.join("pages-elsewhere");
+    fs::rename(&folder, &elsewhere).unwrap();
+    symlink(&elsewhere, &folder).unwrap();
+    let assets_elsewhere = e.outside.join("assets-elsewhere");
+    fs::create_dir_all(&assets_elsewhere).unwrap();
+    fs::remove_dir_all(e.root.join("assets")).unwrap();
+    symlink(&assets_elsewhere, e.root.join("assets")).unwrap();
+    let count = |d: &Path| {
+        let mut v = Vec::new();
+        walk(d, &mut v);
+        v.len()
+    };
+    let before = (count(&elsewhere), count(&assets_elsewhere));
+    let mut ws = e.open();
+    let _ = ws.create_page(Some(&parent), "Second child");
+    let _ = ws.add_asset_bytes("x.png", b"png");
+    assert_eq!((count(&elsewhere), count(&assets_elsewhere)), before, "a file was written through a link");
+}
+
+fn walk_dirs(p: &Path, out: &mut Vec<PathBuf>) {
+    if let Ok(rd) = fs::read_dir(p) {
+        for e in rd.flatten() {
+            if e.file_type().unwrap().is_dir() {
+                out.push(e.path());
+                walk_dirs(&e.path(), out);
+            }
+        }
+    }
 }

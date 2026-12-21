@@ -34,7 +34,7 @@ pub(super) fn md_files(dir: &Path) -> Vec<PathBuf> {
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "md") && !is_hidden(p))
+                .filter(|p| p.extension().is_some_and(|e| e == "md") && !is_hidden(p) && is_plain_file(p))
                 .collect()
         })
         .unwrap_or_default();
@@ -53,7 +53,8 @@ pub(super) fn md_tree(dir: &Path) -> Vec<PathBuf> {
             }
             match e.file_type() {
                 Ok(t) if t.is_dir() && depth < 64 => walk(&p, depth + 1, out),
-                Ok(t) if !t.is_dir() && p.extension().is_some_and(|e| e == "md") => out.push(p),
+                // a symbolic link is never read: it could lead out of the workspace (or to a device)
+                Ok(t) if t.is_file() && p.extension().is_some_and(|e| e == "md") => out.push(p),
                 _ => {}
             }
         }
@@ -62,6 +63,16 @@ pub(super) fn md_tree(dir: &Path) -> Vec<PathBuf> {
     walk(dir, 0, &mut v);
     v.sort();
     v
+}
+
+/// Whether `p` is a symbolic link (or a Windows junction).
+pub(super) fn is_link(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// A regular file, not a link to one.
+pub(super) fn is_plain_file(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file())
 }
 
 pub(super) fn is_hidden(p: &Path) -> bool {
@@ -149,6 +160,10 @@ pub(super) fn load_pages(
     warnings: &mut Vec<String>,
     conflicts: &mut Vec<Conflict>,
 ) -> BTreeMap<String, Page> {
+    if is_link(dir) {
+        warnings.push(format!("{}: a symbolic link, not read", dir.display()));
+        return BTreeMap::new();
+    }
     let files = md_tree(dir);
     let parsed = par_map(&files, |path| {
         let mut notes = Vec::new();
@@ -202,6 +217,10 @@ pub(super) fn load_rows(
     warnings: &mut Vec<String>,
     conflicts: &mut Vec<Conflict>,
 ) -> BTreeMap<String, Row> {
+    if is_link(dir) {
+        warnings.push(format!("{}: a symbolic link, not read", dir.display()));
+        return BTreeMap::new();
+    }
     let files = md_files(dir);
     let parsed = par_map(&files, |path| {
         let mut notes = Vec::new();
@@ -247,12 +266,27 @@ pub(super) fn load_databases(
     conflicts: &mut Vec<Conflict>,
 ) -> BTreeMap<String, Database> {
     let mut dbs = BTreeMap::new();
+    if is_link(dir) {
+        warnings.push(format!("{}: a symbolic link, not read", dir.display()));
+        return dbs;
+    }
+    // a database folder that is a symbolic link is skipped: its rows would be read and written elsewhere
     let mut dirs: Vec<PathBuf> = fs::read_dir(dir)
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir() && !is_hidden(p)).collect())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.path())
+                .filter(|p| !is_hidden(p))
+                .collect()
+        })
         .unwrap_or_default();
     dirs.sort();
     for d in dirs {
         let schema_path = d.join("schema.json");
+        if ["schema.json", "rows", "templates"].iter().any(|n| is_link(&d.join(n))) {
+            warnings.push(format!("{}: holds a symbolic link, skipped", d.display()));
+            continue;
+        }
         let schema: Schema = match fs::read_to_string(&schema_path)
             .map_err(Error::from)
             .and_then(|t| serde_json::from_str(&t).map_err(Error::from))
