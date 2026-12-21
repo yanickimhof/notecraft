@@ -75,7 +75,8 @@ struct Doc<'a> {
     zip: &'a mut zip::ZipArchive<File>,
     ws: &'a mut Workspace,
     report: &'a mut ImportReport,
-    images: usize,
+    /// Pictures already stored, by their path in the document: one shown many times is written once.
+    images: BTreeMap<String, Option<String>>,
 }
 
 fn parse_rels(xml: &str) -> BTreeMap<String, String> {
@@ -133,15 +134,21 @@ impl Doc<'_> {
     fn image(&mut self, rid: &str) -> Option<String> {
         let target = self.rels.get(rid)?.clone();
         let path = if let Some(t) = target.strip_prefix('/') { t.to_string() } else { format!("word/{target}") };
-        if self.images >= 5000 {
+        if let Some(done) = self.images.get(&path) {
+            return done.clone();
+        }
+        if self.images.len() >= 5000 {
             return None;
         }
-        let bytes = read_entry(self.zip, &path, MAX_MEDIA)?;
-        let name = path.rsplit('/').next().unwrap_or("image.png").to_string();
-        let p = self.ws.add_asset_bytes(&name, &bytes).ok()?;
-        self.images += 1;
-        self.report.assets += 1;
-        Some(p)
+        let stored = read_entry(self.zip, &path, MAX_MEDIA).and_then(|bytes| {
+            let name = path.rsplit('/').next().unwrap_or("image.png").to_string();
+            self.ws.add_asset_bytes(&name, &bytes).ok()
+        });
+        if stored.is_some() {
+            self.report.assets += 1;
+        }
+        self.images.insert(path, stored.clone());
+        stored
     }
 
     fn collect(&mut self, node: roxmltree::Node, link: Option<&str>, segs: &mut Vec<Seg>) {
@@ -367,7 +374,7 @@ pub fn import_docx(ws: &mut Workspace, file: &Path, parent: Option<&str>) -> Res
     let mut report = ImportReport::default();
     let mut lines: Vec<String> = Vec::new();
     {
-        let mut d = Doc { rels, styles, bullets, zip: &mut zip, ws, report: &mut report, images: 0 };
+        let mut d = Doc { rels, styles, bullets, zip: &mut zip, ws, report: &mut report, images: BTreeMap::new() };
         let body = doc
             .descendants()
             .find(|n| n.is_element() && n.tag_name().name() == "body")

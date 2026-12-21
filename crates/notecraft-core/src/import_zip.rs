@@ -8,14 +8,30 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-/// More entries than any real export holds.
+/// More entries than any real export holds, counted over the zip and every zip inside it.
 pub const MAX_ENTRIES: usize = 300_000;
-/// Total unpacked size we accept (16 GiB).
-pub const MAX_TOTAL: u64 = 16 * 1024 * 1024 * 1024;
+/// Total unpacked size we accept, counted once over the zip and every zip inside it (32 GiB).
+/// The largest real exports (years of notes with their pictures and PDFs, split into parts) stay
+/// well below this; the ratio below is what stops a small file from filling the disk.
+pub const MAX_TOTAL: u64 = 32 * 1024 * 1024 * 1024;
 /// Largest single file we accept (4 GiB).
 pub const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
+/// How many times larger than the zip file its content may be, nested zips included. Pictures,
+/// PDFs and videos (most of a real export) do not shrink at all; Markdown, HTML and JSON shrink
+/// 3 to 10 times, the most repetitive text about 50 times. Deflate itself cannot exceed about
+/// 1030, which is what a bomb uses.
+pub const MAX_RATIO: u64 = 100;
+/// Unpacked bytes always allowed on top of the ratio, so that a small export made only of text
+/// that compresses very well still comes in (64 MiB).
+pub const RATIO_SLACK: u64 = 64 * 1024 * 1024;
 /// Big exports may be split into zips inside the zip.
 const MAX_NESTING: usize = 3;
+
+/// What one import may still unpack: shared by the zip and every zip found inside it.
+struct Budget {
+    bytes: u64,
+    entries: usize,
+}
 
 /// True when `path` starts like a zip file.
 pub fn looks_like_zip(path: &Path) -> bool {
@@ -32,8 +48,15 @@ fn skip_entry(name: &Path) -> bool {
 
 /// Unpack `zip_path` into the existing folder `dest`. Zips found inside are unpacked next to themselves.
 /// Returns the number of files written.
+///
+/// Everything unpacked, nested zips included, shares one budget: at most [`MAX_TOTAL`] bytes and
+/// [`MAX_RATIO`] times the size of `zip_path` (plus [`RATIO_SLACK`]), and [`MAX_ENTRIES`] files.
+/// Over budget, the import is refused and the file being written is removed.
 pub fn extract_zip(zip_path: &Path, dest: &Path) -> Result<usize> {
-    let mut count = extract_one(zip_path, dest)?;
+    let packed = fs::metadata(zip_path)?.len();
+    let bytes = packed.saturating_mul(MAX_RATIO).saturating_add(RATIO_SLACK).min(MAX_TOTAL);
+    let mut budget = Budget { bytes, entries: MAX_ENTRIES };
+    let mut count = extract_one(zip_path, dest, &mut budget)?;
     for _ in 0..MAX_NESTING {
         let inner = find_zips(dest);
         if inner.is_empty() {
@@ -43,11 +66,20 @@ pub fn extract_zip(zip_path: &Path, dest: &Path) -> Result<usize> {
             let target = z.with_extension("");
             let target = if target.exists() { z.with_extension("unzipped") } else { target };
             fs::create_dir_all(&target)?;
-            match extract_one(&z, &target) {
+            // the inner zip is already counted: its content replaces it
+            let size = fs::metadata(&z).map(|m| m.len()).unwrap_or(0);
+            let before = (budget.bytes, budget.entries);
+            budget.bytes = budget.bytes.saturating_add(size);
+            match extract_one(&z, &target, &mut budget) {
                 Ok(n) => count += n,
+                Err(Error::Invalid(m)) if m.starts_with(OVER) => {
+                    let _ = fs::remove_dir_all(&target);
+                    return Err(Error::Invalid(m));
+                }
                 Err(_) => {
                     // not a zip after all (an attachment that happens to end in .zip): keep it as is
                     let _ = fs::remove_dir_all(&target);
+                    (budget.bytes, budget.entries) = before;
                     continue;
                 }
             }
@@ -55,6 +87,13 @@ pub fn extract_zip(zip_path: &Path, dest: &Path) -> Result<usize> {
         }
     }
     Ok(count)
+}
+
+/// Start of the message of a refusal for size: it stops the whole import, nested zips included.
+const OVER: &str = "the zip is too large";
+
+fn over(why: &str) -> Error {
+    Error::Invalid(format!("{OVER}: {why}"))
 }
 
 /// Zip files at the top levels of an export (attachments deeper down are left alone).
@@ -65,9 +104,12 @@ fn find_zips(root: &Path) -> Vec<PathBuf> {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let p = e.path();
-            if p.is_dir() && depth < 2 {
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() && depth < 2 {
                 stack.push((p, depth + 1));
-            } else if p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")) && looks_like_zip(&p)
+            } else if kind.is_file()
+                && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"))
+                && looks_like_zip(&p)
             {
                 let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
                 // parts are called `...-Part-1.zip`; any other zip near the top of an export is a part too
@@ -81,18 +123,14 @@ fn find_zips(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn extract_one(zip_path: &Path, dest: &Path) -> Result<usize> {
+fn extract_one(zip_path: &Path, dest: &Path, budget: &mut Budget) -> Result<usize> {
     let file = fs::File::open(zip_path)?;
     let mut archive =
         zip::ZipArchive::new(file).map_err(|e| Error::Invalid(format!("not a readable zip file: {e}")))?;
-    if archive.len() > MAX_ENTRIES {
-        return Err(Error::Invalid(format!(
-            "the zip holds {} entries, more than the {MAX_ENTRIES} accepted",
-            archive.len()
-        )));
+    if archive.len() > budget.entries {
+        return Err(over(&format!("more than {MAX_ENTRIES} files")));
     }
     let dest_canon = dest.canonicalize()?;
-    let mut total: u64 = 0;
     let mut written = 0usize;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| Error::Invalid(format!("damaged zip entry: {e}")))?;
@@ -112,22 +150,29 @@ fn extract_one(zip_path: &Path, dest: &Path) -> Result<usize> {
             fs::create_dir_all(&out)?;
             continue;
         }
+        if budget.entries == 0 {
+            return Err(over(&format!("more than {MAX_ENTRIES} files")));
+        }
+        budget.entries -= 1;
         if entry.size() > MAX_FILE {
-            return Err(Error::Invalid(format!("{} is larger than {} GiB", name.display(), MAX_FILE >> 30)));
+            return Err(over(&format!("{} is larger than {} GiB", name.display(), MAX_FILE >> 30)));
+        }
+        if entry.size() > budget.bytes {
+            return Err(over("it unpacks to far more than its own size"));
         }
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent)?;
         }
         let mut f = fs::File::create(&out)?;
         // trust what we actually read, not the size the zip announces
-        let n = io::copy(&mut (&mut entry).take(MAX_FILE + 1), &mut f)?;
-        if n > MAX_FILE {
-            return Err(Error::Invalid("a file in the zip is too large".into()));
+        let limit = budget.bytes.min(MAX_FILE);
+        let n = io::copy(&mut (&mut entry).take(limit + 1), &mut f)?;
+        if n > limit {
+            drop(f);
+            let _ = fs::remove_file(&out);
+            return Err(over("it unpacks to far more than its own size"));
         }
-        total += n;
-        if total > MAX_TOTAL {
-            return Err(Error::Invalid("the zip unpacks to more than 16 GiB".into()));
-        }
+        budget.bytes -= n;
         written += 1;
     }
     Ok(written)
