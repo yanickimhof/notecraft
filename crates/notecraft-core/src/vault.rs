@@ -143,6 +143,48 @@ impl VaultKey {
     }
 }
 
+/// Highest Argon2 cost accepted from a file. The cost is written in the file itself, so a file
+/// made on purpose could otherwise ask for gigabytes of memory or hours of work the moment it
+/// is opened. The limits leave room above the cost used to seal (m=65536 KiB, t=3, p=1):
+/// - memory: 256 MiB (4 × the 64 MiB used, the second recommended setting of RFC 9106), what
+///   any machine running the app can still give for a second;
+/// - passes: 16 (5 × the 3 used); time grows with memory × passes, this bounds it to seconds;
+/// - lanes: 16; this build computes them one after the other, they only add bookkeeping.
+pub const MAX_MEMORY_KIB: u32 = 256 * 1024;
+pub const MAX_PASSES: u32 = 16;
+pub const MAX_LANES: u32 = 16;
+
+/// Read `m=… t=… p=…` from a header, refusing any value above the limits with a clear message.
+fn parse_cost<'a>(parts: impl Iterator<Item = &'a str>) -> Result<(u32, u32, u32)> {
+    let mut cost = COST;
+    for p in parts {
+        let (k, v) = p.split_once('=').ok_or_else(bad)?;
+        let v: u32 = v.parse().map_err(|_| bad())?;
+        match k {
+            "m" => cost.0 = v,
+            "t" => cost.1 = v,
+            "p" => cost.2 = v,
+            _ => {}
+        }
+    }
+    let over = |what: &str, v: u32, max: u32| {
+        Error::Invalid(format!(
+            "encrypted content asks for an Argon2 {what} of {v}, above the limit of {max}: \
+             the file is damaged or was made to exhaust this computer, it is not opened"
+        ))
+    };
+    if cost.0 > MAX_MEMORY_KIB {
+        return Err(over("memory (KiB)", cost.0, MAX_MEMORY_KIB));
+    }
+    if cost.1 > MAX_PASSES {
+        return Err(over("number of passes", cost.1, MAX_PASSES));
+    }
+    if cost.2 > MAX_LANES {
+        return Err(over("number of lanes", cost.2, MAX_LANES));
+    }
+    Ok(cost)
+}
+
 struct SealedFile<'a> {
     cost: (u32, u32, u32),
     salt: [u8; SALT_LEN],
@@ -158,17 +200,7 @@ fn parse_file(data: &[u8]) -> Result<SealedFile<'_>> {
     if parts.next() != Some("argon2id") {
         return Err(bad());
     }
-    let mut cost = COST;
-    for p in parts {
-        let (k, v) = p.split_once('=').ok_or_else(bad)?;
-        let v: u32 = v.parse().map_err(|_| bad())?;
-        match k {
-            "m" => cost.0 = v,
-            "t" => cost.1 = v,
-            "p" => cost.2 = v,
-            _ => {}
-        }
-    }
+    let cost = parse_cost(parts)?;
     let rest = &rest[end + 1..];
     if rest.len() < SALT_LEN + NONCE_LEN + 16 {
         return Err(bad());
@@ -213,21 +245,11 @@ fn parse(armored: &str) -> Result<Parsed> {
         return Err(bad());
     }
     let header = lines.next().ok_or_else(bad)?;
-    let mut cost = COST;
     let mut parts = header.split_whitespace();
     if parts.next() != Some("v1") || parts.next() != Some("argon2id") {
         return Err(bad());
     }
-    for p in parts {
-        let (k, v) = p.split_once('=').ok_or_else(bad)?;
-        let v: u32 = v.parse().map_err(|_| bad())?;
-        match k {
-            "m" => cost.0 = v,
-            "t" => cost.1 = v,
-            "p" => cost.2 = v,
-            _ => {}
-        }
-    }
+    let cost = parse_cost(parts)?;
     let body: String = lines.take_while(|l| *l != END).collect();
     let raw = decode(&body).ok_or_else(bad)?;
     if raw.len() < SALT_LEN + NONCE_LEN + 16 {
@@ -286,6 +308,69 @@ mod tests {
         let flipped = if mid.starts_with('A') { "B" } else { "A" };
         mid.replace_range(0..1, flipped);
         assert!(open("pw", &lines.join("\n")).is_err());
+    }
+
+    fn with_page_cost(sealed: &str, cost: &str) -> String {
+        let mut lines: Vec<String> = sealed.lines().map(String::from).collect();
+        lines[1] = format!("v1 argon2id {cost}");
+        lines.join("\n")
+    }
+
+    fn with_file_cost(sealed: &[u8], cost: &str) -> Vec<u8> {
+        let rest = &sealed[FILE_MAGIC.len()..];
+        let end = rest.iter().position(|b| *b == b'\n').unwrap();
+        let mut out = FILE_MAGIC.to_vec();
+        out.extend_from_slice(format!("argon2id {cost}").as_bytes());
+        out.extend_from_slice(&rest[end..]);
+        out
+    }
+
+    fn limit_error(r: Result<impl Sized>) -> String {
+        match r {
+            Err(Error::Invalid(m)) if m.contains("above the limit") => m,
+            Err(e) => panic!("not the limit error: {e}"),
+            Ok(_) => panic!("accepted"),
+        }
+    }
+
+    #[test]
+    fn a_cost_above_the_limits_is_refused_before_any_key_derivation() {
+        let key = VaultKey::new("pw").unwrap();
+        let page = key.seal("text").unwrap();
+        let file = key.seal_file("a.pdf", b"%PDF").unwrap();
+        for (cost, what) in [
+            ("m=4294967295 t=1 p=1", "memory"),
+            ("m=262145 t=1 p=1", "memory"),
+            ("m=1024 t=4294967295 p=1", "passes"),
+            ("m=1024 t=17 p=1", "passes"),
+            ("m=1024 t=1 p=17", "lanes"),
+            ("m=4294967295 t=4294967295 p=16777215", "memory"),
+        ] {
+            let m = limit_error(parse(&with_page_cost(&page, cost)).map(|p| p.cost));
+            assert!(m.contains(what), "{cost}: {m}");
+            limit_error(open("pw", &with_page_cost(&page, cost)));
+            let f = with_file_cost(&file, cost);
+            let m = limit_error(parse_file(&f).map(|f| f.cost));
+            assert!(m.contains(what), "{cost}: {m}");
+            limit_error(VaultKey::for_file("pw", &f));
+            assert!(!key.fits_file(&f));
+        }
+    }
+
+    #[test]
+    fn the_production_cost_and_the_limits_themselves_are_accepted() {
+        let key = VaultKey::new("pw").unwrap();
+        let page = key.seal("text").unwrap();
+        let file = key.seal_file("a.pdf", b"%PDF").unwrap();
+        for (cost, want) in
+            [("m=65536 t=3 p=1", (65_536, 3, 1)), ("m=262144 t=16 p=16", (MAX_MEMORY_KIB, MAX_PASSES, MAX_LANES))]
+        {
+            assert_eq!(parse(&with_page_cost(&page, cost)).unwrap().cost, want);
+            assert_eq!(parse_file(&with_file_cost(&file, cost)).unwrap().cost, want);
+        }
+        // the header written today is within the limits, and still opens
+        assert_eq!(open("pw", &page).unwrap().0, "text");
+        assert_eq!(VaultKey::for_file("pw", &file).unwrap().open_file(&file).unwrap().1, b"%PDF");
     }
 
     #[test]
