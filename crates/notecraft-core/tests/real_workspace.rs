@@ -1,6 +1,7 @@
-//! Optional check against a real workspace: `NC_REAL_WS=<folder> cargo test -p notecraft-core --test real_workspace -- --nocapture`.
+//! Optional check against a real workspace: `NC_REAL_WS=<folder> cargo test -p notecraft-core --test real_workspace -- --ignored --nocapture`.
 //! Every page body must survive parse, write, parse unchanged (same blocks), so that saving a
-//! page, or rewriting it through the MCP server, never alters it. Skipped when the variable is unset.
+//! page, or rewriting it through the MCP server, never alters it. Ignored by default, so that a run
+//! without a workspace is reported as ignored and not as passed. It reads the files, never writes.
 
 use notecraft_core::blocks::{from_markdown, to_markdown, Block};
 
@@ -22,8 +23,9 @@ fn markdown_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 #[test]
+#[ignore = "needs NC_REAL_WS=<workspace folder>"]
 fn real_pages_are_stable_through_a_markdown_round_trip() {
-    let Ok(root) = std::env::var("NC_REAL_WS") else { return };
+    let Ok(root) = std::env::var("NC_REAL_WS") else { panic!("set NC_REAL_WS to the workspace folder") };
     let mut files = Vec::new();
     markdown_files(&std::path::Path::new(&root).join("pages"), &mut files);
     markdown_files(&std::path::Path::new(&root).join("databases"), &mut files);

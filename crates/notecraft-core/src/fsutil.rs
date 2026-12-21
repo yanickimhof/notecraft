@@ -215,6 +215,50 @@ mod tests {
     }
 
     #[test]
+    fn a_write_that_cannot_start_keeps_the_old_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("pages");
+        let p = folder.join("page.md");
+        atomic_write(&p, b"saved text").unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // the temp file cannot be created (an administrator could still write: then nothing to test)
+        let can_write = std::fs::File::create(folder.join("probe")).is_ok();
+        let r = atomic_write(&p, b"new text");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if can_write {
+            return;
+        }
+        assert!(r.is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "saved text");
+        let names: Vec<_> = std::fs::read_dir(&folder).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("page.md")], "no temp file left behind");
+    }
+
+    #[test]
+    fn a_rename_that_fails_keeps_the_target_and_removes_the_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // the target is a folder with something in it: writing over it must fail without harm
+        let target = dir.path().join("page.md");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("inside.txt"), b"kept").unwrap();
+        assert!(atomic_write(&target, b"new text").is_err());
+        assert!(target.is_dir());
+        assert_eq!(std::fs::read_to_string(target.join("inside.txt")).unwrap(), "kept");
+        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("page.md")], "no temp file left behind");
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_made_is_an_error_not_a_lost_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("pages");
+        std::fs::write(&blocker, b"a file where a folder should be").unwrap();
+        assert!(atomic_write(&blocker.join("page.md"), b"text").is_err());
+        assert_eq!(std::fs::read_to_string(&blocker).unwrap(), "a file where a folder should be");
+    }
+
+    #[test]
     fn checked_copy_refuses_links_and_folders() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("a.bin");
