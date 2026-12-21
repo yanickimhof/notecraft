@@ -4,13 +4,11 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ## [0.9.5] - 2026-12-19
 
-**Fixes, and the 0.9.4 changes in one place**
+**Fixes, redirects checked by the network guard**
 
-### Added
-- Merged cells keep their shape when a page is exported to Word, PDF, HTML or plain text
-- `/page` in a database row creates a page under that database, linked from the row
-- Every network request, and every redirect it meets, goes through one guard that knows its purpose, so nothing can connect around the network lockdown
-- The Windows port is part of the main line
+### Security
+- The network guard also checks every redirect, so a server cannot send a request to a host the guard refuses
+- Follow-up of the security audit: unsafe code is forbidden where none is used, a minimum Rust version is set, and dependencies are watched every week
 
 ### Fixed
 - `/table` inserts a simple table again, the Windows build and tests pass, and the secret of a published page comes from the system random source on every platform
