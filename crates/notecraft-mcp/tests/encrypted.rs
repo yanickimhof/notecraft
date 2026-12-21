@@ -120,7 +120,7 @@ fn an_encrypted_page_stays_sealed_whatever_the_client_asks() {
     assert!(!err, "{text}");
     still_sealed(&s, "export_markdown");
 
-    // what only touches the front matter may go through; the body stays sealed
+    // what only touches the front matter goes through; the body stays sealed
     for (tool, args) in [
         ("rename_page", json!({"page": "Vault", "title": "Vault 2"})),
         ("set_icon", json!({"page": "Vault 2", "icon": "🔑"})),
@@ -131,10 +131,17 @@ fn an_encrypted_page_stays_sealed_whatever_the_client_asks() {
         ("restore_page", json!({"page": "Vault 2"})),
         ("lock_page", json!({"page": "Vault 2"})),
     ] {
-        call(&mut s, tool, args);
+        let (err, text) = call(&mut s, tool, args.clone());
+        assert!(!err, "{tool} {args} was refused on a locked encrypted page: {text}");
         still_sealed(&s, tool);
     }
-    assert!(s.ws.pages[&id].meta.encrypted);
+    let meta = &s.ws.pages[&id].meta;
+    assert!(meta.encrypted && meta.locked && meta.favorite);
+    assert_eq!((meta.title.as_str(), meta.icon.as_str()), ("Vault 2", "🔑"));
+    assert_eq!(meta.reminder, "2030-01-01 10:00");
+    let neighbour = s.ws.pages.iter().find(|(_, p)| p.meta.title == "Neighbour").map(|(k, _)| k.clone());
+    assert_eq!(meta.parent, neighbour);
+    assert!(!s.ws.is_trashed(&notecraft_core::DocId::Page(id.clone())));
     drop(s);
 
     // nothing in clear anywhere: notes, index, snapshots, export. The journal is left out: it

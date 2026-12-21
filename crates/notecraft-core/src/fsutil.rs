@@ -215,6 +215,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_write_that_cannot_start_keeps_the_old_file() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
