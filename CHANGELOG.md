@@ -2,6 +2,19 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
+## [0.9.6] - 2026-12-21
+
+**Security fixes for files that come from elsewhere**
+
+### Security
+- Every path read from a file (an imported export, a page of the synced folder, a backup) stays inside its folder: absolute paths, `..` and symbolic links are refused. Imports, exports, e-mail, publishing, backups and the MCP server all use the same check
+- Imports copy only the files of the export itself; hidden files are left out, links are not followed, and links that climb above a page with `..` are no longer followed. Exports with pictures in sub-folders, and Obsidian vaults with an attachments folder, import as before
+- Pages, databases and attachments that are symbolic links in the notes folder are neither read nor written through
+- Snapshot and backup files are handled only inside their own folder, whatever their manifest says, and restoring takes only regular files
+- A file linked from a database cell opens only when it lies inside the notes folder
+- The cost of opening an encrypted page or attachment, read from the file, is bounded
+- Zip imports have one size budget shared with the zips they contain and a maximum compression ratio; a picture shown many times in a Word file is stored once
+
 ## [0.9.5] - 2026-12-19
 
 **Fixes, redirects checked by the network guard**
