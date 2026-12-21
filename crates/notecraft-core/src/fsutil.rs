@@ -294,38 +294,71 @@ mod tests {
     }
 }
 
-/// The file a workspace-relative path names, only when it really lies inside `root`: no absolute path, no `..`,
-/// and no symbolic link leading out. Pictures and files named by a page come from a synced folder or an
-/// assistant, so anything read on their behalf goes through this.
-pub fn inside_root(root: &Path, rel: &str) -> Option<std::path::PathBuf> {
+/// `root/rel` when a path read from a file (a page, a manifest, an export, an archive) stays below
+/// `root`; `None` otherwise. This is the one check for such paths: an empty, absolute or drive path, a
+/// `..`, and a symbolic link (or junction) anywhere below `root`, even one that points inside, are all
+/// refused. Backslashes count as separators on every platform, and on Windows a `:` is refused (drive,
+/// alternate data stream). The path need not exist yet: callers that read check that it is a file.
+pub fn confined(root: &Path, rel: &str) -> Option<PathBuf> {
     use std::path::Component;
-    let rel = Path::new(rel);
-    if rel.is_absolute() || rel.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+    let rel = rel.replace('\\', "/");
+    let path = Path::new(&rel);
+    let plain = !rel.is_empty()
+        && !path.has_root()
+        && path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        && !(cfg!(windows) && rel.contains(':'));
+    if !plain {
         return None;
     }
-    let full = root.join(rel).canonicalize().ok()?;
-    full.starts_with(root.canonicalize().ok()?).then_some(full)
+    let mut at = root.to_path_buf();
+    for c in path.components() {
+        at.push(c);
+        match fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => return None,
+            Ok(_) => {}
+            Err(_) => break, // nothing further exists yet
+        }
+    }
+    Some(root.join(path))
+}
+
+/// [`confined`] for a path that must name an existing regular file.
+pub fn confined_file(root: &Path, rel: &str) -> Option<PathBuf> {
+    confined(root, rel).filter(|p| p.is_file())
 }
 
 #[cfg(test)]
-mod inside_tests {
+mod confined_tests {
     use super::*;
 
     #[test]
-    fn only_files_inside_the_workspace_are_named() {
+    fn only_paths_inside_the_root_are_named() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("assets")).unwrap();
+        fs::create_dir_all(dir.path().join("assets/sub")).unwrap();
         fs::write(dir.path().join("assets/a.png"), b"x").unwrap();
+        fs::write(dir.path().join("assets/sub/b.png"), b"x").unwrap();
         fs::write(outside.path().join("secret.png"), b"x").unwrap();
-        assert!(inside_root(dir.path(), "assets/a.png").is_some());
-        assert!(inside_root(dir.path(), "assets/missing.png").is_none());
-        assert!(inside_root(dir.path(), "../x.png").is_none());
-        assert!(inside_root(dir.path(), outside.path().join("secret.png").to_str().unwrap()).is_none());
+        assert_eq!(confined_file(dir.path(), "assets/a.png"), Some(dir.path().join("assets/a.png")));
+        assert!(confined_file(dir.path(), "./assets/sub/b.png").is_some(), "sub-folders are fine");
+        assert!(confined_file(dir.path(), "assets\\sub\\b.png").is_some(), "backslashes are separators");
+        assert!(confined_file(dir.path(), "assets/missing.png").is_none());
+        assert!(confined(dir.path(), "assets/missing.png").is_some(), "a path to write need not exist");
+        assert!(confined_file(dir.path(), "assets").is_none(), "a folder is not a file");
+        for bad in ["", "../x.png", "assets/../../x.png", "/etc/passwd", "\\etc\\passwd", "assets/..\\..\\x"] {
+            assert!(confined(dir.path(), bad).is_none(), "{bad:?} accepted");
+        }
+        assert!(confined(dir.path(), outside.path().join("secret.png").to_str().unwrap()).is_none());
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(outside.path().join("secret.png"), dir.path().join("assets/link.png")).unwrap();
-            assert!(inside_root(dir.path(), "assets/link.png").is_none(), "a link leading out is refused");
+            use std::os::unix::fs::symlink;
+            symlink(outside.path().join("secret.png"), dir.path().join("assets/link.png")).unwrap();
+            symlink(outside.path(), dir.path().join("linked")).unwrap();
+            symlink(dir.path().join("assets/a.png"), dir.path().join("assets/inner.png")).unwrap();
+            assert!(confined(dir.path(), "assets/link.png").is_none(), "a link leading out is refused");
+            assert!(confined(dir.path(), "linked/secret.png").is_none(), "a linked folder is refused");
+            assert!(confined(dir.path(), "linked/new.png").is_none(), "even for a file still to write");
+            assert!(confined(dir.path(), "assets/inner.png").is_none(), "a link inside is refused too");
         }
     }
 }

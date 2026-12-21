@@ -280,10 +280,15 @@ pub fn versions_of_doc(base: &Path, rel: &str, page_id: Option<&str>) -> Vec<(Sn
 
 /// The text of `rel` as saved in snapshot `id`.
 pub fn version_text(base: &Path, id: &str, rel: &str) -> Result<String> {
-    if id.contains('/') || id.contains("..") || rel.contains("..") {
+    // `id` and `rel` come from a manifest: one folder name, then a path that stays inside its `files`
+    if id.contains(['/', '\\']) {
         return Err(Error::Invalid("bad path".into()));
     }
-    fs::read_to_string(base.join(id).join("files").join(rel)).map_err(|_| Error::NotFound(format!("{id}/{rel}")))
+    let path = crate::fsutil::confined(base, id)
+        .and_then(|dir| crate::fsutil::confined(&dir, "files"))
+        .and_then(|files| crate::fsutil::confined(&files, rel))
+        .ok_or_else(|| Error::Invalid("bad path".into()))?;
+    fs::read_to_string(path).map_err(|_| Error::NotFound(format!("{id}/{rel}")))
 }
 
 #[cfg(test)]

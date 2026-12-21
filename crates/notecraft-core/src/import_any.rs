@@ -5,7 +5,7 @@ use crate::blocks;
 use crate::import_docx::{import_docx, looks_like_docx};
 use crate::import_enex::{import_enex, looks_like_enex};
 use crate::import_export::{
-    clean_title, import_markdown_file, import_markdown_folder_with, localize_assets, take_title, ImportReport,
+    clean_title, import_markdown_file, import_markdown_folder_with, localize_assets, take_title, ImportReport, Lookup,
 };
 use crate::import_html::{html_to_markdown, Res};
 use crate::import_zip::{extract_zip, looks_like_zip};
@@ -174,7 +174,10 @@ fn index_files(root: &Path) -> BTreeMap<String, PathBuf> {
                 }
             } else if !matches!(ext(&p).as_str(), "md" | "markdown") {
                 if let Some(n) = p.file_name() {
-                    m.entry(n.to_string_lossy().to_lowercase()).or_insert(p);
+                    // named from the top of the vault, where the import looks them up
+                    if let Ok(rel) = p.strip_prefix(root) {
+                        m.entry(n.to_string_lossy().to_lowercase()).or_insert(rel.to_path_buf());
+                    }
                 }
             }
         }
@@ -318,10 +321,11 @@ fn mime_ext(m: &str) -> &'static str {
     }
 }
 
-/// Convert one HTML document; local images are looked up under `base` and kept as absolute paths,
-/// `data:` images are written into `scratch`.
-fn convert_html(html: &str, base: &Path, scratch: &Path) -> (Option<String>, String) {
-    let base = crate::import_export::canonical(base);
+/// Convert one HTML document. Links and images point at paths relative to `out`, the folder the
+/// Markdown is then imported from: `data:` images are written there, and local files are looked up
+/// under `base` (the folder of the page, never above it or through a link). When `copy_local` is set,
+/// those files are copied into `out/local/` first; otherwise `out` already mirrors `base`.
+fn convert_html(html: &str, base: &Path, out: &Path, copy_local: bool) -> (Option<String>, String) {
     let mut n = 0usize;
     let conv = html_to_markdown(html, &mut |tag, at| {
         let key = match tag {
@@ -335,11 +339,10 @@ fn convert_html(html: &str, base: &Path, scratch: &Path) -> (Option<String>, Str
                 return None;
             }
             n += 1;
-            let name = format!("image-{n}.{}", mime_ext(&mime));
-            let p = scratch.join(&name);
+            let p = crate::fsutil::unique_path(out, &format!("image-{n}"), &format!(".{}", mime_ext(&mime)));
             fs::write(&p, bytes).ok()?;
             return Some(Res {
-                path: percent_encode_path(&p),
+                path: percent_encode_path(Path::new(p.file_name()?)),
                 name: at.get("alt").cloned().unwrap_or_default(),
                 image: true,
             });
@@ -348,24 +351,26 @@ fn convert_html(html: &str, base: &Path, scratch: &Path) -> (Option<String>, Str
             return None;
         }
         let rel = crate::import_export::percent_decode(src.split(['?', '#']).next().unwrap_or(""));
-        let local = crate::import_export::canonical(&base.join(&rel));
         // only files that live in the folder of the page
-        if !local.starts_with(&base) || !local.is_file() {
-            return None;
-        }
+        let local = crate::fsutil::confined_file(base, &rel)?;
         let image = tag == "img" || matches!(ext(&local).as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp");
         if tag == "a" && ext(&local) == "html" {
             return None;
         }
-        Some(Res {
-            path: percent_encode_path(&local),
-            name: if image {
-                at.get("alt").cloned().unwrap_or_default()
-            } else {
-                local.file_name()?.to_string_lossy().to_string()
-            },
-            image,
-        })
+        let name = if image {
+            at.get("alt").cloned().unwrap_or_default()
+        } else {
+            local.file_name()?.to_string_lossy().to_string()
+        };
+        let rel = Path::new(&rel.replace('\\', "/")).components().collect::<PathBuf>();
+        let rel = if copy_local {
+            let inside = Path::new("local").join(&rel);
+            crate::fsutil::copy_file_checked(&local, &out.join(&inside)).ok()?;
+            inside
+        } else {
+            rel
+        };
+        Some(Res { path: percent_encode_path(&rel), name, image })
     });
     (conv.title, conv.markdown)
 }
@@ -375,13 +380,13 @@ pub fn import_html_file(ws: &mut Workspace, file: &Path, parent: Option<&str>) -
     let bytes = fs::read(file)?;
     let html = String::from_utf8_lossy(&bytes).to_string();
     let scratch = Scratch::new()?;
-    let (doc_title, md) = convert_html(&html, file.parent().unwrap_or(Path::new(".")), &scratch.0);
+    let (doc_title, md) = convert_html(&html, file.parent().unwrap_or(Path::new(".")), &scratch.0, true);
     let mut report = ImportReport::default();
     let stem = clean_title(&file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
     let mut title = doc_title.filter(|t| !t.trim().is_empty()).unwrap_or(stem);
     let mut blocks = blocks::from_markdown(&md);
     take_title(&mut blocks, &mut title, false);
-    localize_assets(ws, &mut blocks, Path::new("/"), &mut report)?;
+    localize_assets(ws, &mut blocks, Lookup::at(&scratch.0), &mut report)?;
     let id = ws.create_page(parent, &title)?;
     ws.page_mut(&id)?.blocks = blocks;
     ws.save_page(&id)?;
@@ -403,7 +408,7 @@ fn copy_tree(src: &Path, dst: &Path, depth: usize, count: &mut usize) -> Result<
             copy_tree(&p, &target, depth + 1, count)?;
         } else if matches!(ext(&p).as_str(), "html" | "htm") {
             let html = String::from_utf8_lossy(&fs::read(&p)?).to_string();
-            let (title, md) = convert_html(&html, p.parent().unwrap_or(Path::new(".")), dst);
+            let (title, md) = convert_html(&html, p.parent().unwrap_or(Path::new(".")), dst, false);
             let md = html_links_to_md(&md);
             let head = title
                 .filter(|t| !t.trim().is_empty())

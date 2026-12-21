@@ -143,18 +143,11 @@ impl Workspace {
     /// through an absolute path, a `..`, or a symbolic link (or junction) leading out.
     fn checked_target(&self, dir: &Path, rel: &str) -> Result<(PathBuf, PathBuf)> {
         let refuse = || Error::Invalid(format!("snapshot file outside the workspace: {rel}"));
-        let rel_path = plain_relative(rel).ok_or_else(refuse)?;
-        let files = dir.join("files");
         // the saved copy itself is read only from inside the snapshot, never through a link
-        if leads_out(&files, &rel_path) {
-            return Err(refuse());
-        }
-        let source = files.join(&rel_path);
+        let source = crate::fsutil::confined(&dir.join("files"), rel).ok_or_else(refuse)?;
         let target = self.restore_target(&source, &rel.replace('\\', "/"));
         let inside = target.strip_prefix(&self.root).map_err(|_| refuse())?;
-        if plain_relative(&inside.to_string_lossy()).is_none() || leads_out(&self.root, inside) {
-            return Err(refuse());
-        }
+        let target = crate::fsutil::confined(&self.root, &inside.to_string_lossy()).ok_or_else(refuse)?;
         Ok((source, target))
     }
 
@@ -257,37 +250,6 @@ fn checked_id(id: &str) -> Result<&str> {
     Ok(id)
 }
 
-/// `rel` as a path below a root: only plain names (and `.`), never absolute, `..`, a drive or a
-/// Windows prefix. Backslashes count as separators on every platform, so a manifest written on
-/// one system is judged the same on another. On Windows a `:` (drive, alternate data stream) is
-/// refused too; elsewhere it is an ordinary character of a file name.
-fn plain_relative(rel: &str) -> Option<PathBuf> {
-    use std::path::Component;
-    let rel = rel.replace('\\', "/");
-    let path = Path::new(&rel);
-    let plain = !rel.is_empty()
-        && !rel.starts_with('/')
-        && !path.has_root()
-        && path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-        && !(cfg!(windows) && rel.contains(':'));
-    plain.then(|| path.to_path_buf())
-}
-
-/// Whether some part of `root/inside` that already exists is a symbolic link (or a Windows
-/// junction): writing there could land outside the workspace.
-fn leads_out(root: &Path, inside: &Path) -> bool {
-    let mut at = root.to_path_buf();
-    for c in inside.components() {
-        at.push(c);
-        match fs::symlink_metadata(&at) {
-            Ok(m) if m.file_type().is_symlink() => return true,
-            Ok(_) => {}
-            Err(_) => return false, // nothing further exists yet
-        }
-    }
-    false
-}
-
 /// A regular file, not a link to one.
 fn is_plain_file(p: &Path) -> bool {
     fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file())
@@ -388,8 +350,7 @@ mod tests {
     fn forged(w: &Workspace, id: &str, files: &[(&str, &str)]) {
         let dir = w.snapshot_dir().join(id);
         for (rel, text) in files {
-            if let Some(rel) = plain_relative(rel) {
-                let p = dir.join("files").join(rel);
+            if let Some(p) = crate::fsutil::confined(&dir.join("files"), rel) {
                 fs::create_dir_all(p.parent().unwrap()).unwrap();
                 fs::write(p, text).unwrap();
             }

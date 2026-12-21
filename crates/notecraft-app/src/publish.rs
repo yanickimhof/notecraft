@@ -248,8 +248,11 @@ pub fn build(
             if let Some(v) = memo.get(path) {
                 return v.clone();
             }
-            let res =
-                std::fs::read(ws.asset_path(path)).ok().and_then(|b| prepare_image(path, b)).map(|(bytes, ext)| {
+            // the path is written in a page, which may come from a synced folder: never read outside it
+            let res = notecraft_core::fsutil::confined_file(&ws.root, path)
+                .and_then(|f| std::fs::read(f).ok())
+                .and_then(|b| prepare_image(path, b))
+                .map(|(bytes, ext)| {
                     if preview {
                         let mime = match ext {
                             "png" => "image/png",
@@ -508,6 +511,46 @@ mod tests {
         let (o2, e2) = prepare_image("b.png", small.clone()).unwrap();
         assert_eq!((o2, e2), (small, "png"));
         assert!(prepare_image("c.png", b"not an image".to_vec()).is_none());
+    }
+
+    #[test]
+    fn a_published_page_never_carries_a_file_from_outside_the_workspace() {
+        use notecraft_core::blocks::{Block, BlockKind};
+        let dir = tempfile::tempdir().unwrap();
+        let secret_bytes = b"GIF89a-PUBLISH-SECRET-OUTSIDE-4410";
+        std::fs::write(dir.path().join("private.gif"), secret_bytes).unwrap();
+        let mut ws = Workspace::open_at(dir.path().join("w"), dir.path().join("idx/i.db")).unwrap();
+        std::fs::create_dir_all(ws.root.join("assets")).unwrap();
+        std::fs::write(ws.root.join("assets/ok.gif"), b"GIF89a-INSIDE").unwrap();
+        let root = ws.create_page(None, "Synced").unwrap();
+        let outside = dir.path().join("private.gif").display().to_string();
+        let mut paths = vec!["../private.gif".to_string(), outside, "assets/ok.gif".to_string()];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("private.gif"), ws.root.join("assets/link.gif")).unwrap();
+            paths.push("assets/link.gif".into());
+        }
+        {
+            let b = ws.blocks_mut(&DocId::Page(root.clone())).unwrap();
+            for p in paths {
+                b.push(Block::new(BlockKind::Image { path: p }, ""));
+            }
+        }
+        for preview in [true, false] {
+            let built = build(&ws, &root, false, "s3cr3t", "en", preview).unwrap();
+            let mut all: Vec<u8> = built.pages.iter().flat_map(|(_, h)| h.as_bytes().to_vec()).collect();
+            for (_, bytes) in &built.files {
+                all.extend_from_slice(bytes);
+            }
+            let text = String::from_utf8_lossy(&all).to_string();
+            let leaked = notecraft_core::render::base64(secret_bytes);
+            assert!(!text.contains("PUBLISH-SECRET") && !text.contains(&leaked[..24]), "preview {preview}");
+            let inside = notecraft_core::render::base64(b"GIF89a-INSIDE");
+            assert!(
+                text.contains("INSIDE") || text.contains(&inside[..12]),
+                "the image inside is kept (preview {preview})"
+            );
+        }
     }
 
     /// Real round trip against Cloudflare with a demo workspace (needs the token in the Keychain):

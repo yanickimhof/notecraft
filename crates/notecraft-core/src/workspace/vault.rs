@@ -935,8 +935,15 @@ impl Workspace {
     }
 
     fn open_sealed(&self, rel: &str) -> Result<(String, Vec<u8>)> {
-        let (_, name, bytes) = self.open_keyed(&fs::read(self.root.join(rel))?)?;
+        let (_, name, bytes) = self.open_keyed(&fs::read(self.confined_asset(rel)?)?)?;
         Ok((name, bytes))
+    }
+
+    /// The file a page names, refused when the path leads out of the workspace (a page may come
+    /// from a synced folder: `/…`, `../…` or a symbolic link must not make an export read elsewhere).
+    fn confined_asset(&self, rel: &str) -> Result<PathBuf> {
+        crate::fsutil::confined(&self.root, rel)
+            .ok_or_else(|| Error::Invalid(format!("file outside the workspace: {rel}")))
     }
 
     fn open_keyed(&self, data: &[u8]) -> Result<(VaultKey, String, Vec<u8>)> {
@@ -960,7 +967,7 @@ impl Workspace {
         if rel.ends_with(FILE_SUFFIX) {
             return Ok(self.open_sealed(rel)?.1);
         }
-        let path = self.root.join(rel);
+        let path = self.confined_asset(rel)?;
         if !path.exists() && self.root.join(format!("{rel}{FILE_SUFFIX}")).exists() {
             return Ok(self.open_sealed(&format!("{rel}{FILE_SUFFIX}"))?.1);
         }

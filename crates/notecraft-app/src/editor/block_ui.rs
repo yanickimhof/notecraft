@@ -103,7 +103,7 @@ impl EditorState {
                 if readable {
                     resp.context_menu(|ui| {
                         if ui.button(tr(env.lang, "img_read")).on_hover_text(tr(env.lang, "pdf_read_tip")).clicked() {
-                            if let Some(file) = notecraft_core::fsutil::inside_root(env.root, path) {
+                            if let Some(file) = notecraft_core::fsutil::confined_file(env.root, path) {
                                 let (tx, ctx2) = (self.ocr_tx.clone(), ui.ctx().clone());
                                 std::thread::spawn(move || {
                                     let _ = tx.send((bid, notecraft_meeting::ocr::read_document(&file)));

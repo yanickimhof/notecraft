@@ -2,7 +2,7 @@
 //! bulleted and numbered lists (nested), tables and images.
 
 use crate::blocks;
-use crate::import_export::{localize_assets, take_title, ImportReport};
+use crate::import_export::{localize_assets, take_title, ImportReport, Lookup};
 use crate::workspace::Workspace;
 use crate::{Error, Result};
 use std::collections::BTreeMap;
@@ -401,7 +401,7 @@ pub fn import_docx(ws: &mut Workspace, file: &Path, parent: Option<&str>) -> Res
     let mut blocks = blocks::from_markdown(&md);
     // without a title in the file's properties, a leading heading is the better title than the file name
     take_title(&mut blocks, &mut title, from_file_name);
-    localize_assets(ws, &mut blocks, file.parent().unwrap_or(Path::new(".")), &mut report)?;
+    localize_assets(ws, &mut blocks, Lookup::at(file.parent().unwrap_or(Path::new("."))), &mut report)?;
     let id = ws.create_page(parent, &title)?;
     ws.page_mut(&id)?.blocks = blocks;
     ws.save_page(&id)?;

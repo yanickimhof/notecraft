@@ -88,7 +88,7 @@ pub fn import_markdown_folder_with(
     report.pages += 1;
     let mut created: Vec<(String, PathBuf)> = Vec::new();
     let mut titles: BTreeMap<PathBuf, String> = BTreeMap::new();
-    import_dir(ws, src, &root, &mut report, &mut created, &mut titles, pre)?;
+    import_dir(ws, Lookup::at(src), &root, &mut report, &mut created, &mut titles, pre)?;
     // second pass: links to imported files become mentions
     for (id, file) in &created {
         let dir = file.parent().unwrap_or(src).to_path_buf();
@@ -109,16 +109,18 @@ pub fn import_markdown_folder_with(
     Ok(report)
 }
 
+/// Import the folder `at.dir`, part of the export whose top is `at.root`.
 fn import_dir(
     ws: &mut Workspace,
-    dir: &Path,
+    at: Lookup,
     parent: &str,
     report: &mut ImportReport,
     created: &mut Vec<(String, PathBuf)>,
     titles: &mut BTreeMap<PathBuf, String>,
     pre: &Prepare,
 ) -> Result<()> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
+    let top = at.root;
+    let mut entries: Vec<PathBuf> = fs::read_dir(at.dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
@@ -126,7 +128,7 @@ fn import_dir(
     entries.sort();
     let mut md_pages: BTreeMap<String, String> = BTreeMap::new(); // stem → page id
     for p in entries.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))) {
-        match import_file(ws, p, parent, report, pre) {
+        match import_file(ws, p, top, parent, report, pre) {
             Ok(id) => {
                 titles.insert(canonical(p), ws.pages[&id].meta.title.clone());
                 let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
@@ -145,7 +147,7 @@ fn import_dir(
             if let Some(f) = note {
                 let stem = clean_title(&name[..name.rfind('.').unwrap_or(name.len())]);
                 let text = String::from_utf8_lossy(&fs::read(&f)?).to_string();
-                match import_text(ws, &pre(&text, &f), &stem, p, parent, report) {
+                match import_text(ws, &pre(&text, &f), &stem, Lookup { dir: p, root: top }, parent, report) {
                     Ok(id) => {
                         created.push((id, f.clone()));
                         report.pages += 1;
@@ -166,7 +168,7 @@ fn import_dir(
                 id
             }
         };
-        import_dir(ws, p, &pid, report, created, titles, pre)?;
+        import_dir(ws, Lookup { dir: p, root: top }, &pid, report, created, titles, pre)?;
     }
     Ok(())
 }
@@ -178,12 +180,13 @@ pub fn import_markdown_file(ws: &mut Workspace, file: &Path, parent: Option<&str
         return Err(Error::Invalid(format!("{} is not a file", file.display())));
     }
     let mut report = ImportReport::default();
+    let here = file.parent().unwrap_or(Path::new("."));
     match parent {
-        Some(p) => import_file(ws, file, p, &mut report, &|t, _| t.to_string()),
+        Some(p) => import_file(ws, file, here, p, &mut report, &|t, _| t.to_string()),
         None => {
             // import_file needs a parent; create at the top level, then lift it
             let tmp = ws.create_page(None, "import")?;
-            let id = import_file(ws, file, &tmp, &mut report, &|t, _| t.to_string())?;
+            let id = import_file(ws, file, here, &tmp, &mut report, &|t, _| t.to_string())?;
             if let Some(p) = ws.pages.get_mut(&id) {
                 p.meta.parent = None;
             }
@@ -212,6 +215,7 @@ pub(crate) fn canonical(p: &Path) -> PathBuf {
 fn import_file(
     ws: &mut Workspace,
     path: &Path,
+    top: &Path,
     parent: &str,
     report: &mut ImportReport,
     pre: &Prepare,
@@ -219,7 +223,8 @@ fn import_file(
     let text = String::from_utf8_lossy(&fs::read(path)?).to_string();
     let text = pre(&text, path);
     let stem = clean_title(&path.file_stem().unwrap_or_default().to_string_lossy());
-    import_text(ws, &text, &stem, path.parent().unwrap_or(Path::new(".")), parent, report)
+    let dir = path.parent().unwrap_or(Path::new("."));
+    import_text(ws, &text, &stem, Lookup { dir, root: top }, parent, report)
 }
 
 /// Split a leading `# Title` off imported blocks when it repeats the page title.
@@ -257,16 +262,37 @@ fn attachment_path(target: &str) -> Option<String> {
     Some(rel)
 }
 
-/// The attachment a link points to, when it is a file next to the page.
-fn attachment_for(dir: &Path, target: &str) -> Option<PathBuf> {
-    let p = dir.join(attachment_path(target)?);
-    p.is_file().then_some(p)
+/// Where the files named by an imported page are looked up: below the folder of the page first, then
+/// below the top of the export (Obsidian names attachments from the top of the vault). The paths come
+/// from the imported file, so each goes through [`crate::fsutil::confined_file`]: an absolute path, a
+/// `..` or a symbolic link never reaches a file outside these folders.
+#[derive(Clone, Copy)]
+pub(crate) struct Lookup<'a> {
+    pub dir: &'a Path,
+    pub root: &'a Path,
+}
+
+impl<'a> Lookup<'a> {
+    /// Files looked up below `dir` only.
+    pub(crate) fn at(dir: &'a Path) -> Self {
+        Lookup { dir, root: dir }
+    }
+
+    fn file(&self, rel: &str) -> Option<PathBuf> {
+        crate::fsutil::confined_file(self.dir, rel)
+            .or_else(|| (self.root != self.dir).then(|| crate::fsutil::confined_file(self.root, rel)).flatten())
+    }
+}
+
+/// The attachment a link points to, when it is a file of the export.
+fn attachment_for(at: Lookup, target: &str) -> Option<PathBuf> {
+    at.file(&attachment_path(target)?)
 }
 
 /// A link that looks like an attachment but whose file is not in the export.
-fn missing_attachment(dir: &Path, target: &str) -> Option<String> {
+fn missing_attachment(at: Lookup, target: &str) -> Option<String> {
     let rel = attachment_path(target)?;
-    (!dir.join(&rel).is_file()).then_some(rel)
+    at.file(&rel).is_none().then_some(rel)
 }
 
 /// `[name](target)` alone in a paragraph.
@@ -287,13 +313,13 @@ fn lone_link(text: &str) -> Option<(String, String)> {
 }
 
 /// A line that is only a link to a file (a PDF, a document, a video) is a file block, so it gets copied.
-fn promote_local_files(blocks: &mut [Block], dir: &Path) {
+fn promote_local_files(blocks: &mut [Block], at: Lookup) {
     for b in blocks.iter_mut() {
         if b.kind != BlockKind::Paragraph {
             continue;
         }
         if let Some((name, target)) = lone_link(&b.text) {
-            if attachment_for(dir, &target).is_some() {
+            if attachment_for(at, &target).is_some() {
                 b.kind = BlockKind::File { path: target };
                 b.text = name.trim_start_matches('📎').trim().to_string();
             }
@@ -302,7 +328,7 @@ fn promote_local_files(blocks: &mut [Block], dir: &Path) {
 }
 
 /// Report the links to files that are not in the export (the link itself stays in the text).
-fn report_missing_files(blocks: &[Block], dir: &Path, report: &mut ImportReport) {
+fn report_missing_files(blocks: &[Block], at: Lookup, report: &mut ImportReport) {
     for b in blocks {
         if !b.kind.has_rich_text() {
             continue;
@@ -311,7 +337,7 @@ fn report_missing_files(blocks: &[Block], dir: &Path, report: &mut ImportReport)
         while let Some(pos) = rest.find("](") {
             let tail = rest[pos + 2..].trim_start_matches('<');
             let end = tail.find([')', '>']).unwrap_or(tail.len());
-            if let Some(rel) = missing_attachment(dir, &tail[..end]) {
+            if let Some(rel) = missing_attachment(at, &tail[..end]) {
                 let note = format!("File not found in the export: {rel}");
                 if !report.notes.contains(&note) {
                     report.notes.push(note);
@@ -323,7 +349,7 @@ fn report_missing_files(blocks: &[Block], dir: &Path, report: &mut ImportReport)
 }
 
 /// Files linked from inside a sentence are copied too, and the link now points at the copy.
-fn rewrite_inline_files(ws: &mut Workspace, b: &mut Block, dir: &Path, report: &mut ImportReport) -> Result<()> {
+fn rewrite_inline_files(ws: &mut Workspace, b: &mut Block, at: Lookup, report: &mut ImportReport) -> Result<()> {
     if !b.text.contains("](") {
         return Ok(());
     }
@@ -351,7 +377,7 @@ fn rewrite_inline_files(ws: &mut Workspace, b: &mut Block, dir: &Path, report: &
                 }
             }
         };
-        match attachment_for(dir, target) {
+        match attachment_for(at, target) {
             Some(file) => {
                 let rel = ws.add_asset(&file)?;
                 report.assets += 1;
@@ -371,19 +397,19 @@ fn rewrite_inline_files(ws: &mut Workspace, b: &mut Block, dir: &Path, report: &
     Ok(())
 }
 
-/// Copy the local images and files that `blocks` point to (relative to `dir`) into the workspace.
+/// Copy the local images and files that `blocks` point to (looked up through `at`) into the workspace.
 /// Links to files inside sentences and lines made only of a file link are copied as well; remote
 /// images and files stay links, and the report says so.
 pub(crate) fn localize_assets(
     ws: &mut Workspace,
     blocks: &mut [Block],
-    dir: &Path,
+    at: Lookup,
     report: &mut ImportReport,
 ) -> Result<()> {
-    let can_look = dir != Path::new("/");
+    let can_look = at.dir != Path::new("/");
     if can_look {
-        promote_local_files(blocks, dir);
-        report_missing_files(blocks, dir, report);
+        promote_local_files(blocks, at);
+        report_missing_files(blocks, at, report);
     }
     for b in blocks.iter_mut() {
         if let BlockKind::Image { path } | BlockKind::File { path } = &mut b.kind {
@@ -392,28 +418,29 @@ pub(crate) fn localize_assets(
                 report.notes.push(format!("Not copied, still a link to the web (it may stop working): {shown}"));
                 continue;
             }
-            let local = dir.join(percent_decode(path));
-            if local.is_file() {
-                *path = ws.add_asset(&local)?;
-                report.assets += 1;
-            } else {
-                report.notes.push(format!("File not found in the export: {}", percent_decode(path)));
+            // the path comes from the imported file: only what lies inside the export is copied
+            match at.file(&percent_decode(path)) {
+                Some(local) => {
+                    *path = ws.add_asset(&local)?;
+                    report.assets += 1;
+                }
+                None => report.notes.push(format!("File not found in the export: {}", percent_decode(path))),
             }
             continue;
         }
         if can_look && b.kind.has_rich_text() {
-            rewrite_inline_files(ws, b, dir, report)?;
+            rewrite_inline_files(ws, b, at, report)?;
         }
     }
     Ok(())
 }
 
-/// Create a page from Markdown `text` named `stem`, with its attachments looked up in `dir`.
+/// Create a page from Markdown `text` named `stem`, with its attachments looked up through `at`.
 pub(crate) fn import_text(
     ws: &mut Workspace,
     text: &str,
     stem: &str,
-    dir: &Path,
+    at: Lookup,
     parent: &str,
     report: &mut ImportReport,
 ) -> Result<String> {
@@ -443,7 +470,7 @@ pub(crate) fn import_text(
     let mut blocks = blocks::from_markdown(body);
     // A leading `# Title` that repeats the title is the page title, not content.
     take_title(&mut blocks, &mut title, yaml.is_none());
-    localize_assets(ws, &mut blocks, dir, report)?;
+    localize_assets(ws, &mut blocks, at, report)?;
     let id = ws.create_page(Some(parent), &title)?;
     let page = ws.page_mut(&id)?;
     page.meta.icon = icon;
@@ -489,7 +516,7 @@ pub fn replace_page_body(ws: &mut Workspace, id: &str, text: &str, dir: &Path) -
     let mut title = ws.pages.get(id).ok_or_else(|| Error::NotFound(id.to_string()))?.meta.title.clone();
     let kept = title.clone();
     take_title(&mut blocks, &mut title, false);
-    localize_assets(ws, &mut blocks, dir, &mut report)?;
+    localize_assets(ws, &mut blocks, Lookup::at(dir), &mut report)?;
     let page = ws.pages.get_mut(id).ok_or_else(|| Error::NotFound(id.to_string()))?;
     page.meta.title = kept;
     page.blocks = blocks;
@@ -521,7 +548,7 @@ pub fn replace_row_body(ws: &mut Workspace, db: &str, row: &str, text: &str, dir
         .clone();
     let kept = title.clone();
     take_title(&mut blocks, &mut title, false);
-    localize_assets(ws, &mut blocks, dir, &mut report)?;
+    localize_assets(ws, &mut blocks, Lookup::at(dir), &mut report)?;
     let r = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(row)).ok_or_else(|| Error::NotFound(row.to_string()))?;
     r.meta.title = kept;
     r.blocks = blocks;
