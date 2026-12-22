@@ -2,7 +2,7 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
-## [0.9.6] - 2026-12-21
+## [0.9.6] - 2026-12-22
 
 **Security fixes for files that come from elsewhere**
 
@@ -14,6 +14,9 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - A file linked from a database cell opens only when it lies inside the notes folder
 - The cost of opening an encrypted page or attachment, read from the file, is bounded
 - Zip imports have one size budget shared with the zips they contain and a maximum compression ratio; a picture shown many times in a Word file is stored once
+
+### Fixed
+- An answer from Claude cut by its length limit is reported, in meeting notes and in the AI panel, and Claude has more room to answer
 
 ## [0.9.5] - 2026-12-19
 
