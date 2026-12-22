@@ -79,8 +79,7 @@ pub fn apply(style: IconStyle, month: i8) {
 
     const PX: u32 = 512;
     let Some(main_thread) = MainThreadMarker::new() else { return };
-    // Standard is the icon of the bundle: handed back to macOS, it gets the same finish (tint, edge) as
-    // the other icons, which an image set by the app does not
+    // Standard is the icon of the bundle: hand it back to macOS instead of drawing a copy of it
     if style == IconStyle::Standard {
         // SAFETY: a plain AppKit setter on the main thread; `None` restores the bundle icon.
         unsafe { NSApplication::sharedApplication(main_thread).setApplicationIconImage(None) };
