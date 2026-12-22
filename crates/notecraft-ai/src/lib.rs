@@ -121,6 +121,10 @@ pub fn sort_models(models: &[String]) -> Vec<String> {
 }
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 pub const MAX_TOKENS: u32 = 2048;
+/// Claude's `max_tokens` counts the model's thinking as well as the answer (recent models such as
+/// claude-sonnet-5-6 think before answering): 2048 left too little for the notes themselves. Kept so a
+/// whole answer still arrives within the usual two-minute timeout.
+pub const CLAUDE_MAX_TOKENS: u32 = 8192;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Engine {
@@ -694,7 +698,7 @@ pub fn ollama_body(model: &str, p: &Prompt) -> Value {
 pub fn claude_body(model: &str, p: &Prompt) -> Value {
     json!({
         "model": model,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": CLAUDE_MAX_TOKENS,
         "system": p.system,
         "messages": [{"role": "user", "content": p.user}]
     })
@@ -731,15 +735,35 @@ pub fn parse_ollama(body: &str) -> Result<String, AiError> {
         .ok_or_else(|| AiError::BadResponse("no message content".into()))
 }
 
-/// Text of a Claude Messages answer (all text blocks joined).
+/// What the `stop_reason` of a Claude answer says about a cut: an answer that stopped on `max_tokens`
+/// (thinking included) is unfinished.
+pub(crate) fn claude_stop_warning(v: &Value) -> Option<String> {
+    (v["stop_reason"] == "max_tokens").then(|| {
+        format!(
+            "the answer stopped at its length limit ({CLAUDE_MAX_TOKENS} tokens, the model's thinking included): it is unfinished"
+        )
+    })
+}
+
+/// Text of a Claude Messages answer (all text blocks joined). An answer cut by `max_tokens` is
+/// kept with a warning (see [`take_warnings`]); one cut before any text is a clear error.
 pub fn parse_claude(body: &str) -> Result<String, AiError> {
     let v: Value = serde_json::from_str(body).map_err(|e| AiError::BadResponse(e.to_string()))?;
     let parts: Vec<&str> = v["content"]
         .as_array()
         .map(|a| a.iter().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect())
         .unwrap_or_default();
+    let warning = claude_stop_warning(&v);
     if parts.is_empty() {
-        return Err(AiError::BadResponse("no text in the answer".into()));
+        return Err(AiError::BadResponse(match warning {
+            Some(_) => format!(
+                "the answer stopped at its length limit ({CLAUDE_MAX_TOKENS} tokens) while the model was still thinking, before any text: try a shorter page or selection"
+            ),
+            None => "no text in the answer".into(),
+        }));
+    }
+    if let Some(w) = warning {
+        note_warning(w);
     }
     Ok(parts.join("\n").trim().to_string())
 }
@@ -1176,7 +1200,7 @@ mod tests {
         assert!(lower.starts_with("post /v1/messages"));
         assert!(lower.contains("x-api-key: sk-test") && lower.contains("anthropic-version: 2023-06-01"));
         let body: Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        assert_eq!(body["max_tokens"], 2048);
+        assert_eq!(body["max_tokens"], CLAUDE_MAX_TOKENS);
         assert_eq!(body["model"], DEFAULT_CLAUDE_MODEL);
     }
 
@@ -1331,5 +1355,23 @@ mod cut_tests {
         assert_eq!(ollama_final_warning(&fine, 8192), None);
         // a server that reports nothing is not accused of anything
         assert_eq!(ollama_final_warning(&json!({"done": true}), 8192), None);
+    }
+
+    #[test]
+    fn a_claude_answer_stopped_by_max_tokens_is_not_taken_silently() {
+        // the cap counts the model's thinking too: 2048 leaves almost nothing for the answer
+        let body = claude_body("claude-sonnet-5-6", &Prompt::new("s", "u"));
+        assert!(body["max_tokens"].as_u64().unwrap() >= 8192);
+        // a cut answer comes with a warning
+        let cut = json!({"content": [{"type": "thinking", "thinking": "…"}, {"type": "text", "text": "Début"}], "stop_reason": "max_tokens"});
+        assert!(claude_stop_warning(&cut).unwrap().contains("length limit"));
+        assert_eq!(parse_claude(&cut.to_string()).unwrap(), "Début");
+        // all spent on thinking: a clear error, not "no text"
+        let thought_only = json!({"content": [{"type": "thinking", "thinking": "…"}], "stop_reason": "max_tokens"});
+        let e = parse_claude(&thought_only.to_string()).unwrap_err().to_string();
+        assert!(e.contains("length limit") && e.contains("thinking"), "{e}");
+        // a finished answer is not accused of anything
+        let fine = json!({"content": [{"type": "text", "text": "Fin."}], "stop_reason": "end_turn"});
+        assert_eq!(claude_stop_warning(&fine), None);
     }
 }
