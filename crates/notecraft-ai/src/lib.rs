@@ -798,24 +798,27 @@ pub fn clean_answer(text: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
-/// The text of a streamed Ollama answer (one JSON object per line); `progress` holds the number of
-/// characters received so far.
-/// Things that went wrong without an error (a prompt cut by the model's context window, an answer cut by its
-/// length limit), kept until the caller asks for them with [`take_warnings`].
-static WARNINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+thread_local! {
+    /// Things that went wrong without an error (a prompt cut by the model's context window, an answer cut by its
+    /// length limit), kept until the caller asks for them with [`take_warnings`]. Kept per thread: a request made
+    /// by the AI panel never shows up in the notes of a meeting read at the same time, nor the other way round.
+    static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 fn note_warning(w: String) {
     eprintln!("notecraft-ai: warning: {w}");
-    if let Ok(mut v) = WARNINGS.lock() {
+    WARNINGS.with(|v| {
+        let mut v = v.borrow_mut();
         if v.len() < 50 {
             v.push(w);
         }
-    }
+    });
 }
 
-/// The warnings collected since the last call.
+/// The warnings collected by this thread since the last call. Call it once before a request to drop
+/// what an earlier one left behind.
 pub fn take_warnings() -> Vec<String> {
-    WARNINGS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+    WARNINGS.with(|v| std::mem::take(&mut *v.borrow_mut()))
 }
 
 /// What the last chunk of an Ollama answer says about a cut: a prompt that fills the whole window was cut by
@@ -833,6 +836,8 @@ pub(crate) fn ollama_final_warning(last: &Value, num_ctx: u64) -> Option<String>
     }
 }
 
+/// The text of a streamed Ollama answer (one JSON object per line); `progress` holds the number of
+/// characters received so far.
 fn read_ollama_stream(
     resp: &mut ureq::http::Response<ureq::Body>,
     progress: &std::sync::atomic::AtomicUsize,

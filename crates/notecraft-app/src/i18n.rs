@@ -1100,6 +1100,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("ai_review_too_long", "This page is too long to review at once. Select a part of it.", "Cette page est trop longue pour être relue d'un coup. Sélectionnez-en une partie."),
     ("ai_review_changed", "The page changed since the draft. Run the review again.", "La page a changé depuis le brouillon. Relancez la relecture."),
     ("ai_numbers_differ", "Figures or dates differ from the original: check them before accepting.", "Des chiffres ou des dates diffèrent de l'original : vérifiez avant d'accepter."),
+    ("ai_answer_warning", "The answer may be unfinished: check it before accepting.", "La réponse est peut-être inachevée : vérifiez-la avant d'accepter."),
     ("ai_discard", "Discard", "Ignorer"),
     ("ai_retry", "Try again", "Réessayer"),
     ("ai_on_selection", "On the selected text", "Sur le texte sélectionné"),

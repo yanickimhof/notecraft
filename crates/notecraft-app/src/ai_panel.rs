@@ -157,7 +157,47 @@ pub struct Draft {
 }
 
 /// A request in flight: what was asked, where the answer will arrive, and when it started.
-pub type RunningAi = (AiAction, Receiver<Result<String, AiError>>, Instant);
+/// The answer arrives with the warnings raised for it (an answer cut by its length limit...).
+pub type RunningAi = (AiAction, Receiver<Result<(String, Vec<String>), AiError>>, Instant);
+
+/// Asks each part in turn and joins the answers. Warnings left over from an earlier request are dropped
+/// first; those raised by a part come back with the answer, numbered ("2/3: ...") when there are several.
+pub(crate) fn ask_parts(
+    prompts: &[notecraft_ai::Prompt],
+    mut ask: impl FnMut(&notecraft_ai::Prompt) -> Result<String, AiError>,
+    mut part_done: impl FnMut(),
+) -> Result<(String, Vec<String>), AiError> {
+    let _ = notecraft_ai::take_warnings();
+    let (mut parts, mut warnings) = (Vec::new(), Vec::new());
+    for (i, prompt) in prompts.iter().enumerate() {
+        let answer = ask(prompt);
+        let raised = notecraft_ai::take_warnings();
+        parts.push(answer?.trim().to_string());
+        warnings.extend(raised.into_iter().map(|w| {
+            if prompts.len() > 1 {
+                format!("{}/{}: {w}", i + 1, prompts.len())
+            } else {
+                w
+            }
+        }));
+        part_done();
+    }
+    Ok((parts.join("\n\n"), warnings))
+}
+
+/// What the draft warns about: figures that differ from the original, and what the AI reported
+/// about its answer (a cut answer is unfinished).
+pub(crate) fn draft_warning(lang: crate::i18n::Lang, numbers_differ: bool, reported: &[String]) -> Option<String> {
+    let mut lines: Vec<String> = Vec::new();
+    if numbers_differ {
+        lines.push(tr(lang, "ai_numbers_differ").to_string());
+    }
+    if !reported.is_empty() {
+        lines.push(tr(lang, "ai_answer_warning").to_string());
+        lines.extend(reported.iter().map(|w| format!("• {w}")));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
 
 /// A model download: name, bytes done and total (shared with the thread), and the final result.
 pub struct PullJob {
@@ -494,20 +534,14 @@ impl NcApp {
                     }
                 }
             }
-            let mut parts: Vec<String> = Vec::new();
-            for prompt in &prompts {
-                match notecraft_ai::complete_with_retry_progress(&engine, prompt, Timeouts::default(), &chars) {
-                    Ok(t) => {
-                        parts.push(t.trim().to_string());
-                        parts_done.fetch_add(1, Ordering::Relaxed);
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        return;
-                    }
-                }
-            }
-            let _ = tx.send(Ok(parts.join("\n\n")));
+            let answer = ask_parts(
+                &prompts,
+                |p| notecraft_ai::complete_with_retry_progress(&engine, p, Timeouts::default(), &chars),
+                || {
+                    parts_done.fetch_add(1, Ordering::Relaxed);
+                },
+            );
+            let _ = tx.send(answer);
         });
         self.ai.error = None;
         self.ai.draft = None;
@@ -595,7 +629,7 @@ impl NcApp {
         }
         let Some((action, rx, _)) = &self.ai.running else { return };
         match rx.try_recv() {
-            Ok(Ok(text)) => {
+            Ok(Ok((text, reported))) => {
                 let action = action.clone();
                 let c = self.ai.ctx.clone();
                 self.ai.running = None;
@@ -606,7 +640,7 @@ impl NcApp {
                         ctx: c,
                         review: None,
                         original: String::new(),
-                        warning: None,
+                        warning: draft_warning(self.prefs.lang, false, &reported),
                     };
                     if action.is_review() && !self.ai.review_md.is_empty() {
                         let lang = self.prefs.lang;
@@ -616,15 +650,22 @@ impl NcApp {
                             self.ws.as_mut().and_then(|ws| NcApp::blocks_mut(ws, &draft.ctx.target).map(|b| b.clone()));
                         match old.and_then(|o| crate::ai_review::restore(&o, &kept, &draft.text)) {
                             Some(new) => {
-                                if crate::ai_review::numbers(&md) != crate::ai_review::numbers(&draft.text) {
-                                    draft.warning = Some(tr(lang, "ai_numbers_differ").to_string());
-                                }
+                                let differ = crate::ai_review::numbers(&md) != crate::ai_review::numbers(&draft.text);
+                                draft.warning = draft_warning(lang, differ, &reported);
                                 draft.original = crate::ai_review::readable(&md, kept.len());
                                 draft.text = crate::ai_review::readable(&draft.text, kept.len());
                                 draft.review = Some((new, md));
                             }
                             None => {
-                                self.ai.error = Some(tr(lang, "ai_review_lost").to_string());
+                                // a part cut by its length limit is the likely reason: say so
+                                let why = draft_warning(lang, false, &reported);
+                                self.ai.error = Some(
+                                    [Some(tr(lang, "ai_review_lost").to_string()), why]
+                                        .into_iter()
+                                        .flatten()
+                                        .collect::<Vec<_>>()
+                                        .join("\n"),
+                                );
                                 return;
                             }
                         }
@@ -996,5 +1037,55 @@ fn draft_view(ui: &mut egui::Ui, pal: &crate::theme::Palette, text: &str, width:
             ui.add_space(indent);
             ui.add(egui::Label::new(job).wrap());
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::Lang;
+    use notecraft_ai::Prompt;
+
+    const CUT: &str = r#"{"content":[{"type":"text","text":"B"}],"stop_reason":"max_tokens"}"#;
+    fn fine(t: &str) -> String {
+        format!(r#"{{"content":[{{"type":"text","text":"{t}"}}],"stop_reason":"end_turn"}}"#)
+    }
+
+    #[test]
+    fn a_cut_answer_is_shown_with_its_draft_and_never_leaks_into_a_later_request() {
+        // a warning left over from an earlier request (or another use of the AI) is not this answer's
+        let _ = notecraft_ai::parse_claude(CUT);
+        let prompts: Vec<Prompt> = ["a", "b", "c"].iter().map(|u| Prompt::new("s", *u)).collect();
+        let mut done = 0;
+        let (text, warnings) = ask_parts(
+            &prompts,
+            |p| match p.user.as_str() {
+                "b" => notecraft_ai::parse_claude(CUT),
+                u => notecraft_ai::parse_claude(&fine(&u.to_uppercase())),
+            },
+            || done += 1,
+        )
+        .unwrap();
+        // in several parts: every part is kept, and the warning says which part was cut
+        assert_eq!(text, "A\n\nB\n\nC");
+        assert_eq!(done, 3);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("2/3:") && warnings[0].contains("length limit"), "{warnings:?}");
+        // nothing is left for the next reader (the notes of a meeting)
+        assert!(notecraft_ai::take_warnings().is_empty());
+
+        // in one part: no numbering; a finished answer raises nothing
+        let one = [Prompt::new("s", "b")];
+        let (_, w) = ask_parts(&one, |_| notecraft_ai::parse_claude(CUT), || {}).unwrap();
+        assert!(w.len() == 1 && w[0].starts_with("the answer stopped"), "{w:?}");
+        let (_, w) = ask_parts(&one, |_| notecraft_ai::parse_claude(&fine("ok")), || {}).unwrap();
+        assert!(w.is_empty());
+
+        // the draft carries it, so it is shown in the panel and not applied without a look
+        let shown = draft_warning(Lang::Fr, false, &warnings).unwrap();
+        assert!(shown.contains(tr(Lang::Fr, "ai_answer_warning")) && shown.contains("2/3:"), "{shown}");
+        let both = draft_warning(Lang::En, true, &warnings).unwrap();
+        assert!(both.contains(tr(Lang::En, "ai_numbers_differ")) && both.contains("length limit"));
+        assert_eq!(draft_warning(Lang::En, false, &[]), None);
     }
 }
