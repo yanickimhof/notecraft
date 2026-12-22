@@ -259,6 +259,28 @@ fn a_text_cell_of_a_database_has_the_format_bar_and_takes_a_link() {
 }
 
 #[test]
+fn typing_in_a_cell_survives_a_sync_tool_touching_the_file() {
+    let (mut h, _d) = cell_harness(PropKind::Text, Some(notecraft_core::database::PropValue::Text("a".into())));
+    crate::theme::install_fonts(&h.ctx);
+    h.run();
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput).focus();
+    h.run();
+    h.key_press(egui::Key::End);
+    h.run();
+    for (i, c) in ["b", "c", "d"].iter().enumerate() {
+        let file = h.state().0.dbs.values().next().unwrap().rows.values().next().unwrap().path.clone();
+        if let Some(file) = file {
+            let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60 * (i as u64 + 1));
+            std::fs::File::options().write(true).open(file).unwrap().set_modified(later).unwrap();
+        }
+        h.event(egui::Event::Text((*c).into()));
+        h.run();
+    }
+    assert_eq!(text_value(&h.state().0), "abcd");
+    assert!(h.state().0.conflicts.is_empty(), "{:?}", h.state().0.conflicts);
+}
+
+#[test]
 fn a_table_column_moves_when_its_header_is_dragged() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = Workspace::open(dir.path().join("w")).unwrap();

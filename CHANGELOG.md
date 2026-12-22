@@ -2,6 +2,11 @@
 
 Notable changes by version, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A feature that was reworked over several versions is listed in the version where it reached its current form. The GitHub release notes are taken from this file.
 
+## [Unreleased]
+
+### Fixed
+- In a synced folder, a file only touched by the sync tool no longer makes a conflicted copy, and typing in a database is no longer interrupted
+
 ## [0.9.6] - 2026-12-22
 
 **Security fixes for files that come from elsewhere, a choice of app icons**

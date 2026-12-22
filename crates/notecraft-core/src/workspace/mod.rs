@@ -173,10 +173,11 @@ impl Workspace {
         }
         let mut conflicts = Vec::new();
         let t0 = std::time::Instant::now();
-        let pages = load_pages(&root.join(PAGES_DIR), &mut warnings, &mut conflicts);
+        let mut seen = Seen::new();
+        let pages = load_pages(&root.join(PAGES_DIR), &mut warnings, &mut conflicts, &mut seen);
         profile("load pages", t0);
         let t0 = std::time::Instant::now();
-        let mut dbs = load_databases(&root.join(DBS_DIR), &mut warnings, &mut conflicts);
+        let mut dbs = load_databases(&root.join(DBS_DIR), &mut warnings, &mut conflicts, &mut seen);
         crate::formula::recompute(&mut dbs);
         profile("load databases", t0);
         let current =
@@ -213,7 +214,7 @@ impl Workspace {
             index,
             warnings,
             stamps: HashMap::new(),
-            written: HashMap::new(),
+            written: seen,
             index_file,
             conflicts,
             vault_pass: None,
@@ -300,8 +301,9 @@ impl Workspace {
             warnings.push(loading::newer_format_warning(&self.root, format));
         }
         let mut conflicts = Vec::new();
-        let mut pages = load_pages(&self.root.join(PAGES_DIR), &mut warnings, &mut conflicts);
-        let mut dbs = load_databases(&self.root.join(DBS_DIR), &mut warnings, &mut conflicts);
+        let mut seen = Seen::new();
+        let mut pages = load_pages(&self.root.join(PAGES_DIR), &mut warnings, &mut conflicts, &mut seen);
+        let mut dbs = load_databases(&self.root.join(DBS_DIR), &mut warnings, &mut conflicts, &mut seen);
         for (id, p) in pages.iter_mut() {
             if let Some(old) = self.pages.get(id) {
                 blocks::adopt_ids(&old.blocks, &mut p.blocks);
@@ -338,6 +340,7 @@ impl Workspace {
         self.warnings = warnings;
         self.conflicts = conflicts;
         self.stamps = sync::scan_stamps(&self.root);
+        self.written = seen;
         self.reindex()
     }
 

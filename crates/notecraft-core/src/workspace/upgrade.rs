@@ -202,7 +202,8 @@ fn run(root: &Path, data_dir: &Path) -> Result<()> {
         fs::create_dir_all(new.join(d))?;
     }
     let (mut warnings, mut conflicts) = (Vec::new(), Vec::new());
-    let pages: BTreeMap<String, Page> = load_pages(&root.join(PAGES_DIR), &mut warnings, &mut conflicts);
+    let pages: BTreeMap<String, Page> =
+        load_pages(&root.join(PAGES_DIR), &mut warnings, &mut conflicts, &mut Default::default());
     let page_files: BTreeMap<String, String> =
         pages.values().filter_map(|p| Some((rel_string(root, p.path.as_deref()?), p.meta.id.clone()))).collect();
     let mut moves: Vec<(String, String)> = Vec::new();
@@ -259,7 +260,7 @@ fn run(root: &Path, data_dir: &Path) -> Result<()> {
             return Err(Error::Invalid(format!("{from} would not be identical as {to}")));
         }
     }
-    let after = load_pages(&new.join(PAGES_DIR), &mut Vec::new(), &mut Vec::new());
+    let after = load_pages(&new.join(PAGES_DIR), &mut Vec::new(), &mut Vec::new(), &mut Default::default());
     if !after.keys().eq(pages.keys()) {
         return Err(Error::Invalid(format!("{} pages before, {} after", pages.len(), after.len())));
     }

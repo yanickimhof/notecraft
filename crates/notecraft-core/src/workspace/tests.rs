@@ -710,3 +710,64 @@ fn a_page_made_from_a_database_row_lives_under_the_database_and_survives_a_reloa
     let w2 = Workspace::open(dir.path()).unwrap();
     assert_eq!(under(&w2), vec![DocId::Page(page)], "still under the database after a reload");
 }
+
+/// What a sync tool does after a save: the same bytes, another date.
+fn touch_file(file: &std::path::Path) {
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(file).unwrap().set_modified(later).unwrap();
+}
+
+#[test]
+fn a_file_only_touched_by_a_sync_tool_is_not_a_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Workspace::open(dir.path().join("w")).unwrap();
+    let page = w.create_page(None, "Plan").unwrap();
+    let db = w.create_database(None, "Todo").unwrap();
+    let row = w.add_row(&db, None, "Task").unwrap();
+    let files = |w: &Workspace| {
+        [
+            w.pages[&page].path.clone().unwrap(),
+            w.dbs[&db].rows[&row].path.clone().unwrap(),
+            w.dbs[&db].dir.join("schema.json"),
+        ]
+    };
+    let save_all = |w: &mut Workspace| {
+        w.save_page(&page).unwrap();
+        w.save_row(&db, &row).unwrap();
+        w.save_schema(&db).unwrap();
+    };
+    // after our own write
+    files(&w).iter().for_each(|f| touch_file(f));
+    save_all(&mut w);
+    assert!(w.conflicts.is_empty(), "{:?}", w.conflicts);
+    // right after opening, before anything was written
+    let root = w.root.clone();
+    drop(w);
+    let mut w = Workspace::open(&root).unwrap();
+    files(&w).iter().for_each(|f| touch_file(f));
+    save_all(&mut w);
+    assert!(w.conflicts.is_empty(), "{:?}", w.conflicts);
+    // and after a reload
+    w.reload().unwrap();
+    files(&w).iter().for_each(|f| touch_file(f));
+    save_all(&mut w);
+    assert!(w.conflicts.is_empty(), "{:?}", w.conflicts);
+}
+
+#[test]
+fn a_row_changed_elsewhere_still_makes_a_conflict_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Workspace::open(dir.path().join("w")).unwrap();
+    let db = w.create_database(None, "Todo").unwrap();
+    let row = w.add_row(&db, None, "Task").unwrap();
+    let root = w.root.clone();
+    drop(w);
+    let mut w = Workspace::open(&root).unwrap();
+    let file = w.dbs[&db].rows[&row].path.clone().unwrap();
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str("\nwritten elsewhere\n");
+    std::fs::write(&file, text).unwrap();
+    w.save_row(&db, &row).unwrap();
+    assert_eq!(w.conflicts.len(), 1);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("written elsewhere"), "nothing is overwritten");
+}

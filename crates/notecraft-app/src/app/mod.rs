@@ -249,6 +249,8 @@ pub struct NcApp {
     pub toast: Option<(String, Instant)>,
     /// A page the current toast offers to open.
     pub toast_open: Option<DocId>,
+    /// Conflicts already known, to announce the new ones: database cells save without going through `flush_save`.
+    pub conflicts_seen: usize,
     pub settings_open: bool,
     /// The settings window was closed since it was last drawn, and the tab it showed: a reopened window or a
     /// new tab starts at the top.
@@ -376,6 +378,7 @@ impl NcApp {
             focus_title: false,
             toast: None,
             toast_open: None,
+            conflicts_seen: 0,
             settings_open: false,
             settings_fresh: true,
             settings_seen_tab: 0,
@@ -550,6 +553,7 @@ impl NcApp {
                     let msg = format!("{} {}", self.t("vault_recovered"), aside.display());
                     self.notify(msg);
                 }
+                self.conflicts_seen = ws.conflicts.len();
                 self.ws = Some(ws);
                 self.migrate_group_title();
                 self.back.clear();
@@ -690,6 +694,14 @@ impl NcApp {
             }
             self.dirty = Some((t, Instant::now()));
         }
+    }
+
+    fn announce_conflicts(&mut self) {
+        let Some(n) = self.ws.as_ref().map(|ws| ws.conflicts.len()) else { return };
+        if n > self.conflicts_seen {
+            self.notify(tr(self.prefs.lang, "conflict_created"));
+        }
+        self.conflicts_seen = n;
     }
 
     pub fn flush_save(&mut self) {
@@ -1163,6 +1175,7 @@ impl eframe::App for NcApp {
         self.diagnostic_ui(&ctx);
         self.enroll_ui(&ctx);
         self.vault_ui(&ctx);
+        self.announce_conflicts();
         self.toast_ui(&ctx);
 
         // debounced saving

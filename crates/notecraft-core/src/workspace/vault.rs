@@ -1007,8 +1007,7 @@ impl Workspace {
     pub fn real_external_changes(&mut self) -> Vec<PathBuf> {
         let mut real = Vec::new();
         for path in self.external_changes() {
-            let untouched =
-                fs::read_to_string(&path).is_ok_and(|t| self.written.get(&path) == Some(&text_fingerprint(&t)));
+            let untouched = self.holds_known_text(&path);
             let same = untouched || path.exists() && self.doc_for_path(&path).is_some_and(|doc| {
                 let mine = match &doc {
                     DocId::Page(id) => self.pages.get(id).filter(|p| !p.meta.encrypted).map(|p| p.render()),
@@ -1149,6 +1148,11 @@ impl Workspace {
         self.synced_folder().is_some() && sync::has_git(&self.root)
     }
 
+    /// Whether the file still holds the text last read or written here.
+    pub(crate) fn holds_known_text(&self, path: &Path) -> bool {
+        fs::read_to_string(path).is_ok_and(|t| self.written.get(path) == Some(&text_fingerprint(&t)))
+    }
+
     pub(crate) fn remember_stamp(&mut self, path: &Path) {
         if let Some(s) = FileStamp::of(path) {
             self.stamps.insert(path.to_path_buf(), s);
@@ -1261,7 +1265,7 @@ impl Workspace {
 }
 
 /// A short fingerprint of a file's text, to tell a rewrite from a mere touch.
-fn text_fingerprint(text: &str) -> u64 {
+pub(super) fn text_fingerprint(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut h);

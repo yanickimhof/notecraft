@@ -191,12 +191,14 @@ impl Workspace {
     }
 
     /// The file we are about to replace changed since we last read or wrote it?
-    /// Returns that file. A file deleted elsewhere is simply written again.
+    /// Returns that file. A file deleted elsewhere is simply written again, and a
+    /// file only touched (a sync tool moves the date, the text is the same) is not a change.
     pub(crate) fn changed_underneath(&self, file: Option<&Path>) -> Option<PathBuf> {
         let f = file?;
         let now = FileStamp::of(f)?;
         match self.recorded_stamp(f) {
             Some(known) if known == now => None,
+            _ if self.holds_known_text(f) => None,
             _ => Some(f.to_path_buf()),
         }
     }

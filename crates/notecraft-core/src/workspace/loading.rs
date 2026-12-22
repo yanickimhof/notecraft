@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Fingerprint of the text of each file read while loading.
+pub(super) type Seen = HashMap<PathBuf, u64>;
+
 pub(super) fn mentions_of(blocks: &[Block]) -> Vec<String> {
     let mut v = Vec::new();
     for b in blocks {
@@ -159,6 +162,7 @@ pub(super) fn load_pages(
     dir: &Path,
     warnings: &mut Vec<String>,
     conflicts: &mut Vec<Conflict>,
+    seen: &mut Seen,
 ) -> BTreeMap<String, Page> {
     if is_link(dir) {
         warnings.push(format!("{}: a symbolic link, not read", dir.display()));
@@ -168,16 +172,19 @@ pub(super) fn load_pages(
     let parsed = par_map(&files, |path| {
         let mut notes = Vec::new();
         let mut foreign = false;
+        let mut print = None;
         let page = fs::read_to_string(path).map_err(Error::from).and_then(|t| {
+            print = Some(super::vault::text_fingerprint(&t));
             note_newer_format(&t, path, &mut notes);
             foreign = !crate::frontmatter::split(&t).0.is_some_and(|y| y.lines().any(|l| l.starts_with("id:")));
             Page::parse(&t, &stem(path))
         });
-        (page.map(|p| (p, foreign)), notes)
+        (page.map(|p| (p, foreign)), notes, print)
     });
     let mut found = Vec::with_capacity(files.len());
-    for (path, (page, notes)) in files.into_iter().zip(parsed) {
+    for (path, (page, notes, print)) in files.into_iter().zip(parsed) {
         warnings.extend(notes);
+        seen.extend(print.map(|f| (path.clone(), f)));
         match page {
             Ok(p) => found.push((path, p)),
             Err(e) => warnings.push(format!("{}: {e}", path.display())),
@@ -216,6 +223,7 @@ pub(super) fn load_rows(
     db: &str,
     warnings: &mut Vec<String>,
     conflicts: &mut Vec<Conflict>,
+    seen: &mut Seen,
 ) -> BTreeMap<String, Row> {
     if is_link(dir) {
         warnings.push(format!("{}: a symbolic link, not read", dir.display()));
@@ -224,15 +232,18 @@ pub(super) fn load_rows(
     let files = md_files(dir);
     let parsed = par_map(&files, |path| {
         let mut notes = Vec::new();
+        let mut print = None;
         let row = fs::read_to_string(path).map_err(Error::from).and_then(|t| {
+            print = Some(super::vault::text_fingerprint(&t));
             note_newer_format(&t, path, &mut notes);
             Row::parse(&t)
         });
-        (row, notes)
+        (row, notes, print)
     });
     let mut found = Vec::with_capacity(files.len());
-    for (path, (row, notes)) in files.into_iter().zip(parsed) {
+    for (path, (row, notes, print)) in files.into_iter().zip(parsed) {
         warnings.extend(notes);
+        seen.extend(print.map(|f| (path.clone(), f)));
         match row {
             Ok(mut r) => {
                 if r.meta.title.is_empty() && r.meta.created.is_empty() {
@@ -264,6 +275,7 @@ pub(super) fn load_databases(
     dir: &Path,
     warnings: &mut Vec<String>,
     conflicts: &mut Vec<Conflict>,
+    seen: &mut Seen,
 ) -> BTreeMap<String, Database> {
     let mut dbs = BTreeMap::new();
     if is_link(dir) {
@@ -287,10 +299,10 @@ pub(super) fn load_databases(
             warnings.push(format!("{}: holds a symbolic link, skipped", d.display()));
             continue;
         }
-        let schema: Schema = match fs::read_to_string(&schema_path)
-            .map_err(Error::from)
-            .and_then(|t| serde_json::from_str(&t).map_err(Error::from))
-        {
+        let schema: Schema = match fs::read_to_string(&schema_path).map_err(Error::from).and_then(|t| {
+            seen.insert(schema_path.clone(), super::vault::text_fingerprint(&t));
+            serde_json::from_str(&t).map_err(Error::from)
+        }) {
             Ok(s) => s,
             Err(e) => {
                 warnings.push(format!("{}: {e}", schema_path.display()));
@@ -312,9 +324,9 @@ pub(super) fn load_databases(
                 copy: other,
             });
         }
-        let rows = load_rows(&d.join("rows"), &schema.id, warnings, conflicts);
+        let rows = load_rows(&d.join("rows"), &schema.id, warnings, conflicts, seen);
         let mut tpl_conflicts = Vec::new();
-        let templates = load_rows(&d.join("templates"), &schema.id, warnings, &mut tpl_conflicts);
+        let templates = load_rows(&d.join("templates"), &schema.id, warnings, &mut tpl_conflicts, seen);
         dbs.insert(schema.id.clone(), Database { schema, rows, templates, dir: d });
     }
     dbs
