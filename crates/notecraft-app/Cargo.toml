@@ -39,6 +39,10 @@ memmap2 = "0.9"
 winit = { version = "0.30", default-features = false }
 tray-icon = { version = "0.21", default-features = false }
 objc2-foundation = { version = "0.2", features = ["NSProcessInfo", "NSString"] }
+# the icon picked in the settings, set on the running application
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics"] }
+objc2-foundation-app = { package = "objc2-foundation", version = "0.3", default-features = false, features = ["std", "NSGeometry", "objc2-core-foundation"] }
 
 [target.'cfg(windows)'.dependencies]
 sys-locale = "0.3"

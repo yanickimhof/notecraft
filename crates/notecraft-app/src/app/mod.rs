@@ -58,6 +58,8 @@ mod tab_key_tests;
 #[serde(default)]
 pub struct Prefs {
     pub theme: ThemeChoice,
+    /// The icon in the Dock and in Cmd+Tab (macOS).
+    pub icon: crate::app_icon::IconStyle,
     pub lang: Lang,
     pub last_workspace: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
@@ -123,6 +125,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Prefs {
             theme: ThemeChoice::System,
+            icon: Default::default(),
             lang: system_lang(),
             last_workspace: None,
             recent: Vec::new(),
@@ -238,6 +241,8 @@ pub struct NcApp {
     pub quick_note: Option<(String, bool)>,
     /// Menu bar icon (macOS); `None` elsewhere and in screenshot mode.
     tray: Option<crate::tray::Tray>,
+    /// The icon currently set on the application, with the month it was drawn for.
+    icon_shown: Option<(crate::app_icon::IconStyle, i8)>,
     pub dirty: Option<(Target, Instant)>,
     pub title_before: Option<(Target, String)>,
     pub focus_title: bool,
@@ -365,6 +370,7 @@ impl NcApp {
             finder: None,
             quick_note: None,
             tray,
+            icon_shown: None,
             dirty: None,
             title_before: None,
             focus_title: false,
@@ -993,6 +999,15 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
 
 impl NcApp {
     /// Handle a pick in the menu bar menu.
+    /// Puts the picked icon on the application: at start, on a new choice, and when the month turns.
+    fn sync_app_icon(&mut self) {
+        let wanted = (self.prefs.icon, crate::app_icon::current_month());
+        if self.shot.is_none() && self.icon_shown != Some(wanted) {
+            crate::app_icon::apply(wanted.0, wanted.1);
+            self.icon_shown = Some(wanted);
+        }
+    }
+
     fn poll_tray(&mut self, ctx: &egui::Context) {
         use crate::tray::TrayAction;
         let Some(action) = self.tray.as_ref().and_then(|t| t.poll()) else { return };
@@ -1063,6 +1078,7 @@ impl eframe::App for NcApp {
             self.global_keys(&ctx);
         }
         self.poll_tray(&ctx);
+        self.sync_app_icon();
         self.poll_disk(&ctx);
         self.poll_ai(&ctx);
         self.poll_meeting(&ctx);

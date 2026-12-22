@@ -6,6 +6,7 @@ mod ai;
 mod meeting;
 use crate::ai_panel::EngineChoice;
 use crate::app::{reveal, NcApp, SHORTCUTS};
+use crate::app_icon::IconStyle;
 use crate::i18n::{tr, Lang};
 use crate::mcp_setup::{self, DesktopState};
 use crate::theme::ThemeChoice;
@@ -46,6 +47,35 @@ fn page_title(ui: &mut Ui, pal: &crate::theme::Palette, _title: &str, subtitle: 
 }
 
 /// A path with the home folder shortened to `~`.
+/// The five icons side by side; the chosen one wears a ring.
+fn icon_row(ui: &mut Ui, pal: &crate::theme::Palette, lang: Lang, value: &mut IconStyle) {
+    let month = crate::app_icon::current_month();
+    ui.spacing_mut().item_spacing.x = 4.0;
+    // the row is laid out from the right
+    for style in IconStyle::ALL.into_iter().rev() {
+        let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(32.0), egui::Sense::click());
+        let id = Id::unique(("app-icon", style.key(), month));
+        let texture = ui.data(|d| d.get_temp::<egui::TextureHandle>(id)).or_else(|| {
+            let image = crate::app_icon::thumbnail(style, month, 64)?;
+            let texture = ui.ctx().load_texture(style.key(), image, egui::TextureOptions::LINEAR);
+            ui.data_mut(|d| d.insert_temp(id, texture.clone()));
+            Some(texture)
+        });
+        if *value == style || r.hovered() {
+            let color = if *value == style { pal.text } else { pal.text_faint };
+            ui.painter().rect_stroke(rect, 9.0, egui::Stroke::new(1.5, color), egui::StrokeKind::Inside);
+        }
+        if let Some(texture) = texture {
+            egui::Image::new(&texture).paint_at(ui, rect.shrink(3.0));
+        }
+        let name = tr(lang, style.key());
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, *value == style, name));
+        if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(name).clicked() {
+            *value = style;
+        }
+    }
+}
+
 fn tilde(path: &Path) -> String {
     let s = path.display().to_string();
     match std::env::home_dir().map(|h| h.display().to_string()) {
@@ -229,6 +259,11 @@ impl NcApp {
             ];
             cycle(ui, &pal, &mut self.prefs.theme, &opts, false);
         });
+        if cfg!(target_os = "macos") {
+            srow(ui, &pal, tr(lang, "app_icon"), tr(lang, "app_icon_sub"), None, |ui| {
+                icon_row(ui, &pal, lang, &mut self.prefs.icon);
+            });
+        }
         srow(ui, &pal, tr(lang, "text_size"), "", None, |ui| {
             let opts = [
                 (85u32, Glyph::Letter(9.0), "85 %".to_string()),

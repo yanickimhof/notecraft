@@ -4,7 +4,13 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ## [0.9.6] - 2026-12-22
 
-**Security fixes for files that come from elsewhere**
+**Security fixes for files that come from elsewhere, a choice of app icons**
+
+### Added
+- Settings, App icon (macOS): Standard, Minimal, Nordic, Paper or Seasonal for the Dock and Cmd+Tab
+
+### Changed
+- The app icon follows Apple's icon grid, so it is no longer larger than its neighbours
 
 ### Security
 - Every path read from a file (an imported export, a page of the synced folder, a backup) stays inside its folder: absolute paths, `..` and symbolic links are refused. Imports, exports, e-mail, publishing, backups and the MCP server all use the same check

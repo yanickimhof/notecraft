@@ -5,10 +5,16 @@
 
 use std::path::PathBuf;
 
-fn render(tree: &resvg::usvg::Tree, size: u32) -> Vec<u8> {
+/// Apple's icon grid: the rounded square covers 824 of 1024 px, the rest stays transparent.
+/// An icon drawn edge to edge looks larger than its neighbours in the Dock and in Cmd+Tab.
+const MAC_BODY: f32 = 824.0 / 1024.0;
+
+fn render(tree: &resvg::usvg::Tree, size: u32, body: f32) -> Vec<u8> {
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size).expect("pixmap");
-    let s = size as f32 / tree.size().width();
-    resvg::render(tree, resvg::tiny_skia::Transform::from_scale(s, s), &mut pixmap.as_mut());
+    let s = body * size as f32 / tree.size().width();
+    let margin = (1.0 - body) * size as f32 / 2.0;
+    let place = resvg::tiny_skia::Transform::from_row(s, 0.0, 0.0, s, margin, margin);
+    resvg::render(tree, place, &mut pixmap.as_mut());
     pixmap.encode_png().expect("png")
 }
 
@@ -48,10 +54,13 @@ fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let data = std::fs::read(&svg_path).expect("assets/icon.svg is missing");
     let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default()).expect("valid svg");
-    std::fs::write(out.join("icon-256.png"), render(&tree, 256)).unwrap();
+    // the window icon is what macOS shows in the Dock while the app runs; other systems use the full square
+    let macos = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos");
+    let window_body = if macos { MAC_BODY } else { 1.0 };
+    std::fs::write(out.join("icon-256.png"), render(&tree, 256, window_body)).unwrap();
     let mut family = icns::IconFamily::new();
     for size in [16u32, 32, 64, 128, 256, 512, 1024] {
-        let png = render(&tree, size);
+        let png = render(&tree, size, MAC_BODY);
         let image = icns::Image::read_png(std::io::Cursor::new(png)).expect("decode png");
         family.add_icon(&image).expect("add icon");
     }

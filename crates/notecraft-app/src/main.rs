@@ -11,6 +11,7 @@
 mod ai_panel;
 mod ai_review;
 mod app;
+mod app_icon;
 mod backups;
 mod dbview;
 mod demo;
@@ -107,7 +108,10 @@ fn main() -> eframe::Result {
         .with_fullsize_content_view(true)
         .with_title_shown(false)
         .with_titlebar_shown(false);
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(ICON_PNG) {
+    // on macOS the app sets the icon picked in the settings itself; an empty one keeps eframe out of the way
+    if cfg!(target_os = "macos") {
+        viewport = viewport.with_icon(std::sync::Arc::new(egui::IconData::default()));
+    } else if let Ok(icon) = eframe::icon_data::from_png_bytes(ICON_PNG) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
     if screenshot {
