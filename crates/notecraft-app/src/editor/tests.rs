@@ -473,6 +473,12 @@ fn simple_table_keeps_typed_spaces_and_arrows_move_between_cells() {
 /// Draws `n` sections (heading, formatted paragraph, list, to-do, small table) for a few frames and returns
 /// the average time of a frame in milliseconds, after the first one (which builds the caches).
 fn average_frame_ms(sections: usize, frames: usize) -> (usize, f64, f64) {
+    let (n, first, avg, _) = frame_times(sections, frames);
+    (n, first, avg)
+}
+
+/// [`average_frame_ms`] with the fastest frame after the first one as well: (blocks, first, average, fastest).
+fn frame_times(sections: usize, frames: usize) -> (usize, f64, f64, f64) {
     let mut md = String::new();
     for i in 0..sections {
         md.push_str(&format!(
@@ -518,16 +524,88 @@ fn average_frame_ms(sections: usize, frames: usize) -> (usize, f64, f64) {
     }
     let first = times[0];
     let rest = &times[1..];
-    (count, first, rest.iter().sum::<f64>() / rest.len() as f64)
+    (count, first, rest.iter().sum::<f64>() / rest.len() as f64, rest.iter().copied().fold(f64::MAX, f64::min))
+}
+
+/// The fastest frame (after the first) of egui alone drawing `lines` plain lines in the same window: the
+/// yardstick of this machine, in this build, at this moment.
+fn plain_frame_ms(lines: usize, frames: usize) -> f64 {
+    let ctx = egui::Context::default();
+    let mut best = f64::MAX;
+    for f in 0..frames {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(900.0, 1000.0))),
+            events: vec![egui::Event::PointerMoved(egui::pos2(300.0, 100.0 + 40.0 * f as f32))],
+            ..Default::default()
+        };
+        let t = std::time::Instant::now();
+        let mut full = ctx.run_ui(raw, |root_ui| {
+            egui::ScrollArea::vertical().show(root_ui, |ui| {
+                for i in 0..lines {
+                    ui.label(format!("Some bold, italic and code text with a link and colour number {i}."));
+                }
+            });
+        });
+        full.textures_delta.clear();
+        if f > 0 {
+            best = best.min(t.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    best
+}
+
+/// How much slower than plain egui lines the editor may be, and how much faster than the page its frame
+/// time may grow. Measured on a Mac in a debug build: about 9 times plain lines, and linear (growth near 1).
+const MAX_VS_PLAIN: f64 = 30.0;
+const MAX_GROWTH: f64 = 2.5;
+
+/// Whether a big page (`n` blocks, `big` ms) and a small one (`m` blocks, `small` ms) stay within budget,
+/// next to `plain` ms for egui drawing `n` plain lines.
+fn frame_budget(n: usize, big: f64, m: usize, small: f64, plain: f64) -> Result<(), String> {
+    let vs_plain = big / plain.max(0.05);
+    let growth = (big / small.max(0.05)) / (n as f64 / m as f64);
+    if vs_plain > MAX_VS_PLAIN {
+        Err(format!("{n} blocks took {big:.1} ms per frame, {vs_plain:.0} times egui drawing as many plain lines ({plain:.1} ms; at most {MAX_VS_PLAIN})"))
+    } else if growth > MAX_GROWTH {
+        Err(format!("the frame time grows faster than the page: {m} blocks {small:.1} ms, {n} blocks {big:.1} ms ({growth:.1} times linear; at most {MAX_GROWTH})"))
+    } else {
+        Ok(())
+    }
 }
 
 /// A long page must stay usable: the frame time may grow with the page, but not run away.
+///
+/// Timed against the machine itself, not against a clock: a fixed limit (400 ms) failed on the macOS
+/// runner of a release tag, many times slower than a desk Mac, while Linux on main passed. The editor is
+/// compared with egui drawing as many plain lines, and a big page with a small one, all measured side by
+/// side; the fastest frame of each is kept (a busy machine only ever makes a frame slower), and a run
+/// that misses the budget is measured again before the test fails.
 #[test]
 fn a_page_of_a_thousand_blocks_draws_in_reasonable_time() {
-    let (n, first, avg) = average_frame_ms(200, 6);
-    eprintln!("{n} blocks: first frame {first:.1} ms, then {avg:.1} ms on average");
-    // generous: this runs in a debug build, on any machine
-    assert!(avg < 400.0, "{n} blocks took {avg:.1} ms per frame");
+    let mut miss = String::new();
+    for _ in 0..3 {
+        let (n, first, avg, big) = frame_times(200, 6);
+        let (m, _, _, small) = frame_times(25, 6);
+        let plain = plain_frame_ms(n, 6);
+        eprintln!("{n} blocks: first frame {first:.1} ms, then {avg:.1} ms on average, {big:.1} ms at best; {m} blocks {small:.1} ms; {n} plain lines {plain:.1} ms");
+        match frame_budget(n, big, m, small, plain) {
+            Ok(()) => return,
+            Err(e) => miss = e,
+        }
+    }
+    panic!("{miss}");
+}
+
+/// The budget lets a slow machine through but not a slower editor.
+#[test]
+fn the_frame_budget_tells_a_slow_machine_from_a_regression() {
+    // as measured here, then on a machine ten times slower: both fine
+    assert!(frame_budget(1200, 44.0, 150, 6.7, 5.2).is_ok());
+    assert!(frame_budget(1200, 440.0, 150, 67.0, 52.0).is_ok());
+    // every block four times dearer: caught, however fast the machine
+    assert!(frame_budget(1200, 176.0, 150, 26.8, 5.2).unwrap_err().contains("plain lines"));
+    // a cost that grows with the square of the page: caught, even when each frame still looks fast
+    assert!(frame_budget(1200, 44.0 * 8.0, 150, 6.7, 52.0).unwrap_err().contains("faster than the page"));
 }
 
 /// Run with `cargo test --release -p notecraft-app big_pages -- --ignored --nocapture` to see the curve.
