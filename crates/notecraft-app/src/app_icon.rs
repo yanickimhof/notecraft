@@ -79,6 +79,13 @@ pub fn apply(style: IconStyle, month: i8) {
 
     const PX: u32 = 512;
     let Some(main_thread) = MainThreadMarker::new() else { return };
+    // Standard is the icon of the bundle: handed back to macOS, it gets the same finish (tint, edge) as
+    // the other icons, which an image set by the app does not
+    if style == IconStyle::Standard {
+        // SAFETY: a plain AppKit setter on the main thread; `None` restores the bundle icon.
+        unsafe { NSApplication::sharedApplication(main_thread).setApplicationIconImage(None) };
+        return;
+    }
     let Some(pixmap) = render(style.svg(month), PX, MAC_BODY) else { return };
     let side = PX as isize;
     // SAFETY: AppKit allocates the pixel buffer (null planes): PX rows of PX premultiplied RGBA pixels,
