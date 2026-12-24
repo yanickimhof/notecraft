@@ -80,7 +80,7 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 - **⌘J**: summarise, continue, improve, translate, proofread, or ask a question about the page.
 - Changes are applied at once and **⌘Z undoes them**. Answers to questions stay in the panel. If figures or dates differ from the original, you check a draft first.
 - Transcripts, databases, images and code are never sent to be rewritten.
-- **Claude Desktop and Claude Code** can work on your notes through MCP (Settings, MCP server): read only, read and write, or with deletion, optionally limited to one page tree.
+- **Claude Desktop and Claude Code** can work on your notes through MCP (Settings, MCP server): read only, read and write, or with deletion, optionally limited to one page tree. They can also search pages by their tags and, with write access, set them.
 
 ## Meeting notes
 
