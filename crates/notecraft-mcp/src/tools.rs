@@ -14,6 +14,7 @@ mod defs;
 mod files;
 mod helpers;
 mod pages;
+mod tags;
 
 pub use defs::definitions;
 pub(crate) use helpers::find_any;
@@ -62,6 +63,7 @@ pub const WRITE_TOOLS: &[&str] = &[
     "duplicate_page",
     "set_icon",
     "set_cover",
+    "set_tags",
     "set_favorite",
     "set_reminder",
     "trash_page",
@@ -121,6 +123,9 @@ fn call_inner(ws: &mut Workspace, name: &str, args: &Value, policy: &Policy, sco
         "set_icon" => pages::set_icon(ws, args, policy, scope),
         "set_cover" => pages::set_cover(ws, args, policy, scope),
         "set_favorite" => pages::set_favorite(ws, args, policy, scope),
+        "list_tags" => tags::list_tags(ws, args, policy, scope),
+        "find_by_tags" => tags::find_by_tags(ws, args, policy, scope),
+        "set_tags" => tags::set_tags(ws, args, policy, scope),
         "list_reminders" => pages::list_reminders(ws, args, policy, scope),
         "set_reminder" => pages::set_reminder(ws, args, policy, scope),
         "trash_page" => pages::trash_page(ws, args, policy, scope),

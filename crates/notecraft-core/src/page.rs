@@ -107,7 +107,9 @@ impl Page {
         if meta.id.is_empty() {
             meta.id = crate::ids::new_id();
         }
-        if meta.title.is_empty() {
+        // an empty title written by us stays empty; only a file that names none takes its file name
+        let named = yaml.is_some_and(|y| y.lines().any(|l| l.starts_with("title:")));
+        if meta.title.is_empty() && !named {
             meta.title = fallback_title.to_string();
         }
         if meta.created.is_empty() {

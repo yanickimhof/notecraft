@@ -4,14 +4,12 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
-### Fixed
-- In a synced folder, a file only touched by the sync tool no longer makes a conflicted copy, and typing in a database is no longer interrupted
-
 ## [0.9.6] - 2026-12-22
 
 **Security fixes for files that come from elsewhere, a choice of app icons**
 
 ### Added
+- MCP server: assistants can read, search and set the tags of pages
 - Settings, App icon (macOS): Standard, Minimal, Nordic, Paper or Seasonal for the Dock and Cmd+Tab
 
 ### Changed
@@ -27,6 +25,8 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - Zip imports have one size budget shared with the zips they contain and a maximum compression ratio; a picture shown many times in a Word file is stored once
 
 ### Fixed
+- A page left without a title no longer turns into "Untitled" after a restart
+- In a synced folder, a file only touched by the sync tool no longer makes a conflicted copy, and typing in a database is no longer interrupted
 - An answer from Claude cut by its length limit is reported, in meeting notes and in the AI panel, and Claude has more room to answer
 
 ## [0.9.5] - 2026-12-19

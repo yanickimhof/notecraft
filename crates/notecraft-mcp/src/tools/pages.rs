@@ -56,6 +56,12 @@ pub(super) fn get_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _scop
     if ws.is_trashed(&doc) {
         out.push_str("in trash: true\n");
     }
+    if let DocId::Page(id) = &doc {
+        let tags = &ws.pages[id].meta.tags;
+        if !tags.is_empty() {
+            out.push_str(&format!("tags: {}\n", tags.join(", ")));
+        }
+    }
     if let DocId::Row(db, rid) = &doc {
         let d = &ws.dbs[db];
         let r = &d.rows[rid];

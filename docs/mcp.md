@@ -10,7 +10,7 @@ notecraft-mcp --workspace <folder> [--read-only] [--allow-delete] [--scope <page
 
 The workspace can also be given with the `NOTECRAFT_WORKSPACE` environment variable. The permission flags are described below. The app copies a ready-made `claude mcp add` command from Settings.
 
-## Tools (47)
+## Tools (50)
 
 | Tool | Description |
 |---|---|
@@ -36,6 +36,9 @@ The workspace can also be given with the `NOTECRAFT_WORKSPACE` environment varia
 | `set_cover` | Set a cover: gradient:0 … gradient:7, the path of an existing image under assets/, or empty to remove. |
 | `set_favorite` | Add a page or database to the favourites, or remove it. |
 | `lock_page` | Lock a page or database read-only (inherited by its children). Only a person can unlock it, from the app. |
+| `list_tags` | Every page tag in use with its number of pages, the most used first. |
+| `find_by_tags` | Pages carrying all of the given tags. |
+| `set_tags` | Add and remove tags of a page, or replace them all. A snapshot is taken first. Rows use their database properties instead. |
 | `list_reminders` | Pages that have a reminder, soonest first (page, id, local date and time). |
 | `set_reminder` | Set or clear the reminder of a page (`YYYY-MM-DD HH:MM`; a bare date means 09:00; empty clears). The app shows a notification when it is due. |
 | `trash_page` | Move a page, row or database (with what is inside) to the trash. Restorable. |
@@ -64,7 +67,7 @@ The workspace can also be given with the `NOTECRAFT_WORKSPACE` environment varia
 
 ## What an assistant can and cannot do
 
-Can do, through the tools above: read, search and organise pages and databases; write page bodies, change single blocks and database rows; create views and row templates; create databases with every property type, including formulas, rollups and relations; query rows with filters, sorts, groups and saved views; use row templates; add attachments; import from other apps; export; set reminders and the favourite, icon and cover of a page; lock a page.
+Can do, through the tools above: read, search and organise pages and databases; read, search and set page tags; write page bodies, change single blocks and database rows; create views and row templates; create databases with every property type, including formulas, rollups and relations; query rows with filters, sorts, groups and saved views; use row templates; add attachments; import from other apps; export; set reminders and the favourite, icon and cover of a page; lock a page.
 
 Cannot do (yet):
 
