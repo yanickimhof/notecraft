@@ -127,7 +127,7 @@ pub(crate) fn pitch(frame: &[f32]) -> Option<f32> {
             best = (r, lag);
         }
     }
-    (best.0 > 0.5).then(|| SAMPLE_RATE as f32 / best.1 as f32)
+    (best.0 > 0.5).then_some(SAMPLE_RATE as f32 / best.1 as f32)
 }
 
 /// The print of a stretch of speech (16 kHz mono); `None` when there is too little voiced sound.
