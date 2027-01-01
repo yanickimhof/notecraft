@@ -404,7 +404,8 @@ impl NcApp {
             ai: crate::ai_panel::AiState::default(),
             publish_cfg: Default::default(),
             export_subpages: None,
-            pubs: crate::publish::Store::load(),
+            // never in screenshot mode: the list holds the names of real published files
+            pubs: if args.screenshot.is_some() { Default::default() } else { crate::publish::Store::load() },
             publishing: None,
             pub_pending: None,
             update_rx: None,
