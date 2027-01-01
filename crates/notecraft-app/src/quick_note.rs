@@ -129,7 +129,7 @@ impl NcApp {
             self.notify(format!("{} {title}", tr(lang, "qn_locked")));
             return;
         }
-        let stamp = jiff::Zoned::now().strftime("%Y-%m-%d %H:%M").to_string();
+        let stamp = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M").to_string();
         if let Some(p) = ws.pages.get_mut(&id) {
             p.blocks.retain(|b| !(b.kind == BlockKind::Paragraph && b.text.is_empty()));
             p.blocks.extend(note_blocks(&stamp, text));

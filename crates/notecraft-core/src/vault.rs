@@ -10,7 +10,7 @@
 use crate::{Error, Result};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use chacha20poly1305::ChaCha20Poly1305;
 use zeroize::Zeroize;
 
 pub const BEGIN: &str = "-----BEGIN NOTECRAFT ENCRYPTED PAGE-----";
@@ -71,8 +71,8 @@ impl VaultKey {
     /// Encrypt `plain` into the armored text stored in the page file.
     pub fn seal(&self, plain: &str) -> Result<String> {
         let nonce = random::<NONCE_LEN>()?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key));
-        let ct = cipher.encrypt(Nonce::from_slice(&nonce), plain.as_bytes()).map_err(|_| bad())?;
+        let cipher = ChaCha20Poly1305::new((&self.key).into());
+        let ct = cipher.encrypt((&nonce).into(), plain.as_bytes()).map_err(|_| bad())?;
         let mut raw = Vec::with_capacity(SALT_LEN + NONCE_LEN + ct.len());
         raw.extend_from_slice(&self.salt);
         raw.extend_from_slice(&nonce);
@@ -102,8 +102,8 @@ impl VaultKey {
         plain.extend_from_slice(name.as_bytes());
         plain.extend_from_slice(bytes);
         let nonce = random::<NONCE_LEN>()?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key));
-        let ct = cipher.encrypt(Nonce::from_slice(&nonce), plain.as_slice()).map_err(|_| bad());
+        let cipher = ChaCha20Poly1305::new((&self.key).into());
+        let ct = cipher.encrypt((&nonce).into(), plain.as_slice()).map_err(|_| bad());
         plain.zeroize();
         let header = format!("argon2id m={} t={} p={}\n", self.cost.0, self.cost.1, self.cost.2);
         let mut out = FILE_MAGIC.to_vec();
@@ -122,8 +122,8 @@ impl VaultKey {
     /// Decrypt an attachment sealed with this key: `(original name, content)`.
     pub fn open_file(&self, data: &[u8]) -> Result<(String, Vec<u8>)> {
         let f = parse_file(data)?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&self.key));
-        let mut plain = cipher.decrypt(Nonce::from_slice(f.nonce), f.sealed).map_err(|_| bad())?;
+        let cipher = ChaCha20Poly1305::new((&self.key).into());
+        let mut plain = cipher.decrypt(f.nonce.try_into().map_err(|_| bad())?, f.sealed).map_err(|_| bad())?;
         if plain.len() < 2 {
             return Err(bad());
         }
@@ -260,8 +260,9 @@ fn parse(armored: &str) -> Result<Parsed> {
 
 fn decrypt(key: &VaultKey, raw: &[u8]) -> Result<String> {
     let nonce = &raw[SALT_LEN..SALT_LEN + NONCE_LEN];
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(&key.key));
-    let plain = cipher.decrypt(Nonce::from_slice(nonce), &raw[SALT_LEN + NONCE_LEN..]).map_err(|_| bad())?;
+    let cipher = ChaCha20Poly1305::new((&key.key).into());
+    let plain =
+        cipher.decrypt(nonce.try_into().map_err(|_| bad())?, &raw[SALT_LEN + NONCE_LEN..]).map_err(|_| bad())?;
     String::from_utf8(plain).map_err(|_| bad())
 }
 

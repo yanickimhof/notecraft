@@ -37,7 +37,7 @@ pub fn texture(ctx: &egui::Context, code: &str) -> Option<TextureHandle> {
         return Some(t);
     }
     let svg = FLAGS.iter().find(|f| f.0 == code)?.3;
-    let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default(), &Default::default()).ok()?;
     let (w, h) = (128u32, 96u32);
     let mut pix = resvg::tiny_skia::Pixmap::new(w, h)?;
     let size = tree.size();

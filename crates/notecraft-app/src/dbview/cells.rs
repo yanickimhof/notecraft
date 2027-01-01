@@ -117,7 +117,7 @@ pub(super) fn show_value_readonly(ui: &mut Ui, ws: &Workspace, db: &str, rid: &s
 
 pub(super) fn short_date(s: &str) -> String {
     s.parse::<jiff::Timestamp>()
-        .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string())
+        .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_else(|_| s.to_string())
 }
 
@@ -234,7 +234,7 @@ pub fn cell_editor(
                         .add(egui::Button::new(RichText::new(tr(lang, "pick_date")).size(13.0).color(pal.text_faint)))
                         .clicked()
                     {
-                        let today = jiff::Zoned::now().date();
+                        let today = jiff::ZonedDateTime::now().date();
                         set_row_value(ws, db, rid, p, PropValue::Date(today.to_string()), actions);
                     }
                 }

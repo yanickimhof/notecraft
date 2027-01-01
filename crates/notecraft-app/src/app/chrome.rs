@@ -829,7 +829,7 @@ impl NcApp {
             let path = shot.path.clone();
             let ctx2 = ctx.clone();
             ctx.request_screenshot(move |img: Arc<egui::ColorImage>| {
-                let [w, h] = img.size;
+                let [w, h] = img.resolution();
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }

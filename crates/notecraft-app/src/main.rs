@@ -141,8 +141,7 @@ fn main() -> eframe::Result {
 #[cfg(target_os = "macos")]
 fn set_process_name() {
     use objc2_foundation::{NSProcessInfo, NSString};
-    // SAFETY: plain Foundation calls on the main thread, before the event loop starts.
-    unsafe { NSProcessInfo::processInfo().setProcessName(&NSString::from_str("NøteCraft")) };
+    NSProcessInfo::processInfo().setProcessName(&NSString::from_str("NøteCraft"));
 }
 
 #[cfg(not(target_os = "macos"))]

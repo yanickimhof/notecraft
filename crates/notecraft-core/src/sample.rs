@@ -105,7 +105,7 @@ pub fn populate(ws: &mut Workspace) -> Result<()> {
     let p = |n: &str| props.iter().find(|p| p.name == n).unwrap().clone();
     // dates are relative to today, so the calendar view always has something to show
     let day = |offset: i64| -> String {
-        let today = jiff::Zoned::now().date();
+        let today = jiff::ZonedDateTime::now().date();
         today.checked_add(jiff::Span::new().days(offset)).unwrap_or(today).strftime("%Y-%m-%d").to_string()
     };
     let rows = [

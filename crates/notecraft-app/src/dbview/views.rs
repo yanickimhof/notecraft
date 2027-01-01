@@ -688,7 +688,7 @@ impl DbUi {
             ui.label(small(tr(lang, "no_date_property"), pal));
             return;
         };
-        let today = jiff::Zoned::now().date();
+        let today = jiff::ZonedDateTime::now().date();
         let key = format!("{db}:{}", view.id);
         let (year, month) = *self.cal.entry(key.clone()).or_insert((today.year(), today.month()));
         let first = jiff::civil::date(year, month, 1);
@@ -896,7 +896,7 @@ impl DbUi {
             self.tl_zoom.insert(key.clone(), new_zoom);
         }
         let zoom = new_zoom;
-        let today = jiff::Zoned::now().date();
+        let today = jiff::ZonedDateTime::now().date();
         let first_day: Date = items.iter().map(|i| i.start).chain([today]).min().unwrap_or(today);
         let last_day: Date = items.iter().map(|i| i.end).chain([today]).max().unwrap_or(today);
         let origin = first_day.checked_add(jiff::Span::new().days(-7)).unwrap_or(first_day);

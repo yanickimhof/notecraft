@@ -26,7 +26,8 @@ impl NcApp {
     pub fn edit_reminder(&mut self, page: &str) {
         let current =
             self.ws.as_ref().and_then(|w| w.pages.get(page)).map(|p| p.meta.reminder.clone()).unwrap_or_default();
-        let text = if current.is_empty() { reminder::preset(Preset::Tomorrow, &jiff::Zoned::now()) } else { current };
+        let text =
+            if current.is_empty() { reminder::preset(Preset::Tomorrow, &jiff::ZonedDateTime::now()) } else { current };
         self.reminder_edit = Some(ReminderEdit { page: page.to_string(), text });
     }
 
@@ -64,7 +65,7 @@ impl NcApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                let now = jiff::Zoned::now();
+                let now = jiff::ZonedDateTime::now();
                 ui.horizontal(|ui| {
                     for (key, p) in [
                         ("in_one_hour", Preset::InOneHour),

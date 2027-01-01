@@ -80,16 +80,15 @@ mod imp {
             ];
             let (tx, rx) = channel();
             let ctx = ctx.clone();
-            MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
                 if let Some((_, a)) = ids.iter().find(|(id, _)| *id == e.id) {
                     let _ = tx.send(*a);
                     ctx.request_repaint();
                 }
-            }));
+            })));
             let icon = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
-                .with_icon(glyph())
-                .with_icon_as_template(true)
+                .with_icon_templated(glyph())
                 .with_tooltip("NøteCraft")
                 .build()
                 .ok()?;

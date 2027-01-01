@@ -637,7 +637,7 @@ fn days_between(a: &V, b: &V) -> Result<f64, String> {
 }
 
 fn today() -> Date {
-    jiff::Zoned::now().date()
+    jiff::ZonedDateTime::now().date()
 }
 
 fn call(name: &str, args: &[Expr], cx: &mut Ctx) -> Result<V, String> {

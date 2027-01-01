@@ -520,7 +520,7 @@ mod emoji_tests {
             for deltas in out.textures_delta.set.values() {
                 for delta in deltas {
                     let egui::ImageData::Color(img) = &delta.image;
-                    coloured |= img.pixels.iter().any(|p| p.a() > 200 && (p.r() != p.g() || p.g() != p.b()));
+                    coloured |= img.pixels().iter().any(|p| p.a() > 200 && (p.r() != p.g() || p.g() != p.b()));
                 }
             }
             out.textures_delta.clear();

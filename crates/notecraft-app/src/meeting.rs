@@ -599,7 +599,7 @@ fn room_heard(levels: &[Levels]) -> Option<bool> {
 
 /// "22 Nov 2026 23:40", local time.
 fn now_label() -> String {
-    let z = jiff::Zoned::now();
+    let z = jiff::ZonedDateTime::now();
     z.strftime("%d %b %Y %H:%M").to_string()
 }
 

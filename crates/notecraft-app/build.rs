@@ -53,7 +53,8 @@ fn main() {
     println!("cargo:rerun-if-changed={}", svg_path.display());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let data = std::fs::read(&svg_path).expect("assets/icon.svg is missing");
-    let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default()).expect("valid svg");
+    let tree =
+        resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default(), &Default::default()).expect("valid svg");
     // the window icon is what macOS shows in the Dock while the app runs; other systems use the full square
     let macos = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos");
     let window_body = if macos { MAC_BODY } else { 1.0 };

@@ -416,7 +416,7 @@ pub fn populate(ws: &mut Workspace, fr: bool) -> Result<()> {
     let props = ws.dbs[&db].schema.properties.clone();
     let prop = |n: &str| props.iter().find(|p| p.name == n).cloned();
     let day = |offset: i64| -> String {
-        let today = jiff::Zoned::now().date();
+        let today = jiff::ZonedDateTime::now().date();
         today.checked_add(jiff::Span::new().days(offset)).unwrap_or(today).strftime("%Y-%m-%d").to_string()
     };
     let rows: [(&str, &str, &str, i64); 4] = if fr {

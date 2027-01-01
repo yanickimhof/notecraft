@@ -137,7 +137,7 @@ pub fn date_text(key: &str, fr: bool) -> String {
     ];
     const DAYS_FR: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
     const DAYS_EN: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     let (y, m, d) = (now.year(), now.month(), now.day());
     let mi = (m.clamp(1, 12) - 1) as usize;
     let wi = now.weekday().to_monday_zero_offset() as usize % 7;

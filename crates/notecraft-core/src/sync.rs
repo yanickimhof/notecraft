@@ -223,7 +223,7 @@ pub fn original_rank(path: &Path, id: &str, title: &str) -> (u8, u8, Option<Syst
 pub fn conflict_copy_path(original: &Path) -> PathBuf {
     let stem = original.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let ext = original.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    let when = jiff::Zoned::now().strftime("%Y-%m-%d %H%M%S");
+    let when = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H%M%S");
     let dir = original.parent().unwrap_or(Path::new("."));
     crate::fsutil::unique_path(dir, &format!("{stem} (conflicted copy {when})"), &ext)
 }

@@ -51,12 +51,12 @@ impl IconStyle {
 }
 
 pub fn current_month() -> i8 {
-    jiff::Zoned::now().month()
+    jiff::ZonedDateTime::now().month()
 }
 
 /// The drawing on a transparent square of `size` px, covering the share `body` of it.
 fn render(svg: &str, size: u32, body: f32) -> Option<tiny_skia::Pixmap> {
-    let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default(), &Default::default()).ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(size, size)?;
     let s = body * size as f32 / tree.size().width();
     let margin = (1.0 - body) * size as f32 / 2.0;
@@ -75,7 +75,7 @@ pub fn thumbnail(style: IconStyle, month: i8, px: u32) -> Option<egui::ColorImag
 pub fn apply(style: IconStyle, month: i8) {
     use objc2::{AnyThread as _, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSBitmapImageRep, NSDeviceRGBColorSpace, NSImage};
-    use objc2_foundation_app::NSSize;
+    use objc2_foundation::NSSize;
 
     const PX: u32 = 512;
     let Some(main_thread) = MainThreadMarker::new() else { return };
