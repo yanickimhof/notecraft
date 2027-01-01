@@ -215,15 +215,23 @@ impl DbUi {
                                 }
                                 ui.add_space(4.0);
                             }
-                            let add = ui.add(egui::Button::new(
-                                RichText::new(format!("+  {}", tr(lang, "new_row"))).size(13.0).color(pal.text_faint),
-                            ));
-                            if add.clicked() {
-                                let group = Some((gprop.id.clone(), g.key.clone()));
-                                let added = self.add_row(ws, db, &view.id, None, group, actions);
-                                // a card added under a project belongs to it
-                                if let (Some(rid), Some(p), Some(id)) = (added, &project, &picked) {
-                                    set_row_value(ws, db, &rid, p, PropValue::Multi(vec![id.clone()]), actions);
+                            let column = (view.id.clone(), g.key.clone());
+                            if self.composer.as_ref() == Some(&column) {
+                                if let Some(title) = self.composer_field(ui, pal, lang) {
+                                    let group = Some((gprop.id.clone(), g.key.clone()));
+                                    let project = project.as_ref().zip(picked.as_ref());
+                                    self.add_card(ws, db, &view.id, group, &title, project, actions);
+                                }
+                            } else {
+                                let add = ui.add(egui::Button::new(
+                                    RichText::new(format!("+  {}", tr(lang, "new_row")))
+                                        .size(13.0)
+                                        .color(pal.text_faint),
+                                ));
+                                if add.clicked() {
+                                    self.composer = Some(column);
+                                    self.composer_text.clear();
+                                    self.composer_focus = true;
                                 }
                             }
                         })
@@ -259,6 +267,64 @@ impl DbUi {
         }
         if !column.contains(&rid) {
             set_row_value(ws, db, &rid, &gprop, group_value(&gprop, key), actions);
+        }
+    }
+
+    /// The title field at the bottom of a column. Returns a title to turn into a card: on Enter the
+    /// field stays for the next one, on Escape or a click elsewhere it goes away.
+    fn composer_field(&mut self, ui: &mut Ui, pal: &Palette, lang: Lang) -> Option<String> {
+        let field = egui::TextEdit::singleline(&mut self.composer_text)
+            .hint_text(RichText::new(tr(lang, "card_title")).color(pal.text_faint))
+            .desired_width(CARD_WIDTH)
+            .margin(egui::Margin::same(12));
+        let r = ui.add(field);
+        if std::mem::take(&mut self.composer_focus) {
+            r.request_focus();
+            r.scroll_to_me(None);
+        }
+        if !r.lost_focus() {
+            return None;
+        }
+        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+        let title = std::mem::take(&mut self.composer_text).trim().to_string();
+        if enter && !title.is_empty() {
+            self.composer_focus = true;
+        } else {
+            self.composer = None;
+        }
+        (!escape && !title.is_empty()).then_some(title)
+    }
+
+    /// Add a titled card to a column without leaving the board.
+    #[allow(clippy::too_many_arguments)]
+    fn add_card(
+        &mut self,
+        ws: &mut Workspace,
+        db: &str,
+        view_id: &str,
+        group: Option<(String, Option<String>)>,
+        title: &str,
+        project: Option<(&Property, &String)>,
+        actions: &mut Vec<DbAction>,
+    ) {
+        let before = actions.len();
+        let Some(rid) = self.add_row(ws, db, view_id, None, group, actions) else { return };
+        // a new row normally opens as a page: a card stays on its board
+        let mut at = 0;
+        actions.retain(|a| {
+            at += 1;
+            at <= before || !matches!(a, DbAction::Open(_))
+        });
+        if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(&rid)) {
+            row.meta.title = title.to_string();
+            // a card added under a project belongs to it
+            if let Some((p, id)) = project {
+                row.set_value(p, PropValue::Multi(vec![id.clone()]));
+            }
+            row.touch();
+        }
+        if let Err(e) = ws.save_row(db, &rid) {
+            actions.push(DbAction::Error(e.to_string()));
         }
     }
 

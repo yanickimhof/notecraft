@@ -39,6 +39,11 @@ pub struct DbUi {
     col_drag: Option<(String, f32)>,
     /// Project picked above each board: (database, view) to row id.
     board_project: HashMap<(String, String), String>,
+    /// Column where a card title is being typed: (view, group value).
+    composer: Option<(String, Option<String>)>,
+    composer_text: String,
+    /// The card title field takes the caret on its next frame.
+    composer_focus: bool,
 }
 
 /// What the database UI asks the app to do.

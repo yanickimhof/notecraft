@@ -342,3 +342,33 @@ fn a_table_column_moves_when_its_header_is_dragged() {
     let after = names(&h.state().0, &db);
     assert_eq!(after[after.len() - 3..], ["B", "C", "A"], "{after:?}");
 }
+
+#[test]
+fn cards_are_typed_one_after_the_other_without_leaving_the_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    let view = View::new("B", ViewKind::Board);
+    let pal = Palette::light();
+    let (id, v) = (db.clone(), view.clone());
+    let mut h = Harness::builder().with_size(Vec2::new(1400.0, 800.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut (DbUi, Workspace, Vec<DbAction>)| {
+            dbui.board(ui, ws, &id, &v, &pal, Lang::En, actions);
+        },
+        (DbUi::default(), ws, Vec::new()),
+    );
+    h.run();
+    h.get_all_by_label("+  New").next().unwrap().click();
+    h.run();
+    for title in ["First card", "Second card"] {
+        h.get_by_role(egui::accesskit::Role::TextInput).type_text(title);
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+    }
+    let (_, ws, actions) = h.state();
+    let mut titles: Vec<&str> = ws.dbs[&db].rows.values().map(|r| r.meta.title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["First card", "Second card"]);
+    assert!(actions.is_empty(), "no page is opened");
+}

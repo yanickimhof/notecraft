@@ -780,6 +780,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("new_row", "New", "Nouveau"),
     ("new_view", "Add view", "Ajouter une vue"),
     ("board_all", "All", "Tous"),
+    ("card_title", "Card title, then Enter", "Titre de la carte, puis Entrée"),
     ("board_open_project", "Open the project page", "Ouvrir la page du projet"),
     ("board_progress", "done", "terminé"),
     ("due_today", "Today", "Aujourd'hui"),
