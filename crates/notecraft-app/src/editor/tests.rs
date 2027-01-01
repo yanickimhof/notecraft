@@ -1274,6 +1274,32 @@ fn enter_then_a_star_and_a_space_starts_a_bullet_list() {
 }
 
 #[test]
+fn a_list_can_start_on_any_line_of_a_paragraph_that_holds_several() {
+    let a = Block::new(BlockKind::Paragraph, "un\n\ntrois");
+    let aid = a.id;
+    let mut h = editor_harness(vec![a]);
+    h.state_mut().0.focus = Some((aid, Caret::At(3)));
+    for _ in 0..3 {
+        h.run();
+    }
+    for t in ["*", " ", "deux"] {
+        h.event(egui::Event::Text(t.into()));
+        for _ in 0..4 {
+            h.run();
+        }
+    }
+    let kinds: Vec<_> = h.state().1.iter().map(|b| (b.kind.clone(), b.text.clone())).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (BlockKind::Paragraph, "un".to_string()),
+            (BlockKind::Bulleted, "deux".to_string()),
+            (BlockKind::Paragraph, "trois".to_string()),
+        ]
+    );
+}
+
+#[test]
 fn files_dropped_without_a_pointer_move_land_after_the_caret_block() {
     let mut s = EditorState { insert_hint: Some(2), caret_hint: Some(7), ..EditorState::default() };
     assert_eq!(s.drop_hint(), Some(7));

@@ -15,6 +15,9 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 ### Changed
 - A published page shows a green globe in the page tree instead of a dot
 
+### Fixed
+- Typing `*`, `-`, `[]` and the other shortcuts at the start of any line works in a paragraph that holds several lines (imports, files written elsewhere): the line gets its own block
+
 ## [0.9.6] - 2026-12-22
 
 **Security fixes for files that come from elsewhere, a choice of app icons**

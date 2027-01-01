@@ -542,9 +542,25 @@ impl EditorState {
                     }
                 }
             }
-            Deferred::Shortcut(i, kind, strip) => {
+            Deferred::Shortcut(mut i, kind, line, strip) => {
+                // a line further down gets a block of its own first
+                if line > 0 {
+                    let (head, rest) = split_at_char(&blocks[i].text, line);
+                    blocks[i].text = head.strip_suffix('\n').unwrap_or(&head).to_string();
+                    let own = Block::paragraph(rest).with_depth(blocks[i].depth);
+                    i += 1;
+                    blocks.insert(i, own);
+                }
                 let id = blocks[i].id;
-                let text = remove_chars(&blocks[i].text, 0, strip);
+                let mut text = remove_chars(&blocks[i].text, 0, strip);
+                // the lines below stay text; a code block takes them all
+                if !matches!(kind, BlockKind::Code { .. }) {
+                    if let Some((first, tail)) = text.split_once('\n') {
+                        let below = Block::paragraph(tail).with_depth(blocks[i].depth);
+                        text = first.to_string();
+                        blocks.insert(i + 1, below);
+                    }
+                }
                 if kind == BlockKind::Divider {
                     blocks[i].kind = BlockKind::Divider;
                     blocks[i].text.clear();

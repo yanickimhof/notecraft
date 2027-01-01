@@ -389,11 +389,15 @@ impl EditorState {
             self.record(env.key, &snap, Some(&format!("t{bid}")));
             out.changed = true;
             let caret = o.cursor_range.map(|r| r.primary.index.0).unwrap_or(0);
-            // Markdown shortcuts at the start of a paragraph
+            // Markdown shortcuts at the start of a line of a paragraph (a paragraph read from a
+            // file can hold several lines)
             if blocks[i].kind == BlockKind::Paragraph {
-                if let Some((kind, strip)) = blocks::markdown_shortcut(&blocks[i].text) {
-                    if caret == strip && blocks::markdown_shortcut(&before).is_none() {
-                        self.pending_shortcut = Some((bid, kind, strip));
+                let line = blocks[i].text.chars().take(caret).enumerate().filter(|(_, c)| *c == '\n').last();
+                let line = line.map(|(n, _)| n + 1).unwrap_or(0);
+                let rest = |t: &str| t.chars().skip(line).collect::<String>();
+                if let Some((kind, strip)) = blocks::markdown_shortcut(&rest(&blocks[i].text)) {
+                    if caret == line + strip && blocks::markdown_shortcut(&rest(&before)).is_none() {
+                        self.pending_shortcut = Some((bid, kind, line, strip));
                     }
                 }
             }

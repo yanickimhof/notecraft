@@ -294,7 +294,8 @@ pub struct EditorState {
     /// The link being added to or changed in a table cell: (block, row, column, link).
     table_link: Option<(u64, usize, usize, LinkEdit)>,
     table_bar_rect: Option<Rect>,
-    pending_shortcut: Option<(u64, BlockKind, usize)>,
+    /// Block, new kind, where its line starts in the block, and how many characters the shortcut took.
+    pending_shortcut: Option<(u64, BlockKind, usize, usize)>,
     start: Instant,
 }
 
@@ -479,7 +480,7 @@ enum Deferred {
     UnwrapColumns(usize),
     ToggleCheck(usize),
     ToggleOpen(usize),
-    Shortcut(usize, BlockKind, usize),
+    Shortcut(usize, BlockKind, usize, usize),
     PlusAfter(usize),
     AppendParagraph,
     SetCalloutIcon(usize, String),
@@ -832,9 +833,9 @@ impl EditorState {
             }
         }
 
-        if let Some((bid, kind, strip)) = self.pending_shortcut.take() {
+        if let Some((bid, kind, line, strip)) = self.pending_shortcut.take() {
             if let Some(i) = blocks.iter().position(|b| b.id == bid) {
-                deferred.push(Deferred::Shortcut(i, kind, strip));
+                deferred.push(Deferred::Shortcut(i, kind, line, strip));
             }
         }
         // files being dragged over the window: a line shows where they will land (after the block under the
