@@ -378,6 +378,9 @@ pub struct View {
     /// Cards of a board in the order they were dragged into (row ids); used when no sort is set.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<String>,
+    /// Columns of a board in the order they were dragged into (option names); the others follow.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
     /// Column widths for the table view (property id → points).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub widths: BTreeMap<String, f32>,
@@ -400,6 +403,7 @@ impl View {
             group_by: None,
             visible: Vec::new(),
             order: Vec::new(),
+            columns: Vec::new(),
             widths: BTreeMap::new(),
             chart: ChartSettings::default(),
             end_by: None,
@@ -1186,6 +1190,13 @@ pub fn query(db: &Database, view: &View) -> Vec<Group> {
                 None => groups.push(Group { key: k, rows: vec![id.clone()] }),
             }
         }
+    }
+    if view.kind == ViewKind::Board && !view.columns.is_empty() {
+        // rows without a value stay first, new lists come last
+        groups.sort_by_key(|g| match &g.key {
+            None => 0,
+            Some(k) => view.columns.iter().position(|c| c == k).map_or(usize::MAX, |i| i + 1),
+        });
     }
     groups
 }

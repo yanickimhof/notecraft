@@ -392,6 +392,21 @@ fn a_card_opens_over_the_board_and_a_list_can_be_added() {
     h.get_by_label("First card").click();
     h.run();
     assert!(h.query_by_label("Open the page").is_some(), "the card is open over the board");
+
+    // one click dates the card, on the field the board already has
+    h.get_all_by_label("Today").next().unwrap().click();
+    h.run();
+    let today = jiff::ZonedDateTime::now().date().to_string();
+    let d = &h.state().1.dbs[&db];
+    let due = d.schema.properties.iter().find(|p| p.kind == notecraft_core::database::PropKind::Date).unwrap();
+    assert_eq!(d.rows[&rid].value(due).display(), today);
+    h.get_by_label("Mark complete").click();
+    h.run();
+    let d = &h.state().1.dbs[&db];
+    let list = database::group_prop(&d.schema, &view).unwrap();
+    assert_eq!(d.rows[&rid].value(list).display(), "Done");
+    h.get_by_label("Mark complete").click();
+    h.run();
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(h.query_by_label("Open the page").is_none());
@@ -422,4 +437,35 @@ fn a_card_opens_over_the_board_and_a_list_can_be_added() {
     let d = &h.state().1.dbs[&db];
     let list = database::group_prop(&d.schema, &view).unwrap();
     assert_eq!(d.rows[&rid].value(list).display(), "Waiting");
+}
+
+#[test]
+fn a_list_moves_when_its_title_is_dragged() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    let view = View::new("B", ViewKind::Board);
+    let vid = view.id.clone();
+    ws.dbs.get_mut(&db).unwrap().schema.views.push(view);
+    let pal = Palette::light();
+    let (id, v) = (db.clone(), vid.clone());
+    let mut h = Harness::builder().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut (DbUi, Workspace, Vec<DbAction>)| {
+            let view = ws.dbs[&id].schema.views.iter().find(|x| x.id == v).unwrap().clone();
+            dbui.board(ui, ws, &id, &view, &pal, Lang::En, actions);
+        },
+        (DbUi::default(), ws, Vec::new()),
+    );
+    h.run();
+    let from = h.get_by_label("List: Done").rect().center();
+    let to = h.get_by_label("List: Not started").rect().left_center() + Vec2::new(10.0, 0.0);
+    h.drag_at(from);
+    h.run();
+    h.hover_at(to);
+    h.run();
+    h.drop_at(to);
+    h.run();
+    let view = h.state().1.dbs[&db].schema.views.iter().find(|x| x.id == vid).unwrap();
+    assert_eq!(view.columns.first().map(String::as_str), Some("Done"));
+    assert!(h.get_by_label("List: Done").rect().min.x < h.get_by_label("List: Not started").rect().min.x);
 }

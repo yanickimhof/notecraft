@@ -716,7 +716,7 @@ pub(super) fn rollup_menus(
 
 /// The small menu of one option: rename, colour, group (status) and delete. A rename or a delete is carried
 /// to every row that holds the option.
-fn option_menu(
+pub(super) fn option_menu(
     ui: &mut Ui,
     ws: &mut Workspace,
     db: &str,
@@ -803,6 +803,22 @@ fn option_menu(
 
 /// Rows holding the option `old` now hold `new`, or lose it when `new` is None.
 fn carry_option(ws: &mut Workspace, db: &str, p: &Property, old: &str, new: Option<&str>, actions: &mut Vec<DbAction>) {
+    // a renamed or removed column keeps or frees its place on the boards
+    let mut moved = false;
+    for view in ws.dbs.get_mut(db).into_iter().flat_map(|d| d.schema.views.iter_mut()) {
+        if let Some(i) = view.columns.iter().position(|c| c == old) {
+            moved = true;
+            match new {
+                Some(n) => view.columns[i] = n.to_string(),
+                None => {
+                    view.columns.remove(i);
+                }
+            }
+        }
+    }
+    if moved {
+        save_schema(ws, db, actions);
+    }
     let ids: Vec<String> = ws.dbs.get(db).map(|d| d.rows.keys().cloned().collect()).unwrap_or_default();
     for rid in ids {
         let v = ws.dbs[db].rows[&rid].value(p);

@@ -8,6 +8,9 @@ use notecraft_core::database::StatusGroup;
 const CARD_WIDTH: f32 = 236.0;
 
 /// A card let go over a column.
+/// A column held by its title.
+struct ColumnDrag(String);
+
 struct Drop {
     row: String,
     /// Group value of the column.
@@ -94,7 +97,11 @@ impl DbUi {
             }
         }
         let visible = schema.visible_props(view);
-        let dates: Vec<Property> = visible.iter().filter(|p| p.kind == PropKind::Date).map(|p| (*p).clone()).collect();
+        let dates: Vec<Property> = visible
+            .iter()
+            .filter(|p| p.kind == PropKind::Date && !super::card::is_start(p))
+            .map(|p| (*p).clone())
+            .collect();
         let props: Vec<Property> = visible
             .into_iter()
             .filter(|p| depends_prop(&schema, db).is_none_or(|d| d.id != p.id))
@@ -103,6 +110,8 @@ impl DbUi {
             .collect();
         let today = jiff::ZonedDateTime::now().date();
         let mut dropped_card: Option<Drop> = None;
+        let mut moved_column: Option<(String, Option<String>)> = None;
+        let keys: Vec<String> = groups.iter().filter_map(|g| g.key.clone()).collect();
         let column_bg =
             if pal.dark { Color32::from_rgb(0x24, 0x24, 0x27) } else { Color32::from_rgb(0xF5, 0xF5, 0xF7) };
         egui::ScrollArea::horizontal().id_salt(("board", db, &view.id)).show(ui, |ui| {
@@ -117,14 +126,33 @@ impl DbUi {
                         .corner_radius(CornerRadius::same(14))
                         .fill(column_bg);
                     let mut places: Vec<(String, Rect)> = Vec::new();
+                    // read before the drop zone below, which empties whatever is released over it
+                    let held = egui::DragAndDrop::payload::<ColumnDrag>(ui.ctx());
                     let (column, dropped) = ui.dnd_drop_zone::<CardDrag, ()>(frame, |ui| {
                         ui.vertical(|ui| {
                             ui.set_width(CARD_WIDTH + 26.0);
                             ui.set_min_height(160.0);
-                            ui.horizontal(|ui| {
+                            let header = ui.horizontal(|ui| {
+                                ui.style_mut().interaction.selectable_labels = false;
                                 group_label(ui, Some(&gprop), g.key.as_deref(), pal, lang);
                                 ui.label(small(&g.rows.len().to_string(), pal));
+                                ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
                             });
+                            // the title is the handle of the column
+                            if let Some(key) = g.key.as_ref().filter(|_| gprop.kind.has_options()) {
+                                let id = Id::unique(("column", db, &view.id, key));
+                                let r = ui.interact(header.response.rect, id, Sense::click_and_drag());
+                                crate::widgets::a11y(&r, &format!("{}: {key}", tr(lang, "card_list")));
+                                r.context_menu(|ui| {
+                                    super::cells::option_menu(ui, ws, db, &gprop, key, pal, lang, actions)
+                                });
+                                if r.dragged() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                    r.dnd_set_drag_payload(ColumnDrag(key.clone()));
+                                } else {
+                                    r.on_hover_cursor(egui::CursorIcon::Grab);
+                                }
+                            }
                             ui.add_space(6.0);
                             for rid in &g.rows {
                                 let id = Id::unique(("card", db, rid, g.key.clone()));
@@ -289,6 +317,20 @@ impl DbUi {
                         })
                         .inner
                     });
+                    // where a column held over this one would land: before it or after it
+                    if let (Some(held), Some(key), Some(p)) = (held, &g.key, ui.input(|i| i.pointer.interact_pos())) {
+                        let rect = column.response.rect;
+                        if rect.contains(p) {
+                            let after = p.x > rect.center().x;
+                            let x = if after { rect.max.x + 6.0 } else { rect.min.x - 6.0 };
+                            ui.painter().vline(x, rect.y_range(), Stroke::new(3.0, pal.accent));
+                            if ui.input(|i| i.pointer.any_released()) {
+                                let next = keys.iter().skip_while(|k| *k != key).nth(1).cloned();
+                                let before = if after { next } else { Some(key.clone()) };
+                                moved_column = Some((held.0.clone(), before));
+                            }
+                        }
+                    }
                     // where a card held over this column would land
                     let holding = egui::DragAndDrop::has_payload_of_type::<CardDrag>(ui.ctx());
                     let pointer = ui.input(|i| i.pointer.interact_pos());
@@ -313,6 +355,12 @@ impl DbUi {
             });
         });
         self.card_dialog(ui.ctx(), ws, db, &gprop, pal, lang, actions);
+        if let Some((moved, before)) = moved_column {
+            if before.as_deref() != Some(moved.as_str()) {
+                let columns = database::move_card(&keys, &keys, &moved, before.as_deref());
+                edit_view(ws, db, &view.id, actions, |v| v.columns = columns);
+            }
+        }
         let Some(Drop { row: rid, key, column, before }) = dropped_card else { return };
         if view.sorts.is_empty() && before.as_deref() != Some(rid.as_str()) {
             let shown = database::sorted_rows(&ws.dbs[db], view);
