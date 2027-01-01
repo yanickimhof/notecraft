@@ -10,9 +10,11 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - Today page with a week planner and the list of boards
 - A line of a page can be sent to a board as a task
 - The tour of a new workspace explains tasks and boards
+- Progress bar for each board, and a percentage set by hand on cards without a checklist
+- The card of a task is a single quiet column: chips with icons open their choices, sections show only when used
 
 ### Changed
-- Lists are renamed with a click on their title; a card shows its labels as strokes of colour
+- Lists are renamed with a click on their title; a card shows its labels as dots of colour
 
 ## [0.9.7] - 2027-01-01
 

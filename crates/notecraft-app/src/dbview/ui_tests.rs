@@ -394,8 +394,13 @@ fn a_card_opens_over_the_board_and_a_list_can_be_added() {
     assert!(h.query_by_label("Open the page").is_some(), "the card is open over the board");
 
     // one click dates the card, on the field the board already has
+    h.get_by_label("Due date").click();
+    h.run();
     h.get_all_by_label("Today").next().unwrap().click();
     h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.query_by_label("Open the page").is_some(), "Escape only closed the menu");
     let today = jiff::ZonedDateTime::now().date().to_string();
     let d = &h.state().1.dbs[&db];
     let due = d.schema.properties.iter().find(|p| p.kind == notecraft_core::database::PropKind::Date).unwrap();

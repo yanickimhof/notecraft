@@ -2,6 +2,7 @@
 
 use super::links::{blocks_of, depends_on, depends_prop, set_dependency, waits_for};
 use super::*;
+use crate::icons::Icon;
 use eframe::egui::StrokeKind;
 use notecraft_core::blocks::{Block, BlockKind};
 
@@ -13,6 +14,8 @@ pub(super) struct OpenCard {
     /// `None` when the page holds more than plain text, which only the page editor can change.
     description: Option<String>,
     new_item: String,
+    /// The month shown by the date menu, as the first day of it.
+    month: Option<jiff::civil::Date>,
 }
 
 /// The plain paragraphs of a card, if editing them here cannot lose or move anything.
@@ -52,6 +55,7 @@ impl DbUi {
             title: row.meta.title.clone(),
             description: description_of(&row.blocks),
             new_item: String::new(),
+            month: None,
         });
     }
 
@@ -98,9 +102,13 @@ impl DbUi {
         let Some(row) = ws.dbs.get(db).and_then(|d| d.rows.get(&card.row)) else { return };
         let (rid, locked) = (card.row.clone(), row.meta.locked);
         let screen = ctx.content_rect();
-        let width = (screen.width() - 64.0).clamp(420.0, 900.0);
+        let width = (screen.width() - 64.0).clamp(420.0, 640.0);
         let mut close = false;
         let mut go_to = None;
+        // Escape closes the menu of a chip first, the card only after
+        let menu_open = ["card-labels", "card_due", "card_start", "card-bell"]
+            .iter()
+            .any(|key| ctx.data(|d| d.get_temp::<bool>(Id::unique((*key, rid.as_str())))).unwrap_or(false));
         let modal = egui::Modal::new(Id::unique("card-dialog")).show(ctx, |ui| {
             ui.set_width(width);
             ui.horizontal(|ui| {
@@ -119,53 +127,39 @@ impl DbUi {
                     close = true;
                 }
             });
-            ui.add_space(10.0);
-            let max = (screen.height() - 190.0).max(240.0);
+            ui.add_space(8.0);
+            ui.add_enabled_ui(!locked, |ui| self.chips_ui(ui, ws, &mut card, gprop, pal, lang, actions));
+            ui.add_space(12.0);
+            ui.add_enabled_ui(!locked, |ui| progress_ui(ui, ws, db, &rid, gprop, pal, lang, actions));
+            ui.add_space(12.0);
+            let max = (screen.height() - 300.0).max(200.0);
             egui::ScrollArea::vertical().max_height(max).show(ui, |ui| {
                 ui.add_enabled_ui(!locked, |ui| {
-                    let wide = width >= 700.0;
-                    let side = 290.0;
-                    let main = if wide { width - side - 28.0 } else { width - 16.0 };
-                    let layout = if wide {
-                        egui::Layout::left_to_right(egui::Align::Min)
-                    } else {
-                        egui::Layout::top_down(egui::Align::Min)
-                    };
-                    ui.with_layout(layout, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(main);
-                            self.description_ui(ui, ws, &mut card, pal, lang, actions);
-                            ui.add_space(18.0);
-                            self.checklist_ui(ui, ws, &mut card, pal, lang, actions);
-                            ui.add_space(18.0);
-                            self.files_ui(ui, ws, db, &rid, main, pal, lang, actions);
-                            ui.add_space(18.0);
-                            if let Some(other) = links_ui(ui, ws, db, &rid, pal, lang, actions) {
-                                go_to = Some(other);
-                            }
-                        });
-                        ui.add_space(16.0);
-                        egui::Frame::NONE
-                            .fill(pal.sidebar)
-                            .corner_radius(CornerRadius::same(12))
-                            .inner_margin(egui::Margin::same(14))
-                            .show(ui, |ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_width(if wide { side - 28.0 } else { main - 28.0 });
-                                    self.details_ui(ui, ws, db, &rid, gprop, pal, lang, actions);
-                                });
-                            });
-                    });
+                    self.description_ui(ui, ws, &mut card, pal, lang, actions);
+                    ui.add_space(10.0);
+                    self.checklist_ui(ui, ws, &mut card, pal, lang, actions);
+                    self.files_ui(ui, ws, db, &rid, width - 16.0, pal, lang, actions);
+                    if let Some(other) = links_ui(ui, ws, db, &rid, pal, lang, actions) {
+                        go_to = Some(other);
+                    }
+                    self.other_fields_ui(ui, ws, db, &rid, gprop, pal, lang, actions);
                 });
             });
             ui.add_space(8.0);
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button(tr(lang, "card_open_page")).clicked() {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let tool = |ui: &mut Ui, icon: Icon, key: &str, on: bool| {
+                    ui.add_enabled_ui(on, |ui| icon_tool(ui, pal, icon, tr(lang, key), pal.text_secondary)).inner
+                };
+                if tool(ui, Icon::Clip, "add_files", !locked).clicked() {
+                    attach(ws, db, &rid, lang, actions);
+                }
+                if tool(ui, Icon::File, "card_open_page", true).clicked() {
                     actions.push(DbAction::Open(DocId::Row(db.to_string(), rid.clone())));
                     close = true;
                 }
-                if ui.add_enabled(!locked, egui::Button::new(tr(lang, "card_duplicate"))).clicked() {
+                if tool(ui, Icon::Copy, "card_duplicate", !locked).clicked() {
                     Self::keep_card_texts(ws, &card, actions);
                     if let Err(e) = ws.duplicate_row(db, &rid) {
                         actions.push(DbAction::Error(e.to_string()));
@@ -175,7 +169,8 @@ impl DbUi {
                 let others: Vec<(String, String)> =
                     crate::tasks::boards(ws).into_iter().filter(|(id, _)| id != db).collect();
                 if !others.is_empty() && !locked {
-                    ui.menu_button(tr(lang, "card_move"), |ui| {
+                    let r = tool(ui, Icon::Move, "card_move", true);
+                    egui::Popup::menu(&r).show(|ui| {
                         for (id, title) in &others {
                             if ui.button(title).clicked() {
                                 Self::keep_card_texts(ws, &card, actions);
@@ -190,13 +185,12 @@ impl DbUi {
                 }
                 let archived = ws.dbs[db].rows[&rid].meta.archived;
                 let key = if archived { "card_restore" } else { "card_archive" };
-                if ui.add_enabled(!locked, egui::Button::new(tr(lang, key))).clicked() {
+                if tool(ui, Icon::Archive, key, !locked).clicked() {
                     set_archived(ws, db, &rid, !archived, actions);
                     close = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let delete = egui::Button::new(RichText::new(tr(lang, "card_trash")).color(pal.danger));
-                    if ui.add_enabled(!locked, delete).clicked() {
+                    if tool(ui, Icon::Trash, "card_trash", !locked).clicked() {
                         if let Err(e) = ws.trash_doc(&DocId::Row(db.to_string(), rid.clone())) {
                             actions.push(DbAction::Error(e.to_string()));
                         }
@@ -205,7 +199,7 @@ impl DbUi {
                 });
             });
         });
-        if close || modal.should_close() {
+        if close || (modal.should_close() && !menu_open) {
             if ws.dbs[db].rows.get(&rid).is_some_and(|r| r.meta.trashed.is_none()) {
                 Self::keep_card_texts(ws, &card, actions);
             }
@@ -226,14 +220,13 @@ impl DbUi {
         lang: Lang,
         actions: &mut Vec<DbAction>,
     ) {
-        heading(ui, tr(lang, "card_description"));
         match &mut card.description {
             Some(text) => {
                 let r = ui.add(
                     egui::TextEdit::multiline(text)
                         .hint_text(RichText::new(tr(lang, "card_add_description")).color(pal.text_faint))
-                        .margin(egui::Margin::same(10))
-                        .desired_rows(5)
+                        .frame(egui::Frame::NONE)
+                        .desired_rows(1)
                         .desired_width(f32::INFINITY),
                 );
                 if r.lost_focus() {
@@ -257,57 +250,106 @@ impl DbUi {
         lang: Lang,
         actions: &mut Vec<DbAction>,
     ) {
-        heading(ui, tr(lang, "card_attachments"));
-        if let Some(p) = ws.dbs[db].schema.properties.iter().find(|p| p.kind == PropKind::Files).cloned() {
+        let Some(p) = ws.dbs[db].schema.properties.iter().find(|p| p.kind == PropKind::Files).cloned() else {
+            return;
+        };
+        let has = ws.dbs[db].rows.get(rid).is_some_and(|r| matches!(r.value(&p), PropValue::Multi(v) if !v.is_empty()));
+        if has {
+            ui.add_space(10.0);
             cell_editor(ui, ws, db, rid, &p, width, pal, lang, actions, &mut self.new_option);
-        } else if ui.button(format!("+  {}", tr(lang, "add_files"))).clicked() {
-            let Some(paths) = rfd::FileDialog::new().set_title(tr(lang, "add_files")).pick_files() else { return };
-            let mut files = Vec::new();
-            for path in paths {
-                match ws.add_asset(&path) {
-                    Ok(rel) => files.push(rel),
-                    Err(e) => actions.push(DbAction::Error(e.to_string())),
-                }
-            }
-            if let Some(p) = new_field(ws, db, PropKind::Files, FILES, lang, actions) {
-                set_row_value(ws, db, rid, &p, PropValue::Multi(files), actions);
-            }
         }
     }
 
-    /// The side panel: everything is set with one click, without opening a menu.
-    fn details_ui(
+    /// Everything about a card as one line of chips: each shows its value and opens its choices.
+    fn chips_ui(
         &mut self,
         ui: &mut Ui,
         ws: &mut Workspace,
-        db: &str,
-        rid: &str,
+        card: &mut OpenCard,
         gprop: &Property,
         pal: &Palette,
         lang: Lang,
         actions: &mut Vec<DbAction>,
     ) {
+        let (db, rid) = (card.db.clone(), card.row.clone());
+        let (db, rid) = (db.as_str(), rid.as_str());
         let schema = ws.dbs[db].schema.clone();
         let labels = schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id);
         let start = schema.properties.iter().find(|p| p.kind == PropKind::Date && is_start(p));
         let due = due_prop(&schema);
+        let today = jiff::ZonedDateTime::now().date();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
 
-        heading(ui, tr(lang, "card_list"));
-        option_pills(ui, ws, db, rid, gprop, pal, lang, actions);
+            let list = values_of(ws, db, rid, gprop).first().cloned().unwrap_or_default();
+            let shown = if list.is_empty() { tr(lang, "card_list") } else { &list };
+            let r = chip(ui, pal, Icon::Columns, shown, None, pal.text, tr(lang, "card_list"));
+            egui::Popup::menu(&r).show(|ui| option_pills(ui, ws, db, rid, gprop, pal, lang, actions));
 
-        ui.add_space(14.0);
-        heading(ui, tr(lang, "card_labels"));
+            let chosen = labels.map(|p| values_of(ws, db, rid, p)).unwrap_or_default();
+            let dot =
+                labels.and_then(|p| chosen.first().and_then(|n| p.option(n))).map(|o| pal.option_tokens(&o.color).2);
+            let r = chip(ui, pal, Icon::Tag, &chosen.join(", "), dot, pal.text, tr(lang, "card_labels"));
+            crate::widgets::sticky_popup(&r, Id::unique(("card-labels", rid)), 260.0, |ui| {
+                self.labels_menu(ui, ws, db, rid, labels, pal, lang, actions);
+            });
+
+            for (key, prop, names, icon) in
+                [("card_due", due, DUE, Icon::Calendar), ("card_start", start, START, Icon::Clock)]
+            {
+                let day = date_of(ws, db, rid, prop);
+                // the start date is rare: it lives in the due menu until it is set
+                if key == "card_start" && day.is_none() {
+                    continue;
+                }
+                let (text, color) = day.map_or((String::new(), pal.text), |d| day_label(d, today, pal, lang));
+                let r = chip(ui, pal, icon, &text, None, color, tr(lang, key));
+                crate::widgets::sticky_popup(&r, Id::unique((key, rid)), 230.0, |ui| {
+                    date_menu(ui, ws, db, rid, prop, names, &mut card.month, pal, lang, actions);
+                    if key == "card_due" && date_of(ws, db, rid, start).is_none() {
+                        ui.separator();
+                        ui.label(small(tr(lang, "card_start"), pal));
+                        date_ui(ui, ws, db, rid, start, START, pal, lang, actions);
+                    }
+                });
+            }
+
+            let reminder = ws.dbs[db].rows[rid].meta.reminder.clone();
+            let r = chip(ui, pal, Icon::Bell, &reminder, None, pal.text, tr(lang, "card_reminder"));
+            crate::widgets::sticky_popup(&r, Id::unique(("card-bell", rid)), 220.0, |ui| {
+                self.reminder_ui(ui, ws, db, rid, due, pal, lang, actions);
+            });
+
+            let repeat = ws.dbs[db].rows[rid].meta.repeat.clone();
+            let shown = match repeat.as_str() {
+                "daily" => tr(lang, "repeat_daily"),
+                "weekly" => tr(lang, "repeat_weekly"),
+                "monthly" => tr(lang, "repeat_monthly"),
+                _ => "",
+            };
+            let r = chip(ui, pal, Icon::Repeat, shown, None, pal.text, tr(lang, "card_repeat"));
+            egui::Popup::menu(&r).show(|ui| repeat_ui(ui, ws, db, rid, lang, actions));
+
+            let r = chip(ui, pal, Icon::Link, "", None, pal.text, tr(lang, "card_link"));
+            egui::Popup::menu(&r).show(|ui| link_menu(ui, ws, db, rid, lang, actions));
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn labels_menu(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        db: &str,
+        rid: &str,
+        labels: Option<&Property>,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        ui.set_max_width(280.0);
         if let Some(p) = labels {
             option_pills(ui, ws, db, rid, p, pal, lang, actions);
-        }
-        if let Some(p) = labels {
-            let toggle = tr(lang, if self.edit_labels { "labels_done" } else { "labels_manage" });
-            if ui.link(RichText::new(toggle).size(12.5)).clicked() {
-                self.edit_labels = !self.edit_labels;
-            }
-            if self.edit_labels {
-                manage_labels(ui, ws, db, p, pal, lang, actions);
-            }
         }
         let r = ui.add(
             egui::TextEdit::singleline(&mut self.new_option)
@@ -323,21 +365,34 @@ impl DbUi {
             self.new_option.clear();
             r.request_focus();
         }
-
-        for (key, prop, names) in [("card_due", due, DUE), ("card_start", start, START)] {
-            ui.add_space(14.0);
-            heading(ui, tr(lang, key));
-            date_ui(ui, ws, db, rid, prop, names, pal, lang, actions);
+        if let Some(p) = labels {
+            let toggle = tr(lang, if self.edit_labels { "labels_done" } else { "labels_manage" });
+            if ui.link(RichText::new(toggle).size(12.5)).clicked() {
+                self.edit_labels = !self.edit_labels;
+            }
+            if self.edit_labels {
+                manage_labels(ui, ws, db, p, pal, lang, actions);
+            }
         }
+    }
 
-        ui.add_space(14.0);
-        heading(ui, tr(lang, "card_reminder"));
-        self.reminder_ui(ui, ws, db, rid, due, pal, lang, actions);
-        ui.add_space(14.0);
-        heading(ui, tr(lang, "card_repeat"));
-        repeat_ui(ui, ws, db, rid, pal, lang, actions);
-
-        let shown = [labels, due, start];
+    /// Fields the board added on top of the usual ones, as quiet rows under the card.
+    #[allow(clippy::too_many_arguments)]
+    fn other_fields_ui(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        db: &str,
+        rid: &str,
+        gprop: &Property,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        let schema = ws.dbs[db].schema.clone();
+        let labels = schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id);
+        let start = schema.properties.iter().find(|p| p.kind == PropKind::Date && is_start(p));
+        let shown = [labels, due_prop(&schema), start];
         let depends = depends_prop(&schema, db).map(|p| p.id.clone());
         for p in schema.properties.iter().filter(|p| {
             !matches!(p.kind, PropKind::Title | PropKind::Files)
@@ -345,17 +400,18 @@ impl DbUi {
                 && depends.as_ref() != Some(&p.id)
                 && !shown.iter().any(|s| s.is_some_and(|s| s.id == p.id))
         }) {
-            ui.add_space(14.0);
-            heading(ui, &p.name);
-            egui::Frame::NONE
-                .fill(pal.bg)
-                .stroke(Stroke::new(1.0, pal.border))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(egui::Margin::symmetric(8, 4))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    cell_editor(ui, ws, db, rid, p, 230.0, pal, lang, actions, &mut self.new_option);
-                });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(110.0, 20.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(110.0);
+                        ui.add(egui::Label::new(small(&p.name, pal)).truncate());
+                    },
+                );
+                cell_editor(ui, ws, db, rid, p, 300.0, pal, lang, actions, &mut self.new_option);
+            });
         }
     }
 
@@ -389,29 +445,23 @@ impl DbUi {
         let id = Id::unique(("reminder-text", rid));
         let open_id = Id::unique(("reminder-exact", rid));
         let mut exact: bool = ui.data_mut(|d| d.get_temp(open_id)).unwrap_or(false);
-        let add = RichText::new(tr(lang, "reminder_add").to_string() + "…").size(12.5).color(pal.text_secondary);
-        ui.menu_button(add, |ui| {
-            for (key, p) in [
-                ("in_one_hour", Preset::InOneHour),
-                ("tomorrow_9", Preset::Tomorrow),
-                ("next_monday_9", Preset::NextMonday),
-            ] {
-                if ui.button(tr(lang, key)).clicked() {
-                    picked = Some(preset(p, &now));
-                    ui.close();
-                }
+        for (key, p) in [
+            ("in_one_hour", Preset::InOneHour),
+            ("tomorrow_9", Preset::Tomorrow),
+            ("next_monday_9", Preset::NextMonday),
+        ] {
+            if ui.button(tr(lang, key)).clicked() {
+                picked = Some(preset(p, &now));
             }
-            if let Some(day) = &due_day {
-                if ui.button(tr(lang, "reminder_on_due")).clicked() {
-                    picked = Some(format!("{day} 09:00"));
-                    ui.close();
-                }
+        }
+        if let Some(day) = &due_day {
+            if ui.button(tr(lang, "reminder_on_due")).clicked() {
+                picked = Some(format!("{day} 09:00"));
             }
-            if ui.button(tr(lang, "reminder_exact")).clicked() {
-                exact = true;
-                ui.close();
-            }
-        });
+        }
+        if ui.button(tr(lang, "reminder_exact")).clicked() {
+            exact = true;
+        }
         if exact {
             let mut text: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
             let r = ui.add(
@@ -452,32 +502,43 @@ impl DbUi {
                 _ => None,
             })
             .collect();
-        let done = items.iter().filter(|(_, checked, _)| *checked).count();
-        if items.is_empty() {
-            heading(ui, tr(lang, "card_checklist"));
-        } else {
-            heading(ui, &format!("{}  {done}/{}", tr(lang, "card_checklist"), items.len()));
-            let part = done as f32 / items.len() as f32;
-            ui.add(egui::ProgressBar::new(part).desired_height(5.0).fill(pal.accent));
-            ui.add_space(4.0);
-        }
         let (mut toggle, mut remove) = (None, None);
         for (i, checked, text) in &items {
             ui.horizontal(|ui| {
-                let mut on = *checked;
-                if ui.checkbox(&mut on, text.as_str()).changed() {
-                    toggle = Some((*i, on));
+                let (rect, mark) = ui.allocate_exact_size(egui::Vec2::splat(20.0), Sense::click());
+                paint_round_mark(ui, rect.center(), 8.0, *checked, mark.hovered(), pal);
+                let on = *checked;
+                mark.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, text));
+                let color = if *checked { pal.text_faint } else { pal.text };
+                let mut shown = RichText::new(text).color(color);
+                if *checked {
+                    shown = shown.strikethrough();
                 }
-                if crate::widgets::icon_button(ui, "×", tr(lang, "remove")).clicked() {
+                let label = ui.add(egui::Label::new(shown).selectable(false).sense(Sense::click()));
+                if mark.clicked() || label.clicked() {
+                    toggle = Some((*i, !*checked));
+                }
+                let row = mark.rect.union(label.rect);
+                let row = egui::Rect::from_min_max(row.min, egui::pos2(ui.max_rect().right(), row.max.y));
+                // the cross only shows on the step under the pointer
+                if ui.rect_contains_pointer(row) && crate::widgets::icon_button(ui, "×", tr(lang, "remove")).clicked()
+                {
                     remove = Some(*i);
                 }
             });
         }
-        let r = ui.add(
-            egui::TextEdit::singleline(&mut card.new_item)
-                .hint_text(RichText::new(tr(lang, "card_add_item")).color(pal.text_faint))
-                .desired_width(f32::INFINITY),
-        );
+        let r = ui
+            .horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(20.0), Sense::hover());
+                crate::icons::paint(ui.painter(), rect.shrink(3.0), Icon::Plus, pal.text_faint, pal.bg);
+                ui.add(
+                    egui::TextEdit::singleline(&mut card.new_item)
+                        .hint_text(RichText::new(tr(lang, "card_add_item")).color(pal.text_faint))
+                        .frame(egui::Frame::NONE)
+                        .desired_width(f32::INFINITY),
+                )
+            })
+            .inner;
         let add = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !card.new_item.trim().is_empty();
         if let Some((i, on)) = toggle {
             save(ws, &card.db, &card.row, actions, |row| row.blocks[i].kind = BlockKind::Todo { checked: on });
@@ -533,11 +594,6 @@ fn new_field(
     }
 }
 
-fn heading(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(13.0).strong());
-    ui.add_space(4.0);
-}
-
 fn values_of(ws: &Workspace, db: &str, rid: &str, p: &Property) -> Vec<String> {
     match ws.dbs[db].rows.get(rid).map(|r| r.value(p)) {
         Some(PropValue::Select(s)) if !s.is_empty() => vec![s],
@@ -591,37 +647,68 @@ fn option_pills(
     }
 }
 
-/// How often the card comes back once completed.
-fn repeat_ui(
+/// The bar of the card: it follows the checklist, else it is set by clicking or dragging on it.
+#[allow(clippy::too_many_arguments)]
+fn progress_ui(
     ui: &mut Ui,
     ws: &mut Workspace,
     db: &str,
     rid: &str,
+    gprop: &Property,
     pal: &Palette,
     lang: Lang,
     actions: &mut Vec<DbAction>,
 ) {
-    let Some(current) = ws.dbs.get(db).and_then(|d| d.rows.get(rid)).map(|r| r.meta.repeat.clone()) else { return };
-    let choices =
-        [("", "repeat_never"), ("daily", "repeat_daily"), ("weekly", "repeat_weekly"), ("monthly", "repeat_monthly")];
-    let shown = choices.iter().find(|(value, _)| *value == current).map_or("repeat_never", |(_, key)| key);
+    let Some(row) = ws.dbs.get(db).and_then(|d| d.rows.get(rid)) else { return };
+    let status = (gprop.kind == PropKind::Status).then_some(gprop);
+    let percent = database::card_progress(row, status);
+    let by_hand = database::checklist(&row.blocks).is_none();
+    let current = row.meta.progress;
     let mut picked = None;
-    let title = RichText::new(tr(lang, shown)).size(12.5).color(pal.text_secondary);
-    ui.menu_button(title, |ui| {
-        for (value, key) in choices {
-            if ui.selectable_label(current == value, tr(lang, key)).clicked() {
-                picked = Some(value);
-                ui.close();
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 44.0).max(60.0);
+        let sense = if by_hand { Sense::click_and_drag() } else { Sense::hover() };
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 14.0), sense);
+        let bar = egui::Rect::from_center_size(rect.center(), egui::vec2(width, 5.0));
+        ui.painter().rect_filled(bar, CornerRadius::same(3), pal.active);
+        let mut fill = bar;
+        fill.set_width(width * percent.min(100) as f32 / 100.0);
+        ui.painter().rect_filled(fill, CornerRadius::same(3), pal.accent);
+        ui.label(RichText::new(format!("{percent}%")).size(12.5).color(pal.text_secondary));
+        if by_hand {
+            crate::widgets::a11y(&r, tr(lang, "card_progress"));
+            if r.hovered() || r.dragged() {
+                ui.painter().circle_filled(egui::pos2(fill.right(), bar.center().y), 6.0, pal.accent);
+            }
+            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr(lang, "card_progress"));
+            if let Some(at) = r.interact_pointer_pos() {
+                // steps of five percent; written once the button is released
+                let value = (((at.x - rect.left()) / width).clamp(0.0, 1.0) * 20.0).round() as u8 * 5;
+                if r.clicked() || r.drag_stopped() {
+                    picked = Some(value);
+                } else if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(rid)) {
+                    row.meta.progress = value;
+                }
+            }
+            if r.drag_stopped() && picked.is_none() {
+                picked = Some(current);
             }
         }
     });
     if let Some(value) = picked {
-        if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(rid)) {
-            row.meta.repeat = value.to_string();
-            row.touch();
-        }
-        if let Err(e) = ws.save_row(db, rid) {
-            actions.push(DbAction::Error(e.to_string()));
+        save(ws, db, rid, actions, |row| row.meta.progress = value);
+    }
+}
+
+/// How often the card comes back once completed.
+fn repeat_ui(ui: &mut Ui, ws: &mut Workspace, db: &str, rid: &str, lang: Lang, actions: &mut Vec<DbAction>) {
+    let Some(current) = ws.dbs.get(db).and_then(|d| d.rows.get(rid)).map(|r| r.meta.repeat.clone()) else { return };
+    for (value, key) in
+        [("", "repeat_never"), ("daily", "repeat_daily"), ("weekly", "repeat_weekly"), ("monthly", "repeat_monthly")]
+    {
+        if ui.selectable_label(current == value, tr(lang, key)).clicked() {
+            save(ws, db, rid, actions, |row| row.meta.repeat = value.to_string());
+            ui.close();
         }
     }
 }
@@ -730,23 +817,6 @@ fn date_ui(
     });
     let today = jiff::ZonedDateTime::now().date();
     let mut next = None;
-    if let (Some(p), Some(mut date)) = (prop, current) {
-        ui.horizontal(|ui| {
-            let before = date;
-            ui.add(
-                egui_extras::DatePickerButton::new(&mut date)
-                    .id_salt(&format!("card-date-{}", p.id))
-                    .show_icon(false)
-                    .calendar_week(false),
-            );
-            if date != before {
-                next = Some(PropValue::Date(date.to_string()));
-            }
-            if crate::widgets::icon_button(ui, "×", tr(lang, "clear")).clicked() {
-                next = Some(PropValue::Empty);
-            }
-        });
-    }
     ui.horizontal_wrapped(|ui| {
         for (key, days) in [("card_today", 0), ("card_tomorrow", 1), ("card_next_week", 7)] {
             let day = today.checked_add(jiff::Span::new().days(days)).unwrap_or(today);
@@ -754,6 +824,9 @@ fn date_ui(
             if ui.add(egui::Button::selectable(current == Some(day), text)).clicked() {
                 next = Some(PropValue::Date(day.to_string()));
             }
+        }
+        if current.is_some() && crate::widgets::icon_button(ui, "×", tr(lang, "clear")).clicked() {
+            next = Some(PropValue::Empty);
         }
     });
     if let Some(value) = next {
@@ -781,15 +854,7 @@ fn complete_circle(
     let done = current.iter().any(|v| gprop.option(v).is_some_and(|o| o.group == Some(StatusGroup::Complete)));
     let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(24.0), Sense::click());
     crate::widgets::a11y(&r, tr(lang, "card_complete"));
-    let center = rect.center();
-    if done {
-        ui.painter().circle_filled(center, 10.0, pal.accent);
-        let points = [(-4.5, 0.0), (-1.2, 3.4), (4.8, -3.2)].map(|(x, y)| center + egui::vec2(x, y));
-        ui.painter().line(points.to_vec(), Stroke::new(1.8, pal.bg));
-    } else {
-        let color = if r.hovered() { pal.accent } else { pal.text_faint };
-        ui.painter().circle_stroke(center, 10.0, Stroke::new(1.5, color));
-    }
+    paint_round_mark(ui, rect.center(), 10.0, done, r.hovered(), pal);
     if r.on_hover_text(tr(lang, "card_complete")).clicked() {
         let target = if done { in_group(StatusGroup::ToDo) } else { Some(complete) };
         if let Some(o) = target {
@@ -798,11 +863,43 @@ fn complete_circle(
     }
 }
 
+fn paint_round_mark(ui: &Ui, center: egui::Pos2, radius: f32, done: bool, hovered: bool, pal: &Palette) {
+    if done {
+        ui.painter().circle_filled(center, radius, pal.accent);
+        let points = [(-0.45, 0.0), (-0.12, 0.34), (0.48, -0.32)].map(|(x, y)| center + egui::vec2(x, y) * radius);
+        ui.painter().line(points.to_vec(), Stroke::new(1.7, pal.bg));
+    } else {
+        let color = if hovered { pal.accent } else { pal.text_faint };
+        ui.painter().circle_stroke(center, radius, Stroke::new(1.4, color));
+    }
+}
+
 fn title_of(ws: &Workspace, db: &str, rid: &str, lang: Lang) -> String {
     match ws.dbs[db].rows.get(rid) {
         Some(r) if !r.meta.title.is_empty() => r.meta.title.clone(),
         _ => tr(lang, "untitled").to_string(),
     }
+}
+
+/// The cards this one can wait for.
+fn link_menu(ui: &mut Ui, ws: &mut Workspace, db: &str, rid: &str, lang: Lang, actions: &mut Vec<DbAction>) {
+    let depends = depends_on(ws, db, rid);
+    let mut others: Vec<(String, String)> = ws.dbs[db]
+        .live_rows()
+        .map(|r| r.meta.id.clone())
+        .filter(|id| id != rid && !depends.contains(id) && !waits_for(ws, db, id, rid))
+        .map(|id| (title_of(ws, db, &id, lang), id))
+        .collect();
+    others.sort_by_key(|(title, _)| title.to_lowercase());
+    ui.label(RichText::new(tr(lang, "card_depends")).size(12.0));
+    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+        for (title, id) in others {
+            if ui.button(title).clicked() {
+                set_dependency(ws, db, rid, &id, true, lang, actions);
+                ui.close();
+            }
+        }
+    });
 }
 
 /// What the card waits for and what waits for it. Returns a linked card to show instead.
@@ -815,44 +912,27 @@ fn links_ui(
     lang: Lang,
     actions: &mut Vec<DbAction>,
 ) -> Option<String> {
-    let (mut go_to, mut remove, mut add) = (None, None, None);
-    ui.label(RichText::new(tr(lang, "card_links")).strong());
+    let (mut go_to, mut remove) = (None, None);
     let depends = depends_on(ws, db, rid);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(small(tr(lang, "card_depends"), pal));
-        for other in &depends {
-            if ui.link(title_of(ws, db, other, lang)).clicked() {
-                go_to = Some(other.clone());
-            }
-            if crate::widgets::icon_button(ui, "×", tr(lang, "remove")).clicked() {
-                remove = Some(other.clone());
-            }
-        }
-        ui.menu_button(format!("+  {}", tr(lang, "card_link")), |ui| {
-            let mut others: Vec<(String, String)> = ws.dbs[db]
-                .live_rows()
-                .map(|r| r.meta.id.clone())
-                .filter(|id| id != rid && !depends.contains(id) && !waits_for(ws, db, id, rid))
-                .map(|id| (title_of(ws, db, &id, lang), id))
-                .collect();
-            others.sort_by_key(|(title, _)| title.to_lowercase());
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                for (title, id) in others {
-                    if ui.button(title).clicked() {
-                        add = Some(id);
-                        ui.close();
-                    }
-                }
-            });
-        });
-    });
     let blocks = blocks_of(ws, db, rid);
-    if !blocks.is_empty() {
+    if depends.is_empty() && blocks.is_empty() {
+        return None;
+    }
+    ui.add_space(10.0);
+    for (key, list, can_remove) in [("card_depends", &depends, true), ("card_blocks", &blocks, false)] {
+        if list.is_empty() {
+            continue;
+        }
         ui.horizontal_wrapped(|ui| {
-            ui.label(small(tr(lang, "card_blocks"), pal));
-            for other in &blocks {
+            let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(18.0), Sense::hover());
+            crate::icons::paint(ui.painter(), rect.shrink(1.0), Icon::Link, pal.text_faint, pal.bg);
+            ui.label(small(tr(lang, key), pal));
+            for other in list {
                 if ui.link(title_of(ws, db, other, lang)).clicked() {
                     go_to = Some(other.clone());
+                }
+                if can_remove && crate::widgets::icon_button(ui, "×", tr(lang, "remove")).clicked() {
+                    remove = Some(other.clone());
                 }
             }
         });
@@ -860,10 +940,168 @@ fn links_ui(
     if let Some(other) = remove {
         set_dependency(ws, db, rid, &other, false, lang, actions);
     }
-    if let Some(other) = add {
-        set_dependency(ws, db, rid, &other, true, lang, actions);
-    }
     go_to
+}
+
+/// Pick files and join them to the card, adding the field to the board the first time.
+fn attach(ws: &mut Workspace, db: &str, rid: &str, lang: Lang, actions: &mut Vec<DbAction>) {
+    let Some(paths) = rfd::FileDialog::new().set_title(tr(lang, "add_files")).pick_files() else { return };
+    let prop = ws.dbs[db].schema.properties.iter().find(|p| p.kind == PropKind::Files).cloned();
+    let prop = prop.or_else(|| new_field(ws, db, PropKind::Files, FILES, lang, actions));
+    let Some(p) = prop else { return };
+    let mut files = match ws.dbs[db].rows.get(rid).map(|r| r.value(&p)) {
+        Some(PropValue::Multi(v)) => v,
+        _ => Vec::new(),
+    };
+    for path in paths {
+        match ws.add_asset(&path) {
+            Ok(rel) => files.push(rel),
+            Err(e) => actions.push(DbAction::Error(e.to_string())),
+        }
+    }
+    set_row_value(ws, db, rid, &p, PropValue::Multi(files), actions);
+}
+
+/// A rounded chip: its icon, and its value when it has one.
+fn chip(
+    ui: &mut Ui,
+    pal: &Palette,
+    icon: Icon,
+    text: &str,
+    dot: Option<Color32>,
+    color: Color32,
+    label: &str,
+) -> egui::Response {
+    let galley = (!text.is_empty()).then(|| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(13.0), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(220.0);
+        ui.painter().layout_job(job)
+    });
+    let text_width = galley.as_ref().map_or(0.0, |g| g.size().x + 6.0);
+    let dot_width = if dot.is_some() { 12.0 } else { 0.0 };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(32.0 + text_width + dot_width, 28.0), Sense::click());
+    let fill = if r.hovered() { pal.active } else { pal.sidebar };
+    ui.painter().rect_filled(rect, CornerRadius::same(14), fill);
+    let icon_rect = egui::Rect::from_center_size(rect.left_center() + egui::vec2(16.0, 0.0), egui::Vec2::splat(15.0));
+    let tint = if text.is_empty() { pal.text_faint } else { color };
+    crate::icons::paint(ui.painter(), icon_rect, icon, tint, fill);
+    let mut x = rect.left() + 30.0;
+    if let Some(dot) = dot {
+        ui.painter().circle_filled(egui::pos2(x + 4.0, rect.center().y), 4.0, dot);
+        x += 12.0;
+    }
+    if let Some(g) = galley {
+        ui.painter().galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, color);
+    }
+    crate::widgets::a11y(&r, label);
+    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    r.on_hover_text(label)
+}
+
+/// An icon that does something, named on hover.
+fn icon_tool(ui: &mut Ui, pal: &Palette, icon: Icon, label: &str, color: Color32) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(32.0, 28.0), Sense::click());
+    let fill = if r.hovered() { pal.active } else { Color32::TRANSPARENT };
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    let inner = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(17.0));
+    let color = if ui.is_enabled() { color } else { pal.text_faint };
+    crate::icons::paint(ui.painter(), inner, icon, color, pal.bg);
+    crate::widgets::a11y(&r, label);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+}
+
+fn date_of(ws: &Workspace, db: &str, rid: &str, prop: Option<&Property>) -> Option<jiff::civil::Date> {
+    match ws.dbs[db].rows.get(rid)?.value(prop?) {
+        PropValue::Date(s) => s.get(..10)?.parse().ok(),
+        _ => None,
+    }
+}
+
+/// A date as people say it, and the colour that tells how urgent it is.
+fn day_label(day: jiff::civil::Date, today: jiff::civil::Date, pal: &Palette, lang: Lang) -> (String, Color32) {
+    if day == today {
+        (tr(lang, "card_today").to_string(), pal.accent)
+    } else if Some(day) == today.tomorrow().ok() {
+        (tr(lang, "card_tomorrow").to_string(), pal.text)
+    } else {
+        let text = format!("{:02}.{:02}.{}", day.day(), day.month(), day.year());
+        (text, if day < today { pal.danger } else { pal.text })
+    }
+}
+
+/// Quick choices, then a small month to pick any other day.
+#[allow(clippy::too_many_arguments)]
+fn date_menu(
+    ui: &mut Ui,
+    ws: &mut Workspace,
+    db: &str,
+    rid: &str,
+    prop: Option<&Property>,
+    names: [&'static str; 3],
+    month: &mut Option<jiff::civil::Date>,
+    pal: &Palette,
+    lang: Lang,
+    actions: &mut Vec<DbAction>,
+) {
+    date_ui(ui, ws, db, rid, prop, names, pal, lang, actions);
+    let current = date_of(ws, db, rid, prop);
+    let today = jiff::ZonedDateTime::now().date();
+    let first = month.unwrap_or_else(|| current.unwrap_or(today).first_of_month());
+    let step = |n: i64| first.checked_add(jiff::Span::new().months(n)).unwrap_or(first);
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if crate::widgets::icon_button(ui, "‹", tr(lang, "month_previous")).clicked() {
+            *month = Some(step(-1));
+        }
+        ui.label(RichText::new(format!("{:02} / {}", first.month(), first.year())).size(13.0));
+        if crate::widgets::icon_button(ui, "›", tr(lang, "month_next")).clicked() {
+            *month = Some(step(1));
+        }
+    });
+    let offset = first.weekday().to_monday_zero_offset();
+    let mut picked = None;
+    egui::Grid::new("card-month").spacing(egui::vec2(2.0, 2.0)).show(ui, |ui| {
+        for cell in 0..offset + first.days_in_month() {
+            if cell < offset {
+                ui.label("");
+            } else if let Ok(day) = jiff::civil::Date::new(first.year(), first.month(), cell - offset + 1) {
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(28.0, 24.0), Sense::click());
+                let on = current == Some(day);
+                if on || r.hovered() {
+                    let fill = if on { pal.accent } else { pal.active };
+                    ui.painter().rect_filled(rect, CornerRadius::same(12), fill);
+                }
+                let color = if on {
+                    pal.bg
+                } else if day == today {
+                    pal.accent
+                } else {
+                    pal.text
+                };
+                let number = day.day().to_string();
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    number,
+                    FontId::proportional(12.5),
+                    color,
+                );
+                crate::widgets::a11y(&r, &day.to_string());
+                if r.clicked() {
+                    picked = Some(day);
+                }
+            }
+            if cell % 7 == 6 {
+                ui.end_row();
+            }
+        }
+    });
+    if let Some(day) = picked {
+        let prop = prop.cloned().or_else(|| new_field(ws, db, PropKind::Date, names, lang, actions));
+        if let Some(p) = prop {
+            set_row_value(ws, db, rid, &p, PropValue::Date(day.to_string()), actions);
+        }
+    }
 }
 
 #[cfg(test)]

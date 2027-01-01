@@ -27,6 +27,18 @@ pub enum Icon {
     Web,
     WebOff,
     File,
+    // the card
+    Columns,
+    Tag,
+    Calendar,
+    Bell,
+    Repeat,
+    Link,
+    Clip,
+    Copy,
+    Move,
+    Archive,
+    Check,
 }
 
 /// Draw `icon` in one colour inside `rect`; `hole` is the colour behind it (for cut-outs).
@@ -196,6 +208,92 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, w: Color32, hole: Color3
             painter.add(PathShape::line(meridian, Stroke::new(stroke.width * 0.8, w)));
             painter.line_segment([at(0.2, 0.84), at(0.82, 0.16)], Stroke::new(stroke.width * 1.5, hole));
             painter.line_segment([at(0.2, 0.84), at(0.82, 0.16)], stroke);
+        }
+        Icon::Columns => {
+            for (x, bottom) in [(0.18, 0.82), (0.43, 0.62), (0.68, 0.72)] {
+                let r = Rect::from_min_max(at(x, 0.18), at(x + 0.15, bottom));
+                painter.rect_stroke(r, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
+            }
+        }
+        Icon::Tag => {
+            let p = [(0.14, 0.16), (0.48, 0.16), (0.86, 0.54), (0.54, 0.86), (0.14, 0.48), (0.14, 0.16)];
+            painter.add(PathShape::line(p.map(|(x, y)| at(x, y)).to_vec(), stroke));
+            painter.circle_filled(at(0.31, 0.33), s * 0.06, w);
+        }
+        Icon::Calendar => {
+            let r = Rect::from_min_max(at(0.16, 0.22), at(0.84, 0.84));
+            painter.rect_stroke(r, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
+            painter.line_segment([at(0.16, 0.42), at(0.84, 0.42)], stroke);
+            for x in [0.34, 0.66] {
+                painter.line_segment([at(x, 0.12), at(x, 0.3)], stroke);
+            }
+        }
+        Icon::Bell => {
+            let p = [
+                (0.2, 0.7),
+                (0.28, 0.58),
+                (0.28, 0.42),
+                (0.35, 0.26),
+                (0.5, 0.19),
+                (0.65, 0.26),
+                (0.72, 0.42),
+                (0.72, 0.58),
+                (0.8, 0.7),
+                (0.2, 0.7),
+            ];
+            painter.add(PathShape::line(p.map(|(x, y)| at(x, y)).to_vec(), stroke));
+            painter.line_segment([at(0.43, 0.84), at(0.57, 0.84)], stroke);
+        }
+        Icon::Repeat => {
+            let top = [(0.2, 0.52), (0.2, 0.32), (0.76, 0.32)];
+            let bottom = [(0.8, 0.48), (0.8, 0.68), (0.24, 0.68)];
+            painter.add(PathShape::line(top.map(|(x, y)| at(x, y)).to_vec(), stroke));
+            painter.add(PathShape::line(bottom.map(|(x, y)| at(x, y)).to_vec(), stroke));
+            painter.add(PathShape::line(vec![at(0.64, 0.19), at(0.78, 0.32), at(0.64, 0.45)], stroke));
+            painter.add(PathShape::line(vec![at(0.36, 0.55), at(0.22, 0.68), at(0.36, 0.81)], stroke));
+        }
+        Icon::Link => {
+            painter.line_segment([at(0.38, 0.62), at(0.62, 0.38)], stroke);
+            let a = [(0.46, 0.3), (0.62, 0.15), (0.85, 0.38), (0.7, 0.54)];
+            let b = [(0.54, 0.7), (0.38, 0.85), (0.15, 0.62), (0.3, 0.46)];
+            painter.add(PathShape::line(a.map(|(x, y)| at(x, y)).to_vec(), stroke));
+            painter.add(PathShape::line(b.map(|(x, y)| at(x, y)).to_vec(), stroke));
+        }
+        Icon::Clip => {
+            let p = [
+                (0.68, 0.34),
+                (0.68, 0.72),
+                (0.5, 0.86),
+                (0.32, 0.72),
+                (0.32, 0.24),
+                (0.44, 0.14),
+                (0.56, 0.24),
+                (0.56, 0.68),
+                (0.5, 0.72),
+                (0.44, 0.68),
+                (0.44, 0.34),
+            ];
+            painter.add(PathShape::line(p.map(|(x, y)| at(x, y)).to_vec(), stroke));
+        }
+        Icon::Copy => {
+            let front = Rect::from_min_max(at(0.34, 0.34), at(0.84, 0.84));
+            painter.rect_stroke(front, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
+            let back = [(0.22, 0.64), (0.16, 0.64), (0.16, 0.16), (0.64, 0.16), (0.64, 0.24)];
+            painter.add(PathShape::line(back.map(|(x, y)| at(x, y)).to_vec(), stroke));
+        }
+        Icon::Move => {
+            painter.line_segment([at(0.18, 0.5), at(0.82, 0.5)], stroke);
+            painter.add(PathShape::line(vec![at(0.58, 0.27), at(0.82, 0.5), at(0.58, 0.73)], stroke));
+        }
+        Icon::Archive => {
+            let lid = Rect::from_min_max(at(0.14, 0.18), at(0.86, 0.36));
+            painter.rect_stroke(lid, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
+            painter.add(PathShape::line(vec![at(0.2, 0.36), at(0.2, 0.82), at(0.8, 0.82), at(0.8, 0.36)], stroke));
+            painter.line_segment([at(0.4, 0.54), at(0.6, 0.54)], stroke);
+        }
+        Icon::Check => {
+            painter.circle_stroke(at(0.5, 0.5), s * 0.38, stroke);
+            painter.add(PathShape::line(vec![at(0.32, 0.51), at(0.45, 0.64), at(0.69, 0.38)], stroke));
         }
         Icon::About => {
             // a letter i

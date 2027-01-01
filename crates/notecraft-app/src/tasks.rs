@@ -111,6 +111,7 @@ pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
                 }
             }
             row.meta.repeat = repeat;
+            row.meta.progress = 0;
             row.meta.reminder = reminder;
             row.touch();
         }
@@ -167,6 +168,7 @@ pub fn move_card(ws: &mut Workspace, from: &str, row: &str, to: &str) -> notecra
         r.meta.icon = card.meta.icon.clone();
         r.meta.cover = card.meta.cover.clone();
         r.meta.reminder = card.meta.reminder.clone();
+        r.meta.progress = card.meta.progress;
         r.meta.repeat = card.meta.repeat.clone();
         r.touch();
     }

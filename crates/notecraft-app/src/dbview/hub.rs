@@ -166,9 +166,16 @@ impl DbUi {
             let open = found.iter().filter(|e| e.db == id).count();
             let late = found.iter().filter(|e| e.db == id && e.due.is_some_and(|d| d < today)).count();
             let name = if title.is_empty() { tr(lang, "untitled") } else { &title };
+            let percent = ws.dbs.get(&id).and_then(|d| {
+                let status = d.schema.properties.iter().find(|p| p.kind == PropKind::Status);
+                database::board_progress(d.live_rows(), status).map(|(percent, ..)| percent)
+            });
             let mut detail = format!("{open} {}", tr(lang, "hub_open"));
             if late > 0 {
                 detail = format!("{detail} · {late} {}", tr(lang, "due_late").to_lowercase());
+            }
+            if let Some(percent) = percent {
+                detail = format!("{detail} · {percent}%");
             }
             let line = egui::Button::new(RichText::new(name).size(15.0).color(pal.text))
                 .frame_when_inactive(false)

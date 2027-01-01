@@ -505,6 +505,14 @@ pub struct RowMeta {
     /// `daily`, `weekly` or `monthly`: a new copy is made when this one is completed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub repeat: String,
+    /// Percent done, set by hand on a card that has no checklist.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub progress: u8,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // the shape serde asks for
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -922,6 +930,40 @@ pub fn checklist(blocks: &[Block]) -> Option<(usize, usize)> {
         }
     }
     (total > 0).then_some((done, total))
+}
+
+/// How far a card is, in percent: a completed card is done, else its checklist speaks, else the
+/// figure set by hand.
+pub fn card_progress(row: &Row, status: Option<&Property>) -> usize {
+    let complete =
+        status.and_then(|p| p.option(&row.value(p).display())).is_some_and(|o| o.group == Some(StatusGroup::Complete));
+    match checklist(&row.blocks) {
+        _ if complete => 100,
+        Some((done, total)) => done * 100 / total,
+        None => usize::from(row.meta.progress.min(100)),
+    }
+}
+
+/// `(percent, completed cards, cards)` over a whole board. Every card weighs the same; a card put
+/// away counts only if it was completed.
+pub fn board_progress<'a>(
+    rows: impl Iterator<Item = &'a Row>,
+    status: Option<&Property>,
+) -> Option<(usize, usize, usize)> {
+    let (mut sum, mut done, mut total) = (0, 0, 0);
+    for row in rows {
+        let value = card_progress(row, status);
+        let complete = status
+            .and_then(|p| p.option(&row.value(p).display()))
+            .is_some_and(|o| o.group == Some(StatusGroup::Complete));
+        if row.meta.archived && !complete {
+            continue;
+        }
+        sum += value;
+        done += usize::from(complete);
+        total += 1;
+    }
+    (total > 0).then(|| (sum / total, done, total))
 }
 
 /// The property a view groups by (boards fall back to the first status or select).

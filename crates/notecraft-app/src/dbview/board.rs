@@ -2,6 +2,7 @@
 
 use super::links::{blocks_of, depends_on, depends_prop};
 use super::*;
+use crate::icons::Icon;
 use eframe::egui::{Rect, Stroke, StrokeKind};
 use notecraft_core::database::StatusGroup;
 
@@ -66,7 +67,7 @@ fn progress_bar(ui: &mut Ui, pal: &Palette, done: usize, total: usize, width: f3
     ui.painter().rect_filled(rect, CornerRadius::same(2), pal.border);
     let mut fill = rect;
     fill.set_width(rect.width() * done as f32 / total.max(1) as f32);
-    ui.painter().rect_filled(fill, CornerRadius::same(2), pal.text);
+    ui.painter().rect_filled(fill, CornerRadius::same(2), pal.accent);
 }
 
 impl DbUi {
@@ -100,6 +101,17 @@ impl DbUi {
             }
         }
         self.search_bar(ui, ws, db, &key, &mut groups, &gprop, &schema, pal, lang);
+        // the project bar above already says it for a picked project
+        if let Some((percent, done, total)) =
+            database::board_progress(ws.dbs[db].live_rows(), status.as_ref()).filter(|_| picked.is_none())
+        {
+            ui.horizontal(|ui| {
+                progress_bar(ui, pal, percent, 100, 220.0);
+                let text = format!("{percent}% · {done}/{total} {}", tr(lang, "board_progress"));
+                ui.label(small(&text, pal));
+            });
+            ui.add_space(8.0);
+        }
         let visible = schema.visible_props(view);
         let dates: Vec<Property> = visible
             .iter()
@@ -195,13 +207,10 @@ impl DbUi {
                                                 ui.spacing_mut().item_spacing.y = 6.0;
                                                 let row = &ws.dbs[db].rows[rid];
                                                 let labels = labels_of(&schema, &gprop);
-                                                if let Some(p) = labels {
-                                                    label_bars(ui, p, &row.value(p), pal);
-                                                }
                                                 if let Some(p) = &project {
                                                     let names = ws.display_value(db, row, p);
                                                     if !names.is_empty() {
-                                                        crate::widgets::pill(ui, pal, &names, "blue", false);
+                                                        ui.label(small(&names, pal));
                                                     }
                                                 }
                                                 let title = if row.meta.title.is_empty() {
@@ -214,9 +223,16 @@ impl DbUi {
                                                 } else {
                                                     format!("{} ", row.meta.icon)
                                                 };
-                                                ui.label(
-                                                    RichText::new(format!("{icon}{title}")).size(14.5).color(pal.text),
-                                                );
+                                                ui.horizontal_top(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                                    if let Some(p) = labels {
+                                                        label_dots(ui, p, &row.value(p), pal);
+                                                    }
+                                                    let text = RichText::new(format!("{icon}{title}"))
+                                                        .size(14.5)
+                                                        .color(pal.text);
+                                                    ui.add(egui::Label::new(text).wrap());
+                                                });
                                                 // the due date of a card: its first date that is filled in
                                                 let due =
                                                     dates.iter().find(|p| matches!(row.value(p), PropValue::Date(_)));
@@ -239,39 +255,64 @@ impl DbUi {
                                                     .filter(|d| !is_done(ws, db, d, status.as_ref()))
                                                     .count();
                                                 let blocking = blocks_of(ws, db, rid).len();
-                                                if waiting + blocking > 0 {
-                                                    ui.horizontal(|ui| {
+                                                let tasks = database::checklist(&row.blocks);
+                                                let done_card = is_done(ws, db, rid, status.as_ref());
+                                                let by_hand = usize::from(row.meta.progress).min(100);
+                                                let repeats = !row.meta.repeat.is_empty();
+                                                let reminds = !row.meta.reminder.is_empty();
+                                                if date.is_some()
+                                                    || tasks.is_some()
+                                                    || waiting + blocking > 0
+                                                    || repeats
+                                                    || reminds
+                                                {
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 10.0;
+                                                        let faint = pal.text_secondary;
+                                                        if let Some((text, urgency)) = &date {
+                                                            let color = match urgency {
+                                                                2 => pal.danger,
+                                                                1 => pal.option_tokens("orange").1,
+                                                                _ => faint,
+                                                            };
+                                                            // the red date says it is late
+                                                            let short =
+                                                                text.rsplit(" · ").next().unwrap_or(text.as_str());
+                                                            meta(ui, Icon::Calendar, short, color, text, pal);
+                                                        }
+                                                        if let Some((done, total)) = tasks {
+                                                            let text = format!("{done}/{total}");
+                                                            meta(ui, Icon::Check, &text, faint, &text, pal);
+                                                        }
                                                         if waiting > 0 {
-                                                            let text =
+                                                            let label =
                                                                 format!("{} · {waiting}", tr(lang, "card_waiting"));
-                                                            crate::widgets::pill(ui, pal, &text, "orange", false);
+                                                            let color = pal.option_tokens("orange").1;
+                                                            let n = waiting.to_string();
+                                                            meta(ui, Icon::Clock, &n, color, &label, pal);
                                                         }
                                                         if blocking > 0 {
-                                                            let text =
+                                                            let label =
                                                                 format!("{} · {blocking}", tr(lang, "card_blocks"));
-                                                            crate::widgets::pill(ui, pal, &text, "gray", false);
+                                                            let n = blocking.to_string();
+                                                            meta(ui, Icon::Link, &n, faint, &label, pal);
+                                                        }
+                                                        if repeats {
+                                                            let label = tr(lang, "card_repeat");
+                                                            meta(ui, Icon::Repeat, "", faint, label, pal);
+                                                        }
+                                                        if reminds {
+                                                            meta(ui, Icon::Bell, "", faint, &row.meta.reminder, pal);
                                                         }
                                                     });
                                                 }
-                                                let tasks = database::checklist(&row.blocks);
-                                                if date.is_some() || tasks.is_some() {
-                                                    ui.horizontal(|ui| {
-                                                        if let Some((done, total)) = tasks {
-                                                            progress_bar(ui, pal, done, total, 60.0);
-                                                            ui.label(small(&format!("{done}/{total}"), pal));
-                                                        }
-                                                        if let Some((text, urgency)) = &date {
-                                                            let color = match urgency {
-                                                                2 => "red",
-                                                                1 => "orange",
-                                                                _ => "gray",
-                                                            };
-                                                            ui.with_layout(
-                                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                                |ui| crate::widgets::pill(ui, pal, text, color, false),
-                                                            );
-                                                        }
-                                                    });
+                                                // a thin line: how far the card has gone
+                                                let part = match tasks {
+                                                    Some((done, total)) => Some((done, total)),
+                                                    None => (by_hand > 0 && !done_card).then_some((by_hand, 100)),
+                                                };
+                                                if let Some((done, total)) = part {
+                                                    thin_bar(ui, pal, done, total);
                                                 }
                                             })
                                         });
@@ -673,21 +714,34 @@ fn labels_of<'a>(schema: &'a database::Schema, gprop: &Property) -> Option<&'a P
     schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id)
 }
 
-/// The labels of a card as short strokes of their colour; the name shows on hover.
-fn label_bars(ui: &mut Ui, labels: &Property, value: &PropValue, pal: &Palette) {
+/// The labels of a card as dots of their colour before the title; the name shows on hover.
+fn label_dots(ui: &mut Ui, labels: &Property, value: &PropValue, pal: &Palette) {
     let PropValue::Multi(chosen) = value else { return };
-    if chosen.is_empty() {
-        return;
+    for o in labels.options.iter().filter(|o| chosen.contains(&o.name)) {
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(9.0, 18.0), Sense::hover());
+        ui.painter().circle_filled(rect.center(), 4.0, pal.option_tokens(&o.color).2);
+        r.on_hover_text(&o.name);
     }
-    let chosen: Vec<_> = labels.options.iter().filter(|o| chosen.contains(&o.name)).collect();
-    let width = (chosen.len() as f32 * 36.0).min(ui.available_width());
-    let (area, _) = ui.allocate_exact_size(egui::vec2(width, 6.0), Sense::hover());
-    for (n, o) in chosen.iter().enumerate() {
-        let min = area.min + egui::vec2(n as f32 * 36.0, 0.0);
-        let rect = egui::Rect::from_min_size(min, egui::vec2(32.0, 6.0));
-        ui.painter().rect_filled(rect, CornerRadius::same(3), pal.option_tokens(&o.color).2);
-        ui.interact(rect, ui.scope_id().with(("label", &o.name)), Sense::hover()).on_hover_text(&o.name);
-    }
+}
+
+/// One fact about a card: a small icon and, when it helps, a few characters.
+fn meta(ui: &mut Ui, icon: Icon, text: &str, color: Color32, label: &str, pal: &Palette) {
+    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.0), color);
+    let width = 13.0 + if text.is_empty() { 0.0 } else { galley.size().x + 4.0 };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 16.0), Sense::hover());
+    let at = egui::Rect::from_center_size(rect.left_center() + egui::vec2(6.5, 0.0), Vec2::splat(13.0));
+    crate::icons::paint(ui.painter(), at, icon, color, pal.popup_bg);
+    ui.painter().galley(egui::pos2(rect.left() + 17.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, label));
+    r.on_hover_text(label);
+}
+
+fn thin_bar(ui: &mut Ui, pal: &Palette, done: usize, total: usize) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(2), pal.active);
+    let mut fill = rect;
+    fill.set_width(rect.width() * done as f32 / total.max(1) as f32);
+    ui.painter().rect_filled(fill, CornerRadius::same(2), pal.accent);
 }
 
 #[cfg(test)]

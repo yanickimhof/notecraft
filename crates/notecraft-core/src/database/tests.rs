@@ -190,3 +190,22 @@ fn a_card_dropped_on_a_board_keeps_its_place() {
     assert_eq!(move_card(&shown, &column, "b", None), ids(&["a", "c", "b", "d"]));
     assert_eq!(move_card(&shown, &[], "a", None), ids(&["b", "c", "d", "a"]));
 }
+
+#[test]
+fn a_board_weighs_checklists_and_figures_set_by_hand() {
+    let mut status = Property::new("Status", PropKind::Status);
+    let option = |name: &str, group| SelectOption { name: name.into(), color: "gray".into(), group: Some(group) };
+    status.options = vec![option("Open", StatusGroup::ToDo), option("Done", StatusGroup::Complete)];
+    let mut done = Row::new("done");
+    done.set_value(&status, PropValue::Select("Done".into()));
+    let mut listed = Row::new("checklist");
+    listed.blocks = blocks::from_markdown("- [x] one\n- [ ] two");
+    listed.meta.progress = 100;
+    let mut by_hand = Row::new("by hand");
+    by_hand.meta.progress = 75;
+    let mut dropped = Row::new("put away, unfinished");
+    dropped.meta.archived = true;
+    let rows = [done, listed, by_hand, dropped];
+    assert_eq!(board_progress(rows.iter(), Some(&status)), Some((75, 1, 3)));
+    assert!(board_progress([].iter(), Some(&status)).is_none());
+}
