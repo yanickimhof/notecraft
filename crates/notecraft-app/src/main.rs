@@ -41,6 +41,7 @@ mod settings;
 mod sidebar;
 mod svg_export;
 mod tags_ui;
+mod tasks;
 mod theme;
 mod tray;
 mod vault_ui;

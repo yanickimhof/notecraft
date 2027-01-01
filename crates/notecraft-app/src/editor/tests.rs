@@ -64,6 +64,7 @@ fn a_page_with_every_block_kind_survives_frames_clicks_and_keys() {
                     key: "smoke",
                     meeting: &meeting,
                     db_titles: &[],
+                    boards: &[],
                     embed: &embed,
                 };
                 state.show(ui, &mut blocks, &env);
@@ -200,6 +201,7 @@ fn the_column_bar_shows_on_hover_and_adds_a_column() {
                 key: "cols",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             state.show(ui, blocks, &env);
@@ -248,6 +250,7 @@ fn a_speaker_is_renamed_with_one_click_and_enter() {
                 key: "spk",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             for a in state.show(ui, blocks, &env).actions {
@@ -329,6 +332,7 @@ fn a_merged_cell_is_typed_in_and_keeps_its_merge() {
                 key: "tbl",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             state.show(ui, blocks, &env);
@@ -373,6 +377,7 @@ fn table_rows_and_columns_move_by_dragging() {
                 key: "tbl",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             state.show(ui, blocks, &env);
@@ -423,6 +428,7 @@ fn simple_table_keeps_typed_spaces_and_arrows_move_between_cells() {
                 key: "tbl",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             state.show(ui, blocks, &env);
@@ -514,6 +520,7 @@ fn frame_times(sections: usize, frames: usize) -> (usize, f64, f64, f64) {
                     key: "load",
                     meeting: &meeting,
                     db_titles: &[],
+                    boards: &[],
                     embed: &embed,
                 };
                 state.show(ui, &mut blocks, &env);
@@ -653,6 +660,7 @@ fn content_height(skip: bool) -> (f32, usize) {
                     key: "skip",
                     meeting: &meeting,
                     db_titles: &[],
+                    boards: &[],
                     embed: &embed,
                 };
                 let start = ui.min_rect().min.y;
@@ -704,6 +712,7 @@ fn picking_a_transcription_template_takes_one_click_each_time() {
                 key: "tpl",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             for a in state.show(ui, blocks, &env).actions {
@@ -745,6 +754,7 @@ fn editor_harness(blocks: Vec<Block>) -> egui_kittest::Harness<'static, (EditorS
                 key: "del",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             state.show(ui, blocks, &env);
@@ -1000,6 +1010,7 @@ fn shift_arrow_at_the_edge_of_a_cell_selects_the_neighbouring_cells() {
                 key: "tbl",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             state.show(ui, blocks, &env);
@@ -1048,6 +1059,7 @@ fn table_harness_n(mds: &[&str]) -> (egui_kittest::Harness<'static, (EditorState
                 key: "tbl",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             state.show(ui, blocks, &env);
@@ -1597,6 +1609,7 @@ fn page_harness(
                 key: "ui",
                 meeting: &meeting,
                 db_titles: &[],
+                boards: &[],
                 embed: &embed,
             };
             state.show(ui, blocks, &env);

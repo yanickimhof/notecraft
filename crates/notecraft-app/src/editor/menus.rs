@@ -261,6 +261,11 @@ impl EditorState {
                                 deferred.push(Deferred::Slash(i, it.key));
                             }
                         }
+                        if slash.mode == SlashMode::TurnInto {
+                            if let Some(db) = task_boards(ui, env, &blocks[i]) {
+                                deferred.push(Deferred::ToTask(i, db));
+                            }
+                        }
                     });
             });
         });
@@ -417,6 +422,10 @@ impl EditorState {
                                         deferred.push(Deferred::TurnInto(i, it.key));
                                         acted = true;
                                     }
+                                }
+                                if let Some(db) = task_boards(ui, env, &blocks[i]) {
+                                    deferred.push(Deferred::ToTask(i, db));
+                                    acted = true;
                                 }
                             });
                         } else {
@@ -613,6 +622,9 @@ impl EditorState {
                 blocks.push(nb);
             }
             Deferred::SetCalloutIcon(i, e) => blocks[i].kind = BlockKind::Callout { icon: e },
+            Deferred::ToTask(i, db) => {
+                out.actions.push(Action::ToTask { block: blocks[i].id, db });
+            }
             Deferred::TurnInto(i, key) => {
                 let bid = blocks[i].id;
                 self.clear_focus();
@@ -740,4 +752,25 @@ impl EditorState {
             self.link_edit = Some((bid, a, b, url));
         }
     }
+}
+
+/// Under "Turn into": the boards the line can go to as a task.
+fn task_boards(ui: &mut Ui, env: &Env, block: &Block) -> Option<String> {
+    if env.boards.is_empty() || block.text.trim().is_empty() {
+        return None;
+    }
+    ui.add_space(4.0);
+    ui.separator();
+    ui.label(RichText::new(tr(env.lang, "task_in")).size(12.0).color(env.pal.text_secondary));
+    let mut picked = None;
+    for (id, title) in env.boards {
+        let name = if title.is_empty() { tr(env.lang, "untitled") } else { title };
+        let row = egui::Button::new(RichText::new(name).color(env.pal.text))
+            .frame_when_inactive(false)
+            .min_size(Vec2::new(ui.available_width(), 28.0));
+        if ui.add(row).clicked() {
+            picked = Some(id.clone());
+        }
+    }
+    picked
 }

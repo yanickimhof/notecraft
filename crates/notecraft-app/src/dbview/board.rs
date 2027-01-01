@@ -132,20 +132,33 @@ impl DbUi {
                         ui.vertical(|ui| {
                             ui.set_width(CARD_WIDTH + 26.0);
                             ui.set_min_height(160.0);
+                            let typing = self
+                                .renaming
+                                .as_ref()
+                                .is_some_and(|(v, old, _)| *v == view.id && g.key.as_ref() == Some(old));
+                            if typing {
+                                self.list_name_field(ui, ws, db, &gprop, actions);
+                            }
                             let header = ui.horizontal(|ui| {
+                                if typing {
+                                    return;
+                                }
                                 ui.style_mut().interaction.selectable_labels = false;
                                 group_label(ui, Some(&gprop), g.key.as_deref(), pal, lang);
                                 ui.label(small(&g.rows.len().to_string(), pal));
                                 ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
                             });
                             // the title is the handle of the column
-                            if let Some(key) = g.key.as_ref().filter(|_| gprop.kind.has_options()) {
+                            if let Some(key) = g.key.as_ref().filter(|_| gprop.kind.has_options() && !typing) {
                                 let id = Id::unique(("column", db, &view.id, key));
                                 let r = ui.interact(header.response.rect, id, Sense::click_and_drag());
                                 crate::widgets::a11y(&r, &format!("{}: {key}", tr(lang, "card_list")));
                                 r.context_menu(|ui| {
                                     super::cells::option_menu(ui, ws, db, &gprop, key, pal, lang, actions)
                                 });
+                                if r.clicked() {
+                                    self.renaming = Some((view.id.clone(), key.clone(), key.clone()));
+                                }
                                 if r.dragged() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                                     r.dnd_set_drag_payload(ColumnDrag(key.clone()));
@@ -157,6 +170,8 @@ impl DbUi {
                             for rid in &g.rows {
                                 let id = Id::unique(("card", db, rid, g.key.clone()));
                                 let dragging = ui.ctx().is_being_dragged(id);
+                                // the top of the card: a cover, when one was chosen for it
+                                let band = card_band(ws, db, rid);
                                 let body = |ui: &mut Ui| {
                                     let r = egui::Frame::NONE
                                         .fill(pal.popup_bg)
@@ -175,7 +190,14 @@ impl DbUi {
                                                 // selectable text would take the click meant for the card
                                                 ui.style_mut().interaction.selectable_labels = false;
                                                 ui.spacing_mut().item_spacing.y = 6.0;
+                                                if let Some(band) = band {
+                                                    paint_band(ui, band);
+                                                }
                                                 let row = &ws.dbs[db].rows[rid];
+                                                let labels = labels_of(&schema, &gprop);
+                                                if let Some(p) = labels {
+                                                    label_bars(ui, p, &row.value(p), pal);
+                                                }
                                                 if let Some(p) = &project {
                                                     let names = ws.display_value(db, row, p);
                                                     if !names.is_empty() {
@@ -198,7 +220,11 @@ impl DbUi {
                                                 // the due date of a card: its first date that is filled in
                                                 let due =
                                                     dates.iter().find(|p| matches!(row.value(p), PropValue::Date(_)));
-                                                for p in props.iter().filter(|p| due.is_none_or(|d| d.id != p.id)) {
+                                                for p in props
+                                                    .iter()
+                                                    .filter(|p| due.is_none_or(|d| d.id != p.id))
+                                                    .filter(|p| labels.is_none_or(|l| l.id != p.id))
+                                                {
                                                     show_value_readonly(ui, ws, db, rid, p, pal);
                                                 }
                                                 let date = due.and_then(|p| match row.value(p) {
@@ -354,7 +380,8 @@ impl DbUi {
                 }
             });
         });
-        self.card_dialog(ui.ctx(), ws, db, &gprop, pal, lang, actions);
+        let ordered = super::card::in_board_order(&gprop, Some(view));
+        self.card_dialog(ui.ctx(), ws, db, &ordered, pal, lang, actions);
         if let Some((moved, before)) = moved_column {
             if before.as_deref() != Some(moved.as_str()) {
                 let columns = database::move_card(&keys, &keys, &moved, before.as_deref());
@@ -371,6 +398,30 @@ impl DbUi {
         }
         if !column.contains(&rid) {
             set_row_value(ws, db, &rid, &gprop, group_value(&gprop, key), actions);
+        }
+    }
+
+    /// The title of a column while it is renamed: Enter or a click elsewhere keeps it, Escape does not.
+    fn list_name_field(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        db: &str,
+        gprop: &Property,
+        actions: &mut Vec<DbAction>,
+    ) {
+        let Some((_, old, text)) = &mut self.renaming else { return };
+        let r = ui.add(egui::TextEdit::singleline(text).hint_text(old.as_str()).desired_width(f32::INFINITY));
+        if !r.lost_focus() {
+            if !r.has_focus() {
+                r.request_focus();
+            }
+            return;
+        }
+        let (old, new) = (old.clone(), text.trim().to_string());
+        self.renaming = None;
+        if !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            super::cells::rename_option(ws, db, gprop, &old, &new, actions);
         }
     }
 
@@ -545,6 +596,56 @@ impl DbUi {
         ui.add_space(10.0);
         picked
     }
+}
+
+/// The coloured top of a card: two colours and a height.
+type Band = (Color32, Color32, f32);
+
+fn card_band(ws: &Workspace, db: &str, rid: &str) -> Option<Band> {
+    let row = ws.dbs.get(db)?.rows.get(rid)?;
+    let n = row.meta.cover.strip_prefix("gradient:")?.parse::<usize>().ok()?;
+    let (a, b) = crate::theme::COVERS[n % crate::theme::COVERS.len()];
+    Some((a, b, 32.0))
+}
+
+/// The property whose choices are shown as the labels of a card.
+fn labels_of<'a>(schema: &'a database::Schema, gprop: &Property) -> Option<&'a Property> {
+    schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id)
+}
+
+/// The labels of a card as short strokes of their colour; the name shows on hover.
+fn label_bars(ui: &mut Ui, labels: &Property, value: &PropValue, pal: &Palette) {
+    let PropValue::Multi(chosen) = value else { return };
+    if chosen.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for o in labels.options.iter().filter(|o| chosen.contains(&o.name)) {
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(32.0, 6.0), Sense::hover());
+            ui.painter().rect_filled(rect, CornerRadius::same(3), pal.option_tokens(&o.color).2);
+            r.on_hover_text(&o.name);
+        }
+    });
+}
+
+/// Painted edge to edge over the margin of the card, following its rounded corners.
+fn paint_band(ui: &mut Ui, (a, b, height): Band) {
+    const MARGIN: f32 = 12.0;
+    let (space, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height - MARGIN.min(height)), Sense::hover());
+    let top = space.min.y - MARGIN + 1.0;
+    let rect = egui::Rect::from_min_max(
+        egui::pos2(space.min.x - MARGIN + 1.0, top),
+        egui::pos2(space.max.x + MARGIN - 1.0, top + height),
+    );
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect.expand(1.0)));
+    // round ends in the two colours, the gradient between them
+    let end = |x: f32| egui::Rect::from_min_size(egui::pos2(x, rect.min.y), egui::vec2(MARGIN, rect.height()));
+    let corner = |nw: u8, ne: u8| CornerRadius { nw, ne, sw: 0, se: 0 };
+    painter.rect_filled(end(rect.min.x), corner(11, 0), a);
+    painter.rect_filled(end(rect.max.x - MARGIN), corner(0, 11), b);
+    crate::theme::paint_gradient(&painter, rect.shrink2(egui::vec2(MARGIN, 0.0)), a, b);
 }
 
 #[cfg(test)]

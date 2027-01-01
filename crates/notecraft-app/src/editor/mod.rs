@@ -78,6 +78,11 @@ pub enum Action {
         index: usize,
         replace: bool,
     },
+    /// Make a task of the line on the board `db`.
+    ToTask {
+        block: u64,
+        db: String,
+    },
     /// Choose a page to link; insert `[[title]]` into `block` at char `at`.
     LinkToPage {
         block: u64,
@@ -180,6 +185,8 @@ pub struct Env<'a> {
     pub meeting: &'a crate::meeting::View,
     /// Titles of the databases a `/database` block can show.
     pub db_titles: &'a [String],
+    /// Boards (id, title) a line can be sent to as a task; empty on a protected page.
+    pub boards: &'a [(String, String)],
     /// Draws the database with this title inside the page (database id returned by the title lookup).
     pub embed: &'a dyn Fn(&mut Ui, u64, &str),
 }
@@ -486,6 +493,7 @@ enum Deferred {
     SetCalloutIcon(usize, String),
     Slash(usize, &'static str),
     TurnInto(usize, &'static str),
+    ToTask(usize, String),
     Delete(usize),
     /// Block, colour name (empty to clear), and whether it is the background.
     SetColor(usize, String, bool),

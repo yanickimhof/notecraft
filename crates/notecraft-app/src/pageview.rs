@@ -17,7 +17,9 @@ impl NcApp {
         let (pal, lang) = (self.pal, self.prefs.lang);
         let mut actions = Vec::new();
         if let Some(ws) = self.ws.as_mut() {
+            self.dbui.task_inbox.clone_from(&self.prefs.task_inbox);
             self.dbui.today_page(ui, ws, &pal, lang, &mut actions);
+            self.prefs.task_inbox.clone_from(&self.dbui.task_inbox);
         }
         self.handle_db_actions(actions);
     }
@@ -630,6 +632,9 @@ impl NcApp {
         let mut db_titles: Vec<String> =
             ws.dbs.values().filter(|d| d.schema.trashed.is_none()).map(|d| d.schema.title.clone()).collect();
         db_titles.sort();
+        // tasks are not encrypted: a protected page offers no board
+        let protected = matches!(target, Target::Doc(DocId::Page(id)) if ws.is_encrypted(id));
+        let boards = if protected { Vec::new() } else { crate::tasks::boards(ws) };
         let ws_cell = std::cell::RefCell::new(&mut *ws);
         let dbui_cell = std::cell::RefCell::new(&mut self.dbui);
         let db_actions = std::cell::RefCell::new(Vec::new());
@@ -652,6 +657,7 @@ impl NcApp {
             key: &key,
             meeting: &meeting_view,
             db_titles: &db_titles,
+            boards: &boards,
             embed: &embed,
         };
         if locked {

@@ -469,3 +469,29 @@ fn a_list_moves_when_its_title_is_dragged() {
     assert_eq!(view.columns.first().map(String::as_str), Some("Done"));
     assert!(h.get_by_label("List: Done").rect().min.x < h.get_by_label("List: Not started").rect().min.x);
 }
+
+#[test]
+fn a_list_is_renamed_by_clicking_its_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    let rid = ws.add_row(&db, None, "First card").unwrap();
+    let view = View::new("B", ViewKind::Board);
+    let pal = Palette::light();
+    let (id, v) = (db.clone(), view.clone());
+    let mut h = Harness::builder().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut (DbUi, Workspace, Vec<DbAction>)| {
+            dbui.board(ui, ws, &id, &v, &pal, Lang::En, actions);
+        },
+        (DbUi::default(), ws, Vec::new()),
+    );
+    h.run();
+    h.get_by_label("List: Done").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::TextInput).type_text(" for good");
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(h.query_by_label("List: Done for good").is_some(), "the column carries its new name");
+    assert!(h.state().1.dbs[&db].rows.contains_key(&rid));
+}

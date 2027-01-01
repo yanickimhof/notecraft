@@ -274,9 +274,20 @@ impl DbUi {
         option_pills(ui, ws, db, rid, gprop, pal, lang, actions);
 
         ui.add_space(14.0);
+        heading(ui, tr(lang, "card_cover"));
+        cover_swatches(ui, ws, db, rid, pal, lang, actions);
         heading(ui, tr(lang, "card_labels"));
         if let Some(p) = labels {
             option_pills(ui, ws, db, rid, p, pal, lang, actions);
+        }
+        if let Some(p) = labels {
+            let toggle = tr(lang, if self.edit_labels { "labels_done" } else { "labels_manage" });
+            if ui.link(RichText::new(toggle).size(12.5)).clicked() {
+                self.edit_labels = !self.edit_labels;
+            }
+            if self.edit_labels {
+                manage_labels(ui, ws, db, p, pal, lang, actions);
+            }
         }
         let r = ui.add(
             egui::TextEdit::singleline(&mut self.new_option)
@@ -476,6 +487,106 @@ fn option_pills(
             set_row_value(ws, db, rid, p, value, actions);
         }
     }
+}
+
+/// The colour of the top of the card, or none (the first label then gives it).
+fn cover_swatches(
+    ui: &mut Ui,
+    ws: &mut Workspace,
+    db: &str,
+    rid: &str,
+    pal: &Palette,
+    lang: Lang,
+    actions: &mut Vec<DbAction>,
+) {
+    let current = ws.dbs.get(db).and_then(|d| d.rows.get(rid)).map(|r| r.meta.cover.clone()).unwrap_or_default();
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(4.0);
+        for n in 0..8 {
+            let value = format!("gradient:{n}");
+            let (a, b) = crate::theme::COVERS[n];
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(26.0, 18.0), Sense::click());
+            crate::widgets::a11y(&r, &format!("{} {}", tr(lang, "card_cover"), n + 1));
+            crate::theme::paint_gradient(ui.painter(), rect, a, b);
+            if current == value {
+                ui.painter().rect_stroke(
+                    rect,
+                    egui::CornerRadius::same(2),
+                    Stroke::new(2.0, pal.accent),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if r.clicked() {
+                // a second click on the chosen colour takes it off
+                picked = Some(if current == value { String::new() } else { value });
+            }
+        }
+    });
+    if let Some(cover) = picked {
+        if let Err(e) = ws.set_cover(&DocId::Row(db.to_string(), rid.to_string()), &cover) {
+            actions.push(DbAction::Error(e.to_string()));
+        }
+    }
+}
+
+/// Rename, recolour and remove the labels of the board, all in sight.
+fn manage_labels(
+    ui: &mut Ui,
+    ws: &mut Workspace,
+    db: &str,
+    p: &Property,
+    pal: &Palette,
+    lang: Lang,
+    actions: &mut Vec<DbAction>,
+) {
+    for o in &p.options {
+        let id = Id::unique(("label-name", &p.id, &o.name));
+        let mut text: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| o.name.clone());
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .hint_text(o.name.as_str())
+                    .desired_width(ui.available_width() - 30.0),
+            );
+            ui.data_mut(|d| d.insert_temp(id, text.clone()));
+            if r.lost_focus() {
+                super::cells::rename_option(ws, db, p, &o.name, text.trim(), actions);
+                ui.data_mut(|d| d.remove_temp::<String>(id));
+            }
+            if crate::widgets::icon_button(ui, "×", tr(lang, "remove")).clicked() {
+                super::cells::remove_option(ws, db, p, &o.name, actions);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for c in COLORS {
+                let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(20.0), Sense::click());
+                crate::widgets::a11y(&r, &format!("{}: {c}", o.name));
+                ui.painter().circle_filled(rect.center(), 7.5, pal.option_tokens(c).2);
+                if o.color == c {
+                    ui.painter().circle_stroke(rect.center(), 9.5, Stroke::new(1.5, pal.accent));
+                }
+                if r.clicked() {
+                    super::cells::color_option(ws, db, p, &o.name, c, actions);
+                }
+            }
+        });
+    }
+    ui.add_space(8.0);
+}
+
+/// The lists in the order the board shows them.
+pub(super) fn in_board_order(p: &Property, view: Option<&View>) -> Property {
+    let mut p = p.clone();
+    if p.kind == PropKind::Status {
+        p.options.sort_by_key(|o| o.group.unwrap_or(StatusGroup::ToDo));
+    }
+    if let Some(view) = view.filter(|v| !v.columns.is_empty()) {
+        p.options.sort_by_key(|o| view.columns.iter().position(|c| *c == o.name).unwrap_or(usize::MAX));
+    }
+    p
 }
 
 /// Put a label on the card, creating it when the board does not have it yet.

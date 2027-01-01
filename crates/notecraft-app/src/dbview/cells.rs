@@ -735,35 +735,16 @@ pub(super) fn option_menu(
     let new = text.trim().to_string();
     let renamed = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !new.is_empty() && new != name;
     if renamed && p.option(&new).is_none() {
-        {
-            if let Some(op) = ws
-                .dbs
-                .get_mut(db)
-                .and_then(|d| d.schema.properties.iter_mut().find(|x| x.id == p.id))
-                .and_then(|pp| pp.options.iter_mut().find(|x| x.name == name))
-            {
-                op.name = new.clone();
-            }
-            save_schema(ws, db, actions);
-            carry_option(ws, db, p, name, Some(&new), actions);
-            ui.data_mut(|d| d.remove_temp::<String>(buf_id));
-            ui.close();
-            return;
-        }
+        rename_option(ws, db, p, name, &new, actions);
+        ui.data_mut(|d| d.remove_temp::<String>(buf_id));
+        ui.close();
+        return;
     }
     ui.separator();
     ui.label(small(tr(lang, "combo_color"), pal));
     for c in COLORS {
         if ui.selectable_label(o.color == c, c).clicked() {
-            if let Some(op) = ws
-                .dbs
-                .get_mut(db)
-                .and_then(|d| d.schema.properties.iter_mut().find(|x| x.id == p.id))
-                .and_then(|pp| pp.options.iter_mut().find(|x| x.name == name))
-            {
-                op.color = c.to_string();
-            }
-            save_schema(ws, db, actions);
+            color_option(ws, db, p, name, c, actions);
             ui.close();
         }
     }
@@ -792,13 +773,55 @@ pub(super) fn option_menu(
     }
     ui.separator();
     if ui.button(tr(lang, "remove")).clicked() {
-        if let Some(pp) = ws.dbs.get_mut(db).and_then(|d| d.schema.properties.iter_mut().find(|x| x.id == p.id)) {
-            pp.options.retain(|x| x.name != name);
-        }
-        save_schema(ws, db, actions);
-        carry_option(ws, db, p, name, None, actions);
+        remove_option(ws, db, p, name, actions);
         ui.close();
     }
+}
+
+fn option_mut<'a>(ws: &'a mut Workspace, db: &str, pid: &str, name: &str) -> Option<&'a mut SelectOption> {
+    let p = ws.dbs.get_mut(db)?.schema.properties.iter_mut().find(|x| x.id == pid)?;
+    p.options.iter_mut().find(|x| x.name == name)
+}
+
+/// Rename a choice, on the rows and boards too. A name already taken is refused.
+pub(super) fn rename_option(
+    ws: &mut Workspace,
+    db: &str,
+    p: &Property,
+    old: &str,
+    new: &str,
+    actions: &mut Vec<DbAction>,
+) {
+    if new.is_empty() || new == old || ws.dbs[db].schema.prop(&p.id).is_none_or(|p| p.option(new).is_some()) {
+        return;
+    }
+    if let Some(o) = option_mut(ws, db, &p.id, old) {
+        o.name = new.to_string();
+        save_schema(ws, db, actions);
+        carry_option(ws, db, p, old, Some(new), actions);
+    }
+}
+
+pub(super) fn color_option(
+    ws: &mut Workspace,
+    db: &str,
+    p: &Property,
+    name: &str,
+    color: &str,
+    actions: &mut Vec<DbAction>,
+) {
+    if let Some(o) = option_mut(ws, db, &p.id, name) {
+        o.color = color.to_string();
+        save_schema(ws, db, actions);
+    }
+}
+
+pub(super) fn remove_option(ws: &mut Workspace, db: &str, p: &Property, name: &str, actions: &mut Vec<DbAction>) {
+    if let Some(pp) = ws.dbs.get_mut(db).and_then(|d| d.schema.properties.iter_mut().find(|x| x.id == p.id)) {
+        pp.options.retain(|x| x.name != name);
+    }
+    save_schema(ws, db, actions);
+    carry_option(ws, db, p, name, None, actions);
 }
 
 /// Rows holding the option `old` now hold `new`, or lose it when `new` is None.

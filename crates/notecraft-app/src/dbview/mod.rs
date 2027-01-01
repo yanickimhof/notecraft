@@ -52,6 +52,11 @@ pub struct DbUi {
     /// Name of the list being added to a board.
     new_list: Option<String>,
     today_text: String,
+    /// The board chosen for tasks typed on the Today page; empty until one is picked.
+    pub task_inbox: String,
+    edit_labels: bool,
+    /// Column being renamed: view, present name, typed name.
+    renaming: Option<(String, String, String)>,
 }
 
 /// What the database UI asks the app to do.
@@ -335,17 +340,49 @@ impl DbUi {
         ui.horizontal(|ui| {
             for v in &views {
                 let active = v.id == view_id;
-                let text = RichText::new(format!("{}  {}", view_glyph(v.kind), v.name)).size(14.0).color(if active {
-                    pal.text
-                } else {
-                    pal.text_secondary
-                });
+                let caret = if active { "  ▾" } else { "" };
+                let text = RichText::new(format!("{}  {}{caret}", view_glyph(v.kind), v.name))
+                    .size(14.0)
+                    .color(if active { pal.text } else { pal.text_secondary });
                 let r = ui.add(egui::Button::new(text));
                 if active {
                     ui.painter().hline(r.rect.x_range(), r.rect.max.y + 4.0, Stroke::new(2.0, pal.text));
                 }
                 if r.clicked() {
                     self.active.insert(db.to_string(), v.id.clone());
+                }
+                if active {
+                    egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                        ui.label(small(tr(lang, "rename_view"), pal));
+                        let buf = self.rename_buf.entry(format!("view:{}", v.id)).or_insert_with(|| v.name.clone());
+                        let resp = ui.text_edit_singleline(buf);
+                        if resp.changed() {
+                            let name = buf.trim().to_string();
+                            if !name.is_empty() {
+                                edit_view(ws, db, &v.id, actions, |vv| vv.name = name);
+                            }
+                        }
+                        ui.separator();
+                        for (k, label) in VIEW_KINDS {
+                            if ui
+                                .selectable_label(v.kind == k, format!("{}  {}", view_glyph(k), tr(lang, label)))
+                                .clicked()
+                            {
+                                edit_view(ws, db, &v.id, actions, |vv| vv.kind = k);
+                                ui.close();
+                            }
+                        }
+                        if views.len() > 1 {
+                            ui.separator();
+                            if ui.button(RichText::new(tr(lang, "delete_view")).color(pal.danger)).clicked() {
+                                if let Some(d) = ws.dbs.get_mut(db) {
+                                    d.schema.views.retain(|x| x.id != v.id);
+                                }
+                                save_schema(ws, db, actions);
+                                ui.close();
+                            }
+                        }
+                    });
                 }
                 r.context_menu(|ui| {
                     ui.label(small(tr(lang, "rename_view"), pal));

@@ -70,6 +70,8 @@ pub struct Prefs {
     pub zoom: f32,
     /// Body text size in percent (85, 100, 115, 130), on top of the page zoom.
     pub text_percent: u32,
+    /// Id of the database receiving the tasks typed on the Today page.
+    pub task_inbox: String,
     /// AI engine choices (the API key is never here: it lives in the Keychain).
     pub ai: crate::ai_panel::AiPrefs,
     /// Meeting notes: speech model, language and note template.
@@ -134,6 +136,7 @@ impl Default for Prefs {
             expanded: Vec::new(),
             zoom: theme::ZOOM_DEFAULT,
             text_percent: 100,
+            task_inbox: String::new(),
             ai: crate::ai_panel::AiPrefs::default(),
             meeting: crate::meeting::MeetingPrefs::default(),
             semantic: Default::default(),
@@ -844,6 +847,7 @@ impl NcApp {
         for a in actions {
             match a {
                 Action::Navigate(d) => self.navigate(Target::Doc(d)),
+                Action::ToTask { block, db } => self.line_to_task(block, &db),
                 Action::CreateMentioned(title) => {
                     self.flush_save();
                     let parent = match &self.current {

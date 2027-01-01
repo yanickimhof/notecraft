@@ -1,17 +1,15 @@
-//! "Today": what is late, due or being worked on, across every board.
+//! "Today": what is due today or overdue, across every board, and one place to type new tasks.
 
 use super::card::due_prop;
 use super::*;
 
-/// The board that receives the tasks typed on this page.
-const TASKS: [&str; 2] = ["Tâches", "Tasks"];
+/// Names under which a board is taken as the inbox when none was chosen; the first two name a new one.
+const TASKS: [&str; 4] = ["Tâches", "Tasks", "To-do", "To do"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum When {
     Late,
     Today,
-    Week,
-    Doing,
 }
 
 struct Task {
@@ -28,9 +26,8 @@ fn status_of(schema: &database::Schema) -> Option<&Property> {
     schema.properties.iter().find(|p| p.kind == PropKind::Status)
 }
 
-/// Every unfinished card that is late, due within a week, or in progress.
+/// Every unfinished card that is due today or overdue.
 fn tasks(ws: &Workspace, today: jiff::civil::Date) -> Vec<Task> {
-    let week = today.checked_add(jiff::Span::new().days(7)).unwrap_or(today);
     let mut found = Vec::new();
     for (id, d) in &ws.dbs {
         let Some(status) = status_of(&d.schema) else { continue };
@@ -50,8 +47,6 @@ fn tasks(ws: &Workspace, today: jiff::civil::Date) -> Vec<Task> {
             let when = match date {
                 Some(x) if x < today => When::Late,
                 Some(x) if x == today => When::Today,
-                Some(x) if x <= week => When::Week,
-                _ if group == Some(StatusGroup::InProgress) => When::Doing,
                 _ => continue,
             };
             found.push(Task {
@@ -70,14 +65,17 @@ fn tasks(ws: &Workspace, today: jiff::civil::Date) -> Vec<Task> {
     found
 }
 
-/// The board for quick tasks, made the first time one is typed.
-fn tasks_board(ws: &mut Workspace, lang: Lang) -> notecraft_core::Result<String> {
-    let found = ws
-        .dbs
-        .iter()
-        .find(|(_, d)| d.schema.trashed.is_none() && !d.schema.locked && TASKS.contains(&d.schema.title.as_str()));
-    if let Some((id, _)) = found {
-        return Ok(id.clone());
+/// The board where typed tasks go: the chosen one, else one by its name.
+fn inbox_of(ws: &Workspace, chosen: &str) -> Option<String> {
+    let boards = crate::tasks::boards(ws);
+    let named = || TASKS.iter().find_map(|n| boards.iter().find(|(_, title)| title.eq_ignore_ascii_case(n)));
+    boards.iter().find(|(id, _)| id == chosen).or_else(named).map(|(id, _)| id.clone())
+}
+
+/// The inbox, made the first time a task is typed if there is none.
+fn tasks_board(ws: &mut Workspace, chosen: &str, lang: Lang) -> notecraft_core::Result<String> {
+    if let Some(id) = inbox_of(ws, chosen) {
+        return Ok(id);
     }
     let title = if lang == Lang::Fr { TASKS[0] } else { TASKS[1] };
     let id = ws.create_database(None, title)?;
@@ -89,8 +87,8 @@ fn tasks_board(ws: &mut Workspace, lang: Lang) -> notecraft_core::Result<String>
 }
 
 /// A new task, due today.
-fn add_task(ws: &mut Workspace, title: &str, lang: Lang, actions: &mut Vec<DbAction>) {
-    let db = match tasks_board(ws, lang) {
+fn add_task(ws: &mut Workspace, title: &str, chosen: &str, lang: Lang, actions: &mut Vec<DbAction>) {
+    let db = match tasks_board(ws, chosen, lang) {
         Ok(db) => db,
         Err(e) => return actions.push(DbAction::Error(e.to_string())),
     };
@@ -142,10 +140,24 @@ impl DbUi {
                     if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         let title = self.today_text.trim().to_string();
                         if !title.is_empty() {
-                            add_task(ws, &title, lang, actions);
+                            add_task(ws, &title, &self.task_inbox, lang, actions);
                             self.today_text.clear();
                             field.request_focus();
                         }
+                    }
+                    if let Some(current) = inbox_of(ws, &self.task_inbox) {
+                        let boards = crate::tasks::boards(ws);
+                        let name = boards.iter().find(|(id, _)| *id == current).map_or("", |(_, t)| t.as_str());
+                        ui.add_space(4.0);
+                        let label = format!("{} {name}  ▾", tr(lang, "today_into"));
+                        ui.menu_button(RichText::new(label).size(12.5).color(pal.text_secondary), |ui| {
+                            for (id, title) in &boards {
+                                if ui.selectable_label(*id == current, title).clicked() {
+                                    self.task_inbox = id.clone();
+                                    ui.close();
+                                }
+                            }
+                        });
                     }
                     let mut section = None;
                     for t in &found {
@@ -154,8 +166,6 @@ impl DbUi {
                             let key = match t.when {
                                 When::Late => "today_late",
                                 When::Today => "nav_today",
-                                When::Week => "today_week",
-                                When::Doing => "today_doing",
                             };
                             ui.add_space(20.0);
                             let colour = if t.when == When::Late { pal.danger } else { pal.text_secondary };
@@ -204,7 +214,11 @@ impl DbUi {
         }
         let shown = self.card.as_ref().map(|c| c.db.clone());
         if let Some(db) = shown {
-            if let Some(gprop) = ws.dbs.get(&db).and_then(|d| status_of(&d.schema)).cloned() {
+            let ordered = ws.dbs.get(&db).and_then(|d| {
+                let view = d.schema.views.iter().find(|v| v.kind == ViewKind::Board);
+                status_of(&d.schema).map(|p| super::card::in_board_order(p, view))
+            });
+            if let Some(gprop) = ordered {
                 self.card_dialog(ui.ctx(), ws, &db, &gprop, pal, lang, actions);
             }
         }
@@ -216,12 +230,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_page_lists_what_is_late_due_or_in_progress() {
+    fn the_page_lists_what_is_late_or_due_today() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = Workspace::open(dir.path().join("w")).unwrap();
         let mut actions = Vec::new();
-        add_task(&mut ws, "now", Lang::Fr, &mut actions);
-        let db = tasks_board(&mut ws, Lang::En).unwrap();
+        add_task(&mut ws, "now", "", Lang::Fr, &mut actions);
+        let db = tasks_board(&mut ws, "", Lang::En).unwrap();
         assert_eq!(ws.dbs[&db].schema.title, "Tâches", "one board, whatever the language");
         let today = jiff::ZonedDateTime::now().date();
         let day = |n: i64| today.checked_add(jiff::Span::new().days(n)).unwrap().to_string();
@@ -241,8 +255,11 @@ mod tests {
             set_row_value(&mut ws, &db, &id, &status, PropValue::Select(state.into()), &mut actions);
         }
         let found: Vec<(When, String)> = tasks(&ws, today).into_iter().map(|t| (t.when, t.title)).collect();
-        let expect = [(When::Late, "late"), (When::Today, "now"), (When::Week, "soon"), (When::Doing, "doing")];
+        let expect = [(When::Late, "late"), (When::Today, "now")];
         assert_eq!(found, expect.map(|(w, t)| (w, t.to_string())));
         assert!(actions.is_empty());
+        let mine = ws.create_database(None, "Errands").unwrap();
+        add_task(&mut ws, "bread", &mine, Lang::Fr, &mut actions);
+        assert_eq!(ws.dbs[&mine].live_rows().count(), 1, "the chosen board receives the task");
     }
 }
