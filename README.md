@@ -16,7 +16,7 @@ Every page is a plain Markdown file in a folder you choose. Open it with any edi
 
 ## From a list to a plan
 
-Turn any collection into a database and look at it as a table, board, list, calendar or gallery.
+Turn any collection into a database and look at it as a table, board, list, calendar, gallery, chart, timeline or dashboard.
 
 ![A board](docs/brand/tables.png)
 
