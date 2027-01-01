@@ -1,6 +1,6 @@
 //! Encrypted pages: the locked screen, the passphrase window and the menu actions.
 
-use crate::app::NcApp;
+use crate::app::{GuardAction, NcApp};
 use crate::i18n::tr;
 use eframe::egui::{self, Id, RichText, Ui};
 use notecraft_core::DocId;
@@ -44,7 +44,16 @@ impl NcApp {
     /// Ask to encrypt the page (the menu entry).
     pub fn ask_encrypt(&mut self, id: &str) {
         self.flush_save();
+        // a page that is live on the web comes down before it is encrypted
+        if !self.guard_live(GuardAction::Encrypt { id: id.to_string(), subpages: false }) {
+            self.open_encrypt(id, false);
+        }
+    }
+
+    /// The passphrase window for encrypting, with the choice about sub pages already made.
+    pub(crate) fn open_encrypt(&mut self, id: &str, subpages: bool) {
         self.vault.open(VaultAsk::Encrypt(id.to_string()));
+        self.vault.subpages = subpages;
     }
 
     /// Close the vault after a while without any key, click or pointer move.
@@ -283,6 +292,10 @@ impl NcApp {
         let pass = session.unwrap_or(typed);
         let subpages = self.vault.subpages && has_children;
         self.flush_save();
+        if encrypting && self.guard_live(GuardAction::Encrypt { id: id.clone(), subpages }) {
+            self.vault.close();
+            return;
+        }
         let res = self.ws.as_mut().map(|w| match (encrypting, removing) {
             (true, _) if subpages => w.encrypt_tree(&id, &pass).map(|_| ()),
             (true, _) => w.encrypt_page(&id, &pass),

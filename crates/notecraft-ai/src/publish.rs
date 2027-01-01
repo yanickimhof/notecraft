@@ -296,24 +296,62 @@ impl Cloudflare {
             .map(|_| ())
     }
 
-    /// Keys starting with `prefix` (all pages of a publication).
+    /// Every key starting with `prefix` (all files of a publication).
     pub fn keys(&self, s: &Setup, prefix: &str) -> Result<Vec<String>, PubError> {
-        let v = self.get(&format!(
+        let base = format!(
             "/accounts/{}/storage/kv/namespaces/{}/keys?prefix={}&limit=1000",
             s.account,
             s.namespace,
             enc(prefix)
-        ))?;
-        Ok(v["result"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|k| k["name"].as_str().map(String::from)).collect())
-            .unwrap_or_default())
+        );
+        all_keys(
+            |cursor| {
+                if cursor.is_empty() {
+                    self.get(&base)
+                } else {
+                    self.get(&format!("{base}&cursor={}", enc(cursor)))
+                }
+            },
+        )
     }
+}
+
+/// Follow the cursor of a key listing to its end: one answer holds 1000 keys at most.
+fn all_keys(mut page: impl FnMut(&str) -> Result<Value, PubError>) -> Result<Vec<String>, PubError> {
+    let mut out = Vec::new();
+    let mut cursor = String::new();
+    for _ in 0..1000 {
+        let v = page(&cursor)?;
+        if let Some(a) = v["result"].as_array() {
+            out.extend(a.iter().filter_map(|k| k["name"].as_str().map(String::from)));
+        }
+        cursor = v["result_info"]["cursor"].as_str().unwrap_or_default().to_string();
+        if cursor.is_empty() {
+            return Ok(out);
+        }
+    }
+    Err(PubError::Api("the key list does not end".into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_list_is_read_to_its_last_page() {
+        let mut asked = Vec::new();
+        let keys = all_keys(|c| {
+            asked.push(c.to_string());
+            Ok(match c {
+                "" => json!({ "result": [{ "name": "s/a" }], "result_info": { "cursor": "next" } }),
+                _ => json!({ "result": [{ "name": "s/b" }], "result_info": { "cursor": "" } }),
+            })
+        })
+        .unwrap();
+        assert_eq!(keys, vec!["s/a", "s/b"]);
+        assert_eq!(asked, vec!["", "next"]);
+        assert!(all_keys(|_| Err(PubError::Network("down".into()))).is_err());
+    }
 
     #[test]
     fn secrets_are_long_and_url_safe() {

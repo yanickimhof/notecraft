@@ -29,6 +29,7 @@ pub(crate) mod webpub;
 pub use system::*;
 pub use templates::{note_template_text, note_templates, template_results};
 pub(crate) use templates::{notes_group, templates_root};
+use webpub::Pending;
 pub use webpub::{GuardAction, PubAct, PubGuard, SubdomainDlg};
 /// A page, database or template that exists and is not in the trash, nor under something that is.
 /// It is the only kind a tab or the open page may show: a trashed page must close, not stay on screen.
@@ -291,6 +292,7 @@ pub struct NcApp {
     /// What is published, and where (kept in the app data folder, not in the notes).
     pub pubs: crate::publish::Store,
     pub publishing: Option<std::sync::mpsc::Receiver<crate::publish::Msg>>,
+    pub_pending: Option<Pending>,
     /// The update check: the running request, whether it ran, and the newer release it found.
     pub update_rx: Option<std::sync::mpsc::Receiver<Option<notecraft_ai::update::Release>>>,
     pub update_done: bool,
@@ -404,6 +406,7 @@ impl NcApp {
             export_subpages: None,
             pubs: crate::publish::Store::load(),
             publishing: None,
+            pub_pending: None,
             update_rx: None,
             update_done: false,
             update_forced: false,

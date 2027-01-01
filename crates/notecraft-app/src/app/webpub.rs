@@ -40,6 +40,16 @@ pub enum GuardAction {
     Archive(String),
     DeleteForever(DocId),
     EmptyTrash,
+    Encrypt { id: String, subpages: bool },
+}
+
+/// The publication being sent, as written down before the upload started.
+pub struct Pending {
+    /// Workspace and root page, or `None` and the file path.
+    ws: Option<String>,
+    target: String,
+    /// It did not exist before: forgotten again if nothing was sent.
+    new: bool,
 }
 
 /// The question asked before such a removal: unpublish first, or leave everything as it is.
@@ -126,9 +136,19 @@ impl NcApp {
         let skipped = built.skipped.len();
         let cached = self.pubs.setup.clone();
         let root = id.to_string();
+        // written down before anything leaves, so that a cut upload can still be removed
+        let old = self.pubs.get(&key, id).cloned();
+        let previous = old.as_ref().map(|e| e.keys.clone()).unwrap_or_default();
+        let url = publish::expected_url(cached.as_ref(), &secret, &built);
+        let entry = publish::reserve(old.as_ref(), &secret, with_children, url, &built);
+        self.pubs.set(&key, id, entry);
+        if let Err(e) = self.pubs.save() {
+            return self.notify_error("publish", &e);
+        }
+        self.pub_pending = Some(Pending { ws: Some(key), target: root.clone(), new: old.is_none() });
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(publish::run_publish(&token, cached, &root, with_children, &secret, built));
+            let _ = tx.send(publish::run_publish(&token, cached, &root, with_children, &secret, &previous, built));
         });
         self.publishing = Some(rx);
         self.pub_retry = Some((id.to_string(), with_children));
@@ -157,10 +177,11 @@ impl NcApp {
         let root = id.to_string();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(publish::run_unpublish(&token, cached, &root, &entry.secret));
+            let _ = tx.send(publish::run_unpublish(&token, cached, &root, &entry.secret, &entry.keys));
         });
         self.publishing = Some(rx);
         self.pub_retry = None;
+        self.pub_pending = None;
         let m = self.t("pub_removing").to_string();
         self.notify(m);
         true
@@ -175,6 +196,10 @@ impl NcApp {
             PubAct::Update => {
                 let children = entry.map(|e| e.with_children).unwrap_or(false);
                 self.pub_start(id, children);
+            }
+            PubAct::CopyLink | PubAct::Open if entry.as_ref().is_some_and(|e| e.url.is_empty()) => {
+                let m = self.t("pub_partial").to_string();
+                self.notify(m);
             }
             PubAct::CopyLink => {
                 if let Some(e) = entry {
@@ -199,7 +224,7 @@ impl NcApp {
         let name = name.trim();
         if let Some(e) = self.pubs.files.get_mut(path) {
             e.name = if name == file_name(path) { String::new() } else { name.to_string() };
-            self.pubs.save();
+            self.save_pubs();
         }
     }
 
@@ -248,9 +273,18 @@ impl NcApp {
         };
         let cached = self.pubs.setup.clone();
         let target = path.to_string();
+        let old = self.pubs.files.get(path).cloned();
+        let previous = old.as_ref().map(|e| e.keys.clone()).unwrap_or_default();
+        let url = publish::expected_url(cached.as_ref(), &secret, &built);
+        let entry = publish::reserve(old.as_ref(), &secret, false, url, &built);
+        self.pubs.files.insert(target.clone(), entry);
+        if let Err(e) = self.pubs.save() {
+            return self.notify_error("publish", &e);
+        }
+        self.pub_pending = Some(Pending { ws: None, target: target.clone(), new: old.is_none() });
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(publish::run_publish_file(&token, cached, &target, &secret, built));
+            let _ = tx.send(publish::run_publish_file(&token, cached, &target, &secret, &previous, built));
         });
         self.publishing = Some(rx);
         self.pub_retry = None;
@@ -262,6 +296,10 @@ impl NcApp {
     pub fn pub_file_act(&mut self, ctx: &egui::Context, path: &str, act: FileAct) {
         let Some(entry) = self.pubs.files.get(path).cloned() else { return };
         match act {
+            FileAct::CopyLink | FileAct::Open if entry.url.is_empty() => {
+                let m = self.t("pub_partial").to_string();
+                self.notify(m);
+            }
             FileAct::Update => self.pub_file_start(path),
             FileAct::Rename => {
                 let name = if entry.name.is_empty() { file_name(path) } else { entry.name };
@@ -288,11 +326,12 @@ impl NcApp {
                 let target = path.to_string();
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(publish::run_unpublish_file(&token, cached, &target, &entry.secret));
+                    let _ = tx.send(publish::run_unpublish_file(&token, cached, &target, &entry.secret, &entry.keys));
                 });
                 self.publishing = Some(rx);
                 self.pub_retry = None;
                 self.pub_retry_file = None;
+                self.pub_pending = None;
                 let m = self.t("pub_removing").to_string();
                 self.notify(m);
             }
@@ -301,6 +340,16 @@ impl NcApp {
 
     /// Pick up the end of a publishing job.
     pub fn poll_publish(&mut self, ctx: &egui::Context) {
+        if let Some(p) = self.pubs.problem.take() {
+            let key = match p {
+                publish::Problem::Recovered => "pub_record_recovered",
+                publish::Problem::Damaged => "pub_record_damaged",
+                publish::Problem::Unreadable => "pub_record_unreadable",
+            };
+            let m = self.t(key).to_string();
+            notecraft_core::log::error(&m);
+            self.notify(m);
+        }
         let Some(rx) = &self.publishing else { return };
         let msg = match rx.try_recv() {
             Ok(m) => m,
@@ -308,21 +357,34 @@ impl NcApp {
                 ctx.request_repaint_after(std::time::Duration::from_millis(250));
                 return;
             }
-            Err(_) => Msg::Failed("publishing stopped".into()),
+            Err(_) => Msg::Partial("publishing stopped".into()),
         };
         self.publishing = None;
-        let key = self.ws_key();
+        let pending = self.pub_pending.take();
+        // the workspace the upload started in, even if another one is open now
+        let key = pending.as_ref().and_then(|p| p.ws.clone()).unwrap_or_else(|| self.ws_key());
+        if matches!(msg, Msg::Failed(_) | Msg::NeedSubdomain { .. }) {
+            if let Some(p) = pending.filter(|p| p.new) {
+                match &p.ws {
+                    Some(ws) => self.pubs.remove(ws, &p.target),
+                    None => {
+                        self.pubs.files.remove(&p.target);
+                    }
+                }
+                self.save_pubs();
+            }
+        }
         match msg {
-            Msg::Published { root, entry, setup } => {
+            Msg::Published { root, entry, setup, leftover } => {
                 ctx.copy_text(entry.url.clone());
                 self.pubs.setup = Some(setup);
                 self.pubs.set(&key, &root, entry);
-                self.pubs.save();
+                self.save_pubs();
                 self.pub_retry = None;
-                let m = self.t("pub_done").to_string();
+                let m = self.t(if leftover { "pub_leftover" } else { "pub_done" }).to_string();
                 self.notify(m);
             }
-            Msg::FilePublished { path, mut entry, setup } => {
+            Msg::FilePublished { path, mut entry, setup, leftover } => {
                 // an update keeps the name given in the sidebar
                 if let Some(old) = self.pubs.files.get(&path) {
                     entry.name.clone_from(&old.name);
@@ -330,20 +392,20 @@ impl NcApp {
                 ctx.copy_text(entry.url.clone());
                 self.pubs.setup = Some(setup);
                 self.pubs.files.insert(path, entry);
-                self.pubs.save();
+                self.save_pubs();
                 self.pub_retry_file = None;
-                let m = self.t("pub_done").to_string();
+                let m = self.t(if leftover { "pub_leftover" } else { "pub_done" }).to_string();
                 self.notify(m);
             }
             Msg::FileUnpublished { path } => {
                 self.pubs.files.remove(&path);
-                self.pubs.save();
+                self.save_pubs();
                 let m = self.t("pub_removed").to_string();
                 self.notify(m);
             }
             Msg::Unpublished { root } => {
                 self.pubs.remove(&key, &root);
-                self.pubs.save();
+                self.save_pubs();
                 let m = self.t("pub_removed").to_string();
                 self.notify(m);
                 self.guard_continue();
@@ -360,6 +422,14 @@ impl NcApp {
                     self.pub_file_start(&path);
                 }
             }
+            Msg::Partial(e) => {
+                notecraft_core::log::error(&format!("publish: {e}"));
+                if let Some(d) = self.subdomain.as_mut() {
+                    d.busy = false;
+                }
+                let m = format!("{} ({e})", self.t("pub_partial"));
+                self.notify(m);
+            }
             Msg::Failed(e) => {
                 if let Some(g) = self.pub_guard.as_mut().filter(|g| g.busy) {
                     // the page stays as it is: nothing is removed while its link may still work
@@ -375,34 +445,41 @@ impl NcApp {
         }
     }
 
-    /// Root pages of the live publications that contain any of these documents.
-    fn live_roots_for(&self, docs: &[DocId]) -> Vec<String> {
+    /// Write the record of publications down, and say so when it cannot be.
+    fn save_pubs(&mut self) {
+        if let Err(e) = self.pubs.save() {
+            self.notify_error("publications", &e);
+        }
+    }
+
+    /// Root pages of the live publications that contain any of these documents (with `deep`, or
+    /// any page inside them).
+    fn live_roots_for(&self, docs: &[DocId], deep: bool) -> Vec<String> {
         let Some(ws) = self.ws.as_ref() else { return Vec::new() };
         let mut ids = std::collections::HashSet::new();
         for d in docs {
             ids.insert(d.id().to_string());
-            for x in ws.descendants(d) {
-                ids.insert(x.id().to_string());
+            if deep {
+                for x in ws.descendants(d) {
+                    ids.insert(x.id().to_string());
+                }
             }
         }
-        let Some(sites) = self.pubs.sites.get(&self.ws_key()) else { return Vec::new() };
-        sites
-            .iter()
-            .filter(|(root, e)| ids.contains(*root) || e.pages.iter().any(|(p, _)| ids.contains(p)))
-            .map(|(root, _)| root.clone())
-            .collect()
+        self.pubs.roots_with(&self.ws_key(), &ids)
     }
 
     /// True (and the question is opened) when the action would leave a page live on the web.
     pub fn guard_live(&mut self, action: GuardAction) -> bool {
         let docs: Vec<DocId> = match &action {
             GuardAction::Trash(d) | GuardAction::DeleteForever(d) => vec![d.clone()],
-            GuardAction::Archive(id) => vec![DocId::Page(id.clone())],
+            GuardAction::Archive(id) | GuardAction::Encrypt { id, .. } => vec![DocId::Page(id.clone())],
             GuardAction::EmptyTrash => {
                 self.ws.as_ref().map(|w| w.trash().into_iter().map(|(d, _)| d).collect()).unwrap_or_default()
             }
         };
-        let roots = self.live_roots_for(&docs);
+        // encrypting can leave the sub pages as they are
+        let deep = !matches!(action, GuardAction::Encrypt { subpages: false, .. });
+        let roots = self.live_roots_for(&docs, deep);
         if roots.is_empty() {
             return false;
         }
@@ -425,6 +502,7 @@ impl NcApp {
         match action {
             GuardAction::Trash(d) => self.do_trash(&d),
             GuardAction::Archive(id) => self.do_archive(&id),
+            GuardAction::Encrypt { id, subpages } => self.open_encrypt(&id, subpages),
             GuardAction::DeleteForever(d) => {
                 if let Some(Err(e)) = self.ws.as_mut().map(|w| w.delete_forever(&d)) {
                     self.notify(e.to_string());
@@ -464,8 +542,11 @@ impl NcApp {
         let Some(mut g) = self.pub_guard.take() else { return };
         let pal = self.pal;
         let lang = self.prefs.lang;
-        let archive = matches!(g.action, GuardAction::Archive(_));
-        let ok = if archive { "pubg_ok_archive" } else { "pubg_ok_trash" };
+        let (ok, trash) = match g.action {
+            GuardAction::Archive(_) => ("pubg_ok_archive", false),
+            GuardAction::Encrypt { .. } => ("pubg_ok_encrypt", false),
+            _ => ("pubg_ok_trash", true),
+        };
         let mut names: Vec<String> = g
             .roots
             .iter()
@@ -538,9 +619,9 @@ impl NcApp {
                     let ink = if g.busy { pal.bg.gamma_multiply(0.6) } else { pal.bg };
                     let galley =
                         ui.painter().layout_no_wrap(tr(lang, ok).to_string(), egui::FontId::proportional(13.0), ink);
-                    let icon_w = if archive { 0.0 } else { 23.0 };
+                    let icon_w = if trash { 23.0 } else { 0.0 };
                     let mut x = r.center().x - (icon_w + galley.size().x) / 2.0;
-                    if !archive {
+                    if trash {
                         paint(
                             ui.painter(),
                             egui::Rect::from_center_size(egui::pos2(x + 8.0, r.center().y), egui::vec2(16.0, 16.0)),

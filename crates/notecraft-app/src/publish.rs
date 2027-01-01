@@ -4,11 +4,12 @@
 //! shared or exported workspace carries no trace of it and no secret address.
 
 use notecraft_ai::publish::{Cloudflare, PubError, Setup};
+use notecraft_core::publications::backup_path;
 use notecraft_core::publish_html::{render_page, Cover, Hooks, NavLink, Options};
 use notecraft_core::{DocId, Workspace};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 const MAX_PAGES: usize = 200;
 const MAX_IMAGE_WIDTH: u32 = 1600;
@@ -45,6 +46,9 @@ pub struct Entry {
     /// (page id, `updated` stamp of the page when it was sent)
     pub pages: Vec<(String, String)>,
     pub at: String,
+    /// Every file sent under the secret: what has to be removed, even before Cloudflare lists it.
+    #[serde(default)]
+    pub keys: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -58,6 +62,23 @@ pub struct Store {
     /// of the file when it was sent). Not tied to a workspace.
     #[serde(default)]
     pub files: BTreeMap<String, Entry>,
+    /// What went wrong while reading the record, to be told once.
+    #[serde(skip)]
+    pub problem: Option<Problem>,
+    /// The record could not be read nor set aside: never write over it.
+    #[serde(skip)]
+    locked: bool,
+}
+
+/// Trouble with the record of publications.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Problem {
+    /// The previous record was used instead.
+    Recovered,
+    /// The record was damaged and no previous one exists; it was set aside.
+    Damaged,
+    /// The record exists and cannot be read.
+    Unreadable,
 }
 
 impl Store {
@@ -66,24 +87,73 @@ impl Store {
     }
 
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        Self::load_from(&Self::path())
     }
 
-    pub fn save(&self) {
-        let path = Self::path();
+    fn load_from(path: &Path) -> Self {
+        use std::io::ErrorKind;
+        let backup = || {
+            let s = std::fs::read_to_string(backup_path(path)).ok()?;
+            serde_json::from_str::<Store>(&s).ok()
+        };
+        let recovered = |mut s: Store| {
+            s.problem = Some(Problem::Recovered);
+            s
+        };
+        let unreadable = || Store { problem: Some(Problem::Unreadable), locked: true, ..Default::default() };
+        match std::fs::read_to_string(path) {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(s) => s,
+                Err(_) => {
+                    // keep the damaged file: it may still hold addresses
+                    let secs = std::time::UNIX_EPOCH.elapsed().map(|d| d.as_secs()).unwrap_or(0);
+                    if std::fs::rename(path, path.with_extension(format!("damaged-{secs}.json"))).is_err() {
+                        return unreadable();
+                    }
+                    backup()
+                        .map(recovered)
+                        .unwrap_or_else(|| Store { problem: Some(Problem::Damaged), ..Default::default() })
+                }
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => backup().map(recovered).unwrap_or_default(),
+            // not text: damaged too, but nothing to parse
+            Err(_) => unreadable(),
+        }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        self.save_to(&Self::path())
+    }
+
+    fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        if self.locked {
+            return Err(std::io::Error::other("the record of publications cannot be read, it is left as it is"));
+        }
         if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            std::fs::create_dir_all(dir)?;
         }
-        if let Ok(s) = serde_json::to_string_pretty(self) {
-            let tmp = path.with_extension("json.tmp");
-            if std::fs::write(&tmp, s).is_ok() {
-                let _ = std::fs::rename(&tmp, &path);
-            }
+        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let good = std::fs::read_to_string(path).ok().filter(|s| serde_json::from_str::<Store>(s).is_ok());
+        if good.is_some() {
+            std::fs::copy(path, backup_path(path))?;
         }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, path)
     }
 
     pub fn get(&self, ws_root: &str, id: &str) -> Option<&Entry> {
         self.sites.get(ws_root).and_then(|m| m.get(id))
+    }
+
+    /// Root pages of the publications of a workspace that are, or contain, one of these pages.
+    pub fn roots_with(&self, ws_root: &str, ids: &HashSet<String>) -> Vec<String> {
+        let Some(sites) = self.sites.get(ws_root) else { return Vec::new() };
+        sites
+            .iter()
+            .filter(|(root, e)| ids.contains(*root) || e.pages.iter().any(|(p, _)| ids.contains(p)))
+            .map(|(root, _)| root.clone())
+            .collect()
     }
 
     pub fn set(&mut self, ws_root: &str, id: &str, e: Entry) {
@@ -425,17 +495,89 @@ pub fn build(
     Ok(Build { files, pages, skipped })
 }
 
+/// The entry written down before anything is sent, so that an upload cut halfway can still be
+/// removed. Empty stamps make it show as not up to date until the upload succeeds.
+pub fn reserve(old: Option<&Entry>, secret: &str, with_children: bool, url: String, b: &Build) -> Entry {
+    let mut e = old.cloned().unwrap_or_else(|| Entry {
+        secret: secret.to_string(),
+        with_children,
+        url,
+        name: String::new(),
+        pages: Vec::new(),
+        at: notecraft_core::now_string(),
+        keys: Vec::new(),
+    });
+    e.with_children = with_children;
+    for (id, _) in &b.pages {
+        if !e.pages.iter().any(|(p, _)| p == id) {
+            e.pages.push((id.clone(), String::new()));
+        }
+    }
+    for (k, _) in &b.files {
+        if !e.keys.contains(k) {
+            e.keys.push(k.clone());
+        }
+    }
+    e
+}
+
+/// The address a publication will have, when the host is already known.
+pub fn expected_url(setup: Option<&SetupRec>, secret: &str, b: &Build) -> String {
+    setup.map(|s| file_url(&s.host, secret, b)).unwrap_or_default()
+}
+
 // ----------------------------------------------------------------------------- the worker side
 
 /// What a background job reports to the window.
 pub enum Msg {
-    Published { root: String, entry: Entry, setup: SetupRec },
-    Unpublished { root: String },
-    NeedSubdomain { account: String },
+    /// `leftover`: files of an older version could not be removed.
+    Published {
+        root: String,
+        entry: Entry,
+        setup: SetupRec,
+        leftover: bool,
+    },
+    Unpublished {
+        root: String,
+    },
+    NeedSubdomain {
+        account: String,
+    },
     SubdomainSet,
-    FilePublished { path: String, entry: Entry, setup: SetupRec },
-    FileUnpublished { path: String },
+    FilePublished {
+        path: String,
+        entry: Entry,
+        setup: SetupRec,
+        leftover: bool,
+    },
+    FileUnpublished {
+        path: String,
+    },
+    /// Nothing was sent.
     Failed(String),
+    /// The upload started and did not finish: some files may be online.
+    Partial(String),
+}
+
+/// Where the files of publications are kept.
+trait Remote: Sync {
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<(), PubError>;
+    fn remove(&self, key: &str) -> Result<(), PubError>;
+    fn keys(&self, prefix: &str) -> Result<Vec<String>, PubError>;
+}
+
+struct Live<'a>(&'a Cloudflare, &'a Setup);
+
+impl Remote for Live<'_> {
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<(), PubError> {
+        self.0.put(self.1, key, bytes)
+    }
+    fn remove(&self, key: &str) -> Result<(), PubError> {
+        self.0.remove(self.1, key)
+    }
+    fn keys(&self, prefix: &str) -> Result<Vec<String>, PubError> {
+        self.0.keys(self.1, prefix)
+    }
 }
 
 fn get_setup(cf: &Cloudflare, cached: &Option<SetupRec>) -> Result<(Setup, bool), PubError> {
@@ -455,7 +597,7 @@ fn fail(e: PubError, cf: &Cloudflare) -> Msg {
     }
 }
 
-fn content_ok(files: &[(String, Vec<u8>)], cf: &Cloudflare, s: &Setup) -> Result<(), PubError> {
+fn content_ok(files: &[(String, Vec<u8>)], remote: &dyn Remote) -> Result<(), PubError> {
     // assets and sub pages in parallel, the first page last so a half sent page is never shown
     let (last, rest) = match files.split_last() {
         Some((l, r)) => (l, r),
@@ -470,7 +612,7 @@ fn content_ok(files: &[(String, Vec<u8>)], cf: &Cloudflare, s: &Setup) -> Result
             .map(|part| {
                 sc.spawn(move || -> Result<(), PubError> {
                     for (k, b) in part {
-                        cf.put(s, k, b)?;
+                        remote.put(k, b)?;
                     }
                     Ok(())
                 })
@@ -485,11 +627,59 @@ fn content_ok(files: &[(String, Vec<u8>)], cf: &Cloudflare, s: &Setup) -> Result
     if let Some(e) = first_err {
         return Err(e);
     }
-    cf.put(s, &last.0, &last.1)
+    remote.put(&last.0, &last.1)
+}
+
+/// After an update: remove what the new version no longer has. Returns the keys that could not be
+/// removed, and whether anything may be left online.
+fn drop_old(
+    remote: &dyn Remote,
+    secret: &str,
+    previous: &[String],
+    files: &[(String, Vec<u8>)],
+) -> (Vec<String>, bool) {
+    let listed = remote.keys(&format!("{secret}/"));
+    let unsure = listed.is_err();
+    let mut old: std::collections::BTreeSet<String> = listed.unwrap_or_default().into_iter().collect();
+    old.extend(previous.iter().cloned());
+    for (k, _) in files {
+        old.remove(k);
+    }
+    let failed: Vec<String> = old.into_iter().filter(|k| remote.remove(k).is_err()).collect();
+    let left = unsure || !failed.is_empty();
+    (failed, left)
+}
+
+/// Remove every file of a publication: those listed and those known to have been sent (a recent
+/// upload may not be listed yet). Every file is tried; any refusal is an error.
+fn remove_publication(remote: &dyn Remote, secret: &str, known: &[String]) -> Result<(), PubError> {
+    let mut all: std::collections::BTreeSet<String> = remote.keys(&format!("{secret}/"))?.into_iter().collect();
+    all.extend(known.iter().cloned());
+    let mut first_err = None;
+    for k in &all {
+        if let Err(e) = remote.remove(k) {
+            first_err.get_or_insert(e);
+        }
+    }
+    first_err.map_or(Ok(()), Err)
+}
+
+/// What a successful upload leaves: where it went and what has to be written down.
+struct Sent {
+    setup: Setup,
+    keys: Vec<String>,
+    leftover: bool,
 }
 
 /// Send the files under their secret, then remove what an older version left behind.
-fn send(token: &str, cached: Option<SetupRec>, secret: &str, b: &mut Build, rendered: bool) -> Result<Setup, Box<Msg>> {
+fn send(
+    token: &str,
+    cached: Option<SetupRec>,
+    secret: &str,
+    previous: &[String],
+    b: &mut Build,
+    rendered: bool,
+) -> Result<Sent, Box<Msg>> {
     let cf = Cloudflare::new(token, notecraft_ai::Timeouts::default());
     let (mut setup, from_cache) = match get_setup(&cf, &cached) {
         Ok(v) => v,
@@ -505,29 +695,25 @@ fn send(token: &str, cached: Option<SetupRec>, secret: &str, b: &mut Build, rend
         }
     };
     fill(&mut b.files, &setup.host);
-    let mut res = content_ok(&b.files, &cf, &setup);
+    let mut res = content_ok(&b.files, &Live(&cf, &setup));
     if res.is_err() && from_cache {
         // the stored setup may be out of date (namespace removed): set up again once
         match cf.setup() {
             Ok(s) => {
                 fill(&mut b.files, &s.host);
                 setup = s;
-                res = content_ok(&b.files, &cf, &setup);
+                res = content_ok(&b.files, &Live(&cf, &setup));
             }
-            Err(e) => return Err(Box::new(fail(e, &cf))),
+            Err(e) => return Err(Box::new(Msg::Partial(e.to_string()))),
         }
     }
     if let Err(e) = res {
-        return Err(Box::new(fail(e, &cf)));
+        return Err(Box::new(Msg::Partial(e.to_string())));
     }
-    // an update: remove what the new version no longer has
-    if let Ok(old) = cf.keys(&setup, &format!("{secret}/")) {
-        let keep: std::collections::HashSet<&str> = b.files.iter().map(|(k, _)| k.as_str()).collect();
-        for k in old.iter().filter(|k| !keep.contains(k.as_str())) {
-            let _ = cf.remove(&setup, k);
-        }
-    }
-    Ok(setup)
+    let (failed, leftover) = drop_old(&Live(&cf, &setup), secret, previous, &b.files);
+    let mut keys: Vec<String> = b.files.iter().map(|(k, _)| k.clone()).collect();
+    keys.extend(failed);
+    Ok(Sent { setup, keys, leftover })
 }
 
 /// Send a publication (new or an update of the same address).
@@ -537,76 +723,74 @@ pub fn run_publish(
     root: &str,
     with_children: bool,
     secret: &str,
+    previous: &[String],
     mut b: Build,
 ) -> Msg {
-    let setup = match send(token, cached, secret, &mut b, true) {
+    let sent = match send(token, cached, secret, previous, &mut b, true) {
         Ok(s) => s,
         Err(m) => return *m,
     };
     let entry = Entry {
         secret: secret.to_string(),
         with_children,
-        url: format!("{}/{secret}/", setup.host),
+        url: format!("{}/{secret}/", sent.setup.host),
         name: String::new(),
         pages: b.pages,
         at: notecraft_core::now_string(),
+        keys: sent.keys,
     };
-    Msg::Published { root: root.to_string(), entry, setup: SetupRec::from_setup(&setup) }
+    let setup = SetupRec::from_setup(&sent.setup);
+    Msg::Published { root: root.to_string(), entry, setup, leftover: sent.leftover }
 }
 
 /// Send one HTML file (new or an update of the same address).
-pub fn run_publish_file(token: &str, cached: Option<SetupRec>, path: &str, secret: &str, mut b: Build) -> Msg {
-    let setup = match send(token, cached, secret, &mut b, false) {
+pub fn run_publish_file(
+    token: &str,
+    cached: Option<SetupRec>,
+    path: &str,
+    secret: &str,
+    previous: &[String],
+    mut b: Build,
+) -> Msg {
+    let sent = match send(token, cached, secret, previous, &mut b, false) {
         Ok(s) => s,
         Err(m) => return *m,
     };
     let entry = Entry {
         secret: secret.to_string(),
         with_children: false,
-        url: file_url(&setup.host, secret, &b),
+        url: file_url(&sent.setup.host, secret, &b),
         name: String::new(),
         pages: b.pages,
         at: notecraft_core::now_string(),
+        keys: sent.keys,
     };
-    Msg::FilePublished { path: path.to_string(), entry, setup: SetupRec::from_setup(&setup) }
+    let setup = SetupRec::from_setup(&sent.setup);
+    Msg::FilePublished { path: path.to_string(), entry, setup, leftover: sent.leftover }
 }
 
 /// Take a publication down: every key under its secret goes.
-pub fn run_unpublish(token: &str, cached: Option<SetupRec>, root: &str, secret: &str) -> Msg {
-    match take_down(token, cached, secret) {
+pub fn run_unpublish(token: &str, cached: Option<SetupRec>, root: &str, secret: &str, known: &[String]) -> Msg {
+    match take_down(token, cached, secret, known) {
         Ok(()) => Msg::Unpublished { root: root.to_string() },
         Err(m) => *m,
     }
 }
 
-pub fn run_unpublish_file(token: &str, cached: Option<SetupRec>, path: &str, secret: &str) -> Msg {
-    match take_down(token, cached, secret) {
+pub fn run_unpublish_file(token: &str, cached: Option<SetupRec>, path: &str, secret: &str, known: &[String]) -> Msg {
+    match take_down(token, cached, secret, known) {
         Ok(()) => Msg::FileUnpublished { path: path.to_string() },
         Err(m) => *m,
     }
 }
 
-fn take_down(token: &str, cached: Option<SetupRec>, secret: &str) -> Result<(), Box<Msg>> {
+fn take_down(token: &str, cached: Option<SetupRec>, secret: &str, known: &[String]) -> Result<(), Box<Msg>> {
     let cf = Cloudflare::new(token, notecraft_ai::Timeouts::default());
     let (setup, _) = match get_setup(&cf, &cached) {
         Ok(v) => v,
         Err(e) => return Err(Box::new(fail(e, &cf))),
     };
-    for _ in 0..5 {
-        let keys = match cf.keys(&setup, &format!("{secret}/")) {
-            Ok(k) => k,
-            Err(e) => return Err(Box::new(Msg::Failed(e.to_string()))),
-        };
-        if keys.is_empty() {
-            break;
-        }
-        for k in keys {
-            if let Err(e) = cf.remove(&setup, &k) {
-                return Err(Box::new(Msg::Failed(e.to_string())));
-            }
-        }
-    }
-    Ok(())
+    remove_publication(&Live(&cf, &setup), secret, known).map_err(|e| Box::new(Msg::Failed(e.to_string())))
 }
 
 pub fn run_set_subdomain(token: &str, account: &str, name: &str) -> Msg {
@@ -637,6 +821,7 @@ mod tests {
             name: String::new(),
             pages: b.pages,
             at: String::new(),
+            keys: Vec::new(),
         };
         assert!(!file_changed(&path, &e));
         std::fs::write(&page, b"<p>new</p>").unwrap();
@@ -667,6 +852,123 @@ mod tests {
     fn an_older_record_without_files_still_loads() {
         let s: Store = serde_json::from_str(r#"{"setup":null,"sites":{}}"#).unwrap();
         assert!(s.files.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_record_is_set_aside_and_the_previous_one_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("publications.json");
+        let mut s = Store::load_from(&path);
+        assert_eq!(s.problem, None);
+        let b = Build { files: vec![("k/index.html".into(), vec![])], pages: vec![], skipped: vec![] };
+        s.files.insert("/a.html".into(), reserve(None, "k", false, String::new(), &b));
+        s.save_to(&path).unwrap();
+        s.save_to(&path).unwrap();
+        std::fs::write(&path, "{cut").unwrap();
+        let back = Store::load_from(&path);
+        assert_eq!(back.problem, Some(Problem::Recovered));
+        assert_eq!(back.files["/a.html"].secret, "k");
+        let aside = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().contains("damaged-"));
+        assert!(aside, "the damaged file is kept");
+        std::fs::remove_file(backup_path(&path)).unwrap();
+        std::fs::write(&path, "{cut").unwrap();
+        assert_eq!(Store::load_from(&path).problem, Some(Problem::Damaged));
+        // a record that cannot be read is never written over
+        std::fs::write(&path, [0xFF, 0xFE]).unwrap();
+        let locked = Store::load_from(&path);
+        assert_eq!(locked.problem, Some(Problem::Unreadable));
+        assert!(locked.save_to(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), [0xFF, 0xFE]);
+    }
+
+    #[test]
+    fn a_page_is_found_live_as_a_root_or_inside_a_section() {
+        let b = Build {
+            files: vec![],
+            pages: vec![("root".into(), String::new()), ("child".into(), String::new())],
+            skipped: vec![],
+        };
+        let mut s = Store::default();
+        s.set("/w", "root", reserve(None, "k", true, String::new(), &b));
+        let ids = |id: &str| HashSet::from([id.to_string()]);
+        assert_eq!(s.roots_with("/w", &ids("child")), vec!["root"]);
+        assert_eq!(s.roots_with("/w", &ids("root")), vec!["root"]);
+        assert!(s.roots_with("/w", &ids("other")).is_empty());
+        assert!(s.roots_with("/elsewhere", &ids("root")).is_empty());
+    }
+
+    #[test]
+    fn what_is_about_to_be_sent_is_written_down_first() {
+        let b = Build {
+            files: vec![("k/a/1.png".into(), vec![]), ("k/index.html".into(), vec![])],
+            pages: vec![("p1".into(), "now".into())],
+            skipped: vec![],
+        };
+        let new = reserve(None, "k", true, String::new(), &b);
+        assert_eq!(new.keys, vec!["k/a/1.png", "k/index.html"]);
+        assert_eq!(new.pages, vec![("p1".to_string(), String::new())]);
+        let mut old = new.clone();
+        old.pages = vec![("p1".into(), "before".into())];
+        old.keys = vec!["k/old/index.html".into()];
+        let again = reserve(Some(&old), "k", false, String::new(), &b);
+        assert_eq!(again.keys.len(), 3);
+        assert_eq!(again.pages, old.pages);
+    }
+
+    /// A store of files in memory; `listed` can lag behind, and some keys can refuse removal.
+    #[derive(Default)]
+    struct Fake {
+        listed: Vec<String>,
+        refuses: Vec<String>,
+        list_fails: bool,
+        removed: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Remote for Fake {
+        fn put(&self, _: &str, _: &[u8]) -> Result<(), PubError> {
+            Ok(())
+        }
+        fn remove(&self, key: &str) -> Result<(), PubError> {
+            if self.refuses.iter().any(|k| k == key) {
+                return Err(PubError::Network("down".into()));
+            }
+            self.removed.lock().unwrap().push(key.to_string());
+            Ok(())
+        }
+        fn keys(&self, _: &str) -> Result<Vec<String>, PubError> {
+            if self.list_fails {
+                return Err(PubError::Network("down".into()));
+            }
+            Ok(self.listed.clone())
+        }
+    }
+
+    #[test]
+    fn taking_down_removes_unlisted_files_and_reports_refusals() {
+        let known = vec!["k/new.png".to_string()];
+        let f = Fake { listed: vec!["k/index.html".into()], ..Default::default() };
+        remove_publication(&f, "k", &known).unwrap();
+        assert_eq!(*f.removed.lock().unwrap(), vec!["k/index.html", "k/new.png"]);
+        let f =
+            Fake { listed: vec!["k/index.html".into()], refuses: vec!["k/index.html".into()], ..Default::default() };
+        assert!(remove_publication(&f, "k", &known).is_err());
+        assert_eq!(*f.removed.lock().unwrap(), vec!["k/new.png"], "the others are still removed");
+    }
+
+    #[test]
+    fn an_update_says_when_old_files_stay_online() {
+        let files = vec![("k/index.html".to_string(), vec![])];
+        let previous = vec!["k/gone/index.html".to_string(), "k/index.html".to_string()];
+        let f = Fake::default();
+        assert_eq!(drop_old(&f, "k", &previous, &files), (vec![], false));
+        assert_eq!(*f.removed.lock().unwrap(), vec!["k/gone/index.html"]);
+        let f = Fake { refuses: vec!["k/gone/index.html".into()], ..Default::default() };
+        assert_eq!(drop_old(&f, "k", &previous, &files), (vec!["k/gone/index.html".to_string()], true));
+        let f = Fake { list_fails: true, ..Default::default() };
+        assert!(drop_old(&f, "k", &previous, &files).1);
     }
 
     #[test]
@@ -764,7 +1066,7 @@ mod tests {
         let secret = notecraft_ai::publish::new_secret();
         let built = build(&ws, &root, true, &secret, "fr", false).unwrap();
         assert_eq!(built.pages.len(), 2);
-        let (url, setup) = match run_publish(&token, Store::load().setup, &root, true, &secret, built) {
+        let (url, setup) = match run_publish(&token, Store::load().setup, &root, true, &secret, &[], built) {
             Msg::Published { entry, setup, .. } => (entry.url, setup),
             Msg::Failed(e) => panic!("{e}"),
             _ => panic!("unexpected"),
@@ -783,7 +1085,7 @@ mod tests {
         let html = String::from_utf8_lossy(&body.stdout);
         assert!(html.contains("Titre de section") && html.contains("Sous-page démo"));
         let t0 = std::time::Instant::now();
-        match run_unpublish(&token, Some(setup), &root, &secret) {
+        match run_unpublish(&token, Some(setup), &root, &secret, &[]) {
             Msg::Unpublished { .. } => {}
             Msg::Failed(e) => panic!("{e}"),
             _ => panic!("unexpected"),

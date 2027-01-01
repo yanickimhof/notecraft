@@ -16,6 +16,9 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - A published page shows a green globe in the page tree instead of a dot
 
 ### Fixed
+- Encrypting a page that is published asks to unpublish it first
+- A damaged list of publications is kept and the previous one used, instead of starting empty
+- Unpublishing and updating report what could not be removed; an interrupted upload can be unpublished
 - Typing `*`, `-`, `[]` and the other shortcuts at the start of any line works in a paragraph that holds several lines (imports, files written elsewhere): the line gets its own block
 
 ## [0.9.6] - 2026-12-22

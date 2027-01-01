@@ -44,13 +44,19 @@ pub fn live_roots_in(record: &serde_json::Value, ws_root: &str, ids: &HashSet<St
     out
 }
 
-/// Same, reading the record file. An unreadable or missing file means nothing is published.
+/// The previous good record, kept next to the current one.
+pub fn backup_path(record: &Path) -> PathBuf {
+    record.with_extension("json.bak")
+}
+
+fn read_record(path: &Path) -> Option<serde_json::Value> {
+    let read = |p: &Path| std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok());
+    read(path).or_else(|| read(&backup_path(path)))
+}
+
+/// Same, reading the record file, or its backup when it is damaged. Neither: nothing is published.
 pub fn live_roots(ws_root: &str, ids: &HashSet<String>) -> Vec<String> {
-    std::fs::read_to_string(store_path())
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .map(|v| live_roots_in(&v, ws_root, ids))
-        .unwrap_or_default()
+    read_record(&store_path()).map(|v| live_roots_in(&v, ws_root, ids)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -71,5 +77,16 @@ mod tests {
         assert!(live_roots_in(&rec, "/w", &ids).is_empty());
         let ids: HashSet<String> = ["root1".to_string()].into();
         assert!(live_roots_in(&rec, "/elsewhere", &ids).is_empty());
+    }
+
+    #[test]
+    fn a_damaged_record_is_read_from_its_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = dir.path().join("publications.json");
+        std::fs::write(backup_path(&record), r#"{"sites":{}}"#).unwrap();
+        std::fs::write(&record, "{cut").unwrap();
+        assert!(read_record(&record).is_some());
+        std::fs::remove_file(backup_path(&record)).unwrap();
+        assert!(read_record(&record).is_none());
     }
 }
