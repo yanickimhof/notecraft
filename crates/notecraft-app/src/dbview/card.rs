@@ -274,8 +274,6 @@ impl DbUi {
         option_pills(ui, ws, db, rid, gprop, pal, lang, actions);
 
         ui.add_space(14.0);
-        heading(ui, tr(lang, "card_cover"));
-        cover_swatches(ui, ws, db, rid, pal, lang, actions);
         heading(ui, tr(lang, "card_labels"));
         if let Some(p) = labels {
             option_pills(ui, ws, db, rid, p, pal, lang, actions);
@@ -485,47 +483,6 @@ fn option_pills(
         if !(p.kind == PropKind::Status && selected.contains(&name)) {
             let value = super::cells::toggle_option(p, &selected, &name);
             set_row_value(ws, db, rid, p, value, actions);
-        }
-    }
-}
-
-/// The colour of the top of the card, or none (the first label then gives it).
-fn cover_swatches(
-    ui: &mut Ui,
-    ws: &mut Workspace,
-    db: &str,
-    rid: &str,
-    pal: &Palette,
-    lang: Lang,
-    actions: &mut Vec<DbAction>,
-) {
-    let current = ws.dbs.get(db).and_then(|d| d.rows.get(rid)).map(|r| r.meta.cover.clone()).unwrap_or_default();
-    let mut picked = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::Vec2::splat(4.0);
-        for n in 0..8 {
-            let value = format!("gradient:{n}");
-            let (a, b) = crate::theme::COVERS[n];
-            let (rect, r) = ui.allocate_exact_size(egui::vec2(26.0, 18.0), Sense::click());
-            crate::widgets::a11y(&r, &format!("{} {}", tr(lang, "card_cover"), n + 1));
-            crate::theme::paint_gradient(ui.painter(), rect, a, b);
-            if current == value {
-                ui.painter().rect_stroke(
-                    rect,
-                    egui::CornerRadius::same(2),
-                    Stroke::new(2.0, pal.accent),
-                    egui::StrokeKind::Outside,
-                );
-            }
-            if r.clicked() {
-                // a second click on the chosen colour takes it off
-                picked = Some(if current == value { String::new() } else { value });
-            }
-        }
-    });
-    if let Some(cover) = picked {
-        if let Err(e) = ws.set_cover(&DocId::Row(db.to_string(), rid.to_string()), &cover) {
-            actions.push(DbAction::Error(e.to_string()));
         }
     }
 }

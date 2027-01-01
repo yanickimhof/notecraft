@@ -170,8 +170,6 @@ impl DbUi {
                             for rid in &g.rows {
                                 let id = Id::unique(("card", db, rid, g.key.clone()));
                                 let dragging = ui.ctx().is_being_dragged(id);
-                                // the top of the card: a cover, when one was chosen for it
-                                let band = card_band(ws, db, rid);
                                 let body = |ui: &mut Ui| {
                                     let r = egui::Frame::NONE
                                         .fill(pal.popup_bg)
@@ -190,9 +188,6 @@ impl DbUi {
                                                 // selectable text would take the click meant for the card
                                                 ui.style_mut().interaction.selectable_labels = false;
                                                 ui.spacing_mut().item_spacing.y = 6.0;
-                                                if let Some(band) = band {
-                                                    paint_band(ui, band);
-                                                }
                                                 let row = &ws.dbs[db].rows[rid];
                                                 let labels = labels_of(&schema, &gprop);
                                                 if let Some(p) = labels {
@@ -598,16 +593,6 @@ impl DbUi {
     }
 }
 
-/// The coloured top of a card: two colours and a height.
-type Band = (Color32, Color32, f32);
-
-fn card_band(ws: &Workspace, db: &str, rid: &str) -> Option<Band> {
-    let row = ws.dbs.get(db)?.rows.get(rid)?;
-    let n = row.meta.cover.strip_prefix("gradient:")?.parse::<usize>().ok()?;
-    let (a, b) = crate::theme::COVERS[n % crate::theme::COVERS.len()];
-    Some((a, b, 32.0))
-}
-
 /// The property whose choices are shown as the labels of a card.
 fn labels_of<'a>(schema: &'a database::Schema, gprop: &Property) -> Option<&'a Property> {
     schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id)
@@ -627,25 +612,6 @@ fn label_bars(ui: &mut Ui, labels: &Property, value: &PropValue, pal: &Palette) 
             r.on_hover_text(&o.name);
         }
     });
-}
-
-/// Painted edge to edge over the margin of the card, following its rounded corners.
-fn paint_band(ui: &mut Ui, (a, b, height): Band) {
-    const MARGIN: f32 = 12.0;
-    let (space, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), height - MARGIN.min(height)), Sense::hover());
-    let top = space.min.y - MARGIN + 1.0;
-    let rect = egui::Rect::from_min_max(
-        egui::pos2(space.min.x - MARGIN + 1.0, top),
-        egui::pos2(space.max.x + MARGIN - 1.0, top + height),
-    );
-    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect.expand(1.0)));
-    // round ends in the two colours, the gradient between them
-    let end = |x: f32| egui::Rect::from_min_size(egui::pos2(x, rect.min.y), egui::vec2(MARGIN, rect.height()));
-    let corner = |nw: u8, ne: u8| CornerRadius { nw, ne, sw: 0, se: 0 };
-    painter.rect_filled(end(rect.min.x), corner(11, 0), a);
-    painter.rect_filled(end(rect.max.x - MARGIN), corner(0, 11), b);
-    crate::theme::paint_gradient(&painter, rect.shrink2(egui::vec2(MARGIN, 0.0)), a, b);
 }
 
 #[cfg(test)]
