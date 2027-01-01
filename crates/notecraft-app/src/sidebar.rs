@@ -146,6 +146,11 @@ impl NcApp {
         if nav_item(ui, &pal, Icon::Search, tr(lang, "search"), Some(crate::platform::text("⌘P"))).clicked() {
             self.finder = Some(crate::finder::Finder::new(crate::finder::FinderMode::Jump));
         }
+        if nav_item(ui, &pal, Icon::Clock, tr(lang, "nav_today"), None).clicked() {
+            self.flush_save();
+            self.tag_view = None;
+            self.today_open = true;
+        }
         if nav_item(ui, &pal, Icon::General, tr(lang, "settings"), Some(crate::platform::text("⌘,"))).clicked() {
             self.close_windows();
             self.settings_open = true;

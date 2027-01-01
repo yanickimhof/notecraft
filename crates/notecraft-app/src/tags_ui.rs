@@ -32,6 +32,7 @@ fn pill(ui: &mut Ui, text: RichText, on: bool, pal: &theme::Palette) -> egui::Re
 impl NcApp {
     pub fn open_tag(&mut self, tag: Option<&str>) {
         self.flush_save();
+        self.today_open = false;
         self.tag_view = Some(TagView { selected: tag.map(str::to_string).into_iter().collect(), rename: None });
     }
 

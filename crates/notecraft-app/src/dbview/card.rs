@@ -7,7 +7,7 @@ use notecraft_core::blocks::{Block, BlockKind};
 
 /// The card currently open, with the texts being typed.
 pub(super) struct OpenCard {
-    db: String,
+    pub(super) db: String,
     row: String,
     title: String,
     /// `None` when the page holds more than plain text, which only the page editor can change.
@@ -268,11 +268,7 @@ impl DbUi {
         let schema = ws.dbs[db].schema.clone();
         let labels = schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id);
         let start = schema.properties.iter().find(|p| p.kind == PropKind::Date && is_start(p));
-        let due = schema
-            .properties
-            .iter()
-            .filter(|p| p.kind == PropKind::Date && !is_start(p))
-            .max_by_key(|p| DUE.contains(&p.name.as_str()));
+        let due = due_prop(&schema);
 
         heading(ui, tr(lang, "card_list"));
         option_pills(ui, ws, db, rid, gprop, pal, lang, actions);
@@ -396,6 +392,12 @@ const FILES: [&str; 2] = ["Pièces jointes", "Attachments"];
 /// A start date is not a deadline.
 pub(super) fn is_start(p: &Property) -> bool {
     START.contains(&p.name.as_str())
+}
+
+/// The field holding the deadline: one named as such, else the only other date.
+pub(super) fn due_prop(schema: &database::Schema) -> Option<&Property> {
+    let dates = || schema.properties.iter().filter(|p| p.kind == PropKind::Date && !is_start(p));
+    dates().find(|p| DUE.contains(&p.name.as_str())).or_else(|| dates().next())
 }
 
 /// Add a standard field to the board, the first time it is used.

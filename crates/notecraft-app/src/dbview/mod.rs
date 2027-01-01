@@ -17,6 +17,7 @@ mod card;
 mod cells;
 mod dashboard;
 mod links;
+mod today;
 #[cfg(test)]
 mod ui_tests;
 mod views;
@@ -50,6 +51,7 @@ pub struct DbUi {
     card: Option<card::OpenCard>,
     /// Name of the list being added to a board.
     new_list: Option<String>,
+    today_text: String,
 }
 
 /// What the database UI asks the app to do.

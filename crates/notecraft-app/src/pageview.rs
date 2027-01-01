@@ -12,9 +12,23 @@ use notecraft_core::DocId;
 const GUTTER: f32 = 46.0;
 
 impl NcApp {
+    /// The "Today" page, in place of the open page.
+    fn today_ui(&mut self, ui: &mut Ui) {
+        let (pal, lang) = (self.pal, self.prefs.lang);
+        let mut actions = Vec::new();
+        if let Some(ws) = self.ws.as_mut() {
+            self.dbui.today_page(ui, ws, &pal, lang, &mut actions);
+        }
+        self.handle_db_actions(actions);
+    }
+
     pub fn main_view(&mut self, ui: &mut Ui) {
         if self.tag_view.is_some() {
             self.tag_page_ui(ui);
+            return;
+        }
+        if self.today_open {
+            self.today_ui(ui);
             return;
         }
         let Some(target) = self.current.clone() else {

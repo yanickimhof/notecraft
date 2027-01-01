@@ -260,6 +260,7 @@ pub struct NcApp {
     pub trash_open: bool,
     /// The page of a tag is shown in place of the open page.
     pub tag_view: Option<crate::tags_ui::TagView>,
+    pub today_open: bool,
     #[allow(dead_code)]
     pub settings_tab: crate::settings::Tab,
     pub vault: crate::vault_ui::VaultUi,
@@ -364,6 +365,7 @@ impl NcApp {
             reminders_open: false,
             graph_open: false,
             tag_view: None,
+            today_open: false,
             graph: None,
             importing: None,
             last_reminder_check: Instant::now() - std::time::Duration::from_secs(60),
@@ -540,6 +542,7 @@ impl NcApp {
         self.flush_save();
         self.forget_decrypted();
         self.tag_view = None;
+        self.today_open = false;
         match Workspace::open(path) {
             Ok(mut ws) => {
                 if with_sample {

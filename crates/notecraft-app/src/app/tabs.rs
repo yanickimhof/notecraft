@@ -7,6 +7,7 @@ impl NcApp {
 
     pub fn navigate(&mut self, target: Target) {
         self.tag_view = None;
+        self.today_open = false;
         if self.current.as_ref() == Some(&target) {
             return;
         }
@@ -37,7 +38,7 @@ impl NcApp {
     }
 
     pub fn go_back(&mut self) {
-        if self.tag_view.take().is_some() {
+        if self.tag_view.take().is_some() || std::mem::take(&mut self.today_open) {
             return;
         }
         if let Some(t) = self.back.pop() {
@@ -53,6 +54,7 @@ impl NcApp {
 
     pub fn go_forward(&mut self) {
         self.tag_view = None;
+        self.today_open = false;
         if let Some(t) = self.forward.pop() {
             self.flush_save();
             if let Some(c) = self.current.take() {
