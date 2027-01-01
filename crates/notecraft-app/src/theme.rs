@@ -162,6 +162,10 @@ pub fn window_controls_padding_mac(zoom: f32) -> f32 {
     }
 }
 
+/// Corners of anything clicked or typed in: buttons, chips, fields.
+pub const RADIUS: u8 = 6;
+/// Corners of anything that holds things: cards, columns, menus, dialogs.
+pub const RADIUS_BOX: u8 = 8;
 pub const PAGE_MAX_WIDTH: f32 = 720.0;
 pub const BODY_SIZE: f32 = 16.0;
 pub const SIDEBAR_WIDTH: f32 = 248.0;
@@ -186,8 +190,8 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     v.selection.bg_fill = p.accent_soft;
     v.selection.stroke = Stroke::new(1.0, p.accent);
     v.window_stroke = Stroke::new(1.0, p.border);
-    v.window_corner_radius = CornerRadius::same(10);
-    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_corner_radius = CornerRadius::same(RADIUS_BOX);
+    v.menu_corner_radius = CornerRadius::same(RADIUS_BOX);
     v.window_shadow = egui::epaint::Shadow {
         offset: [0, 6],
         blur: 24,
@@ -207,7 +211,7 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
-        w.corner_radius = CornerRadius::same(6);
+        w.corner_radius = CornerRadius::same(RADIUS);
         w.fg_stroke.color = p.text;
     }
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.border);

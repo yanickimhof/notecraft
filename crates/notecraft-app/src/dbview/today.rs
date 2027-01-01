@@ -164,7 +164,7 @@ impl DbUi {
                         let name = boards.iter().find(|(id, _)| *id == current).map_or("", |(_, t)| t.as_str());
                         ui.add_space(4.0);
                         let label = format!("{} {name}  ▾", tr(lang, "today_into"));
-                        ui.menu_button(RichText::new(label).size(12.5).color(pal.text_secondary), |ui| {
+                        ui.menu_button(RichText::new(label).size(13.0).color(pal.text_secondary), |ui| {
                             for (id, title) in &boards {
                                 if ui.selectable_label(*id == current, title).clicked() {
                                     self.task_inbox = id.clone();

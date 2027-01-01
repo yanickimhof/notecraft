@@ -59,13 +59,13 @@ pub(super) fn group_label(ui: &mut Ui, prop: Option<&Property>, key: Option<&str
     match key {
         None => {
             ui.label(
-                RichText::new(format!("{} {}", tr(lang, "no_value"), p.name)).size(13.5).color(pal.text_secondary),
+                RichText::new(format!("{} {}", tr(lang, "no_value"), p.name)).size(14.0).color(pal.text_secondary),
             );
         }
         Some(k) if p.kind == PropKind::Checkbox => {
             ui.label(
                 RichText::new(format!("{}  {}", if k == "true" { "☑" } else { "☐" }, p.name))
-                    .size(13.5)
+                    .size(14.0)
                     .color(pal.text),
             );
         }
@@ -102,14 +102,14 @@ pub(super) fn show_value_readonly(ui: &mut Ui, ws: &Workspace, db: &str, rid: &s
         }
         PropValue::Checkbox(b) => {
             if b {
-                ui.label(RichText::new(format!("☑ {}", p.name)).size(12.5).color(pal.text_secondary));
+                ui.label(RichText::new(format!("☑ {}", p.name)).size(13.0).color(pal.text_secondary));
             }
         }
         v if !v.is_empty() && p.kind == PropKind::Text => text_cell::label(ui, &v.display(), pal),
         v if !v.is_empty() => {
             let text = ws.display_value(db, row, p);
             let text = if p.kind.is_computed() { short_date(&text) } else { text };
-            ui.label(RichText::new(text).size(12.5).color(pal.text_secondary));
+            ui.label(RichText::new(text).size(13.0).color(pal.text_secondary));
         }
         _ => {}
     }
@@ -258,7 +258,7 @@ pub fn cell_editor(
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| f.clone());
-                    let r = ui.add(egui::Button::new(RichText::new(format!("📎 {name}")).size(12.5).color(pal.text)));
+                    let r = ui.add(egui::Button::new(RichText::new(format!("📎 {name}")).size(13.0).color(pal.text)));
                     if r.clicked() {
                         crate::app::open_workspace_file(&ws.root, f);
                     }

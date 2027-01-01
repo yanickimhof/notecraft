@@ -406,7 +406,7 @@ fn mermaid_view(ui: &mut Ui, bid: u64, src: &str, pal: &Palette, lang: Lang) {
         crate::mermaid_more::prepare(ui.painter(), src)
     });
     let Some(drawn) = drawn.as_ref().as_ref() else {
-        ui.label(RichText::new(tr(lang, "mermaid_hint")).size(11.5).color(pal.text_faint));
+        ui.label(RichText::new(tr(lang, "mermaid_hint")).size(12.0).color(pal.text_faint));
         return;
     };
     let avail = ui.available_width();
@@ -445,7 +445,7 @@ fn quiet_menu(
         let w = &mut ui.visuals_mut().widgets;
         w.inactive.weak_bg_fill = Color32::TRANSPARENT;
         w.inactive.bg_stroke = Stroke::NONE;
-        let r = ui.menu_button(RichText::new(format!("{label} \u{25be}")).size(12.5).color(pal.text_secondary), |ui| {
+        let r = ui.menu_button(RichText::new(format!("{label} \u{25be}")).size(13.0).color(pal.text_secondary), |ui| {
             for (id, l) in items {
                 if ui.selectable_label(current == id, l).clicked() {
                     pick = Some(id.clone());

@@ -80,7 +80,7 @@ pub(super) fn meeting_card(
                 } else if let Some((name, frac)) = &v.download {
                     ui.label(
                         RichText::new(format!("{} {name}", tr(lang, "meeting_downloading")))
-                            .size(12.5)
+                            .size(13.0)
                             .color(pal.text_secondary),
                     );
                     ui.horizontal(|ui| {
@@ -138,7 +138,7 @@ pub(super) fn meeting_card(
                                     let r = ui.add(
                                         egui::TextEdit::singleline(buf)
                                             .desired_width(140.0)
-                                            .font(egui::FontId::proportional(12.5)),
+                                            .font(egui::FontId::proportional(13.0)),
                                     );
                                     if std::mem::take(fresh) {
                                         r.request_focus();
@@ -152,7 +152,7 @@ pub(super) fn meeting_card(
                                         editing = None;
                                     }
                                 } else {
-                                    let chip = egui::Button::new(RichText::new(name).size(12.5).color(pal.accent))
+                                    let chip = egui::Button::new(RichText::new(name).size(13.0).color(pal.accent))
                                         .stroke(egui::Stroke::NONE);
                                     let r = ui
                                         .add(chip)
@@ -190,7 +190,7 @@ pub(super) fn meeting_card(
                                 ui.label(RichText::new(tr(lang, "meeting_suggest")).size(12.0).color(pal.text_faint));
                                 for (who, name) in guesses {
                                     let chip = egui::Button::new(
-                                        RichText::new(format!("{who} \u{2192} {name}")).size(12.5).color(pal.accent),
+                                        RichText::new(format!("{who} \u{2192} {name}")).size(13.0).color(pal.accent),
                                     )
                                     .stroke(egui::Stroke::NONE);
                                     if ui.add(chip).on_hover_text(tr(lang, "meeting_suggest_hint")).clicked() {
@@ -308,7 +308,7 @@ fn live_voices(
                     } else {
                         b.shown.clone()
                     };
-                    ui.label(RichText::new(name).size(11.5).color(ink));
+                    ui.label(RichText::new(name).size(12.0).color(ink));
                     if b.kind == 2 {
                         let r = resp
                             .on_hover_text(tr(lang, "voice_name_hint"))
@@ -332,7 +332,7 @@ fn live_voices(
                 egui::TextEdit::singleline(buf)
                     .hint_text(tr(lang, "voice_type_name"))
                     .desired_width(150.0)
-                    .font(FontId::proportional(12.5)),
+                    .font(FontId::proportional(13.0)),
             );
             if std::mem::take(fresh) {
                 r.request_focus();
@@ -345,7 +345,7 @@ fn live_voices(
             }
             for n in &v.free_names {
                 if ui
-                    .add(egui::Button::new(RichText::new(n).size(12.5).color(pal.accent)).stroke(Stroke::NONE))
+                    .add(egui::Button::new(RichText::new(n).size(13.0).color(pal.accent)).stroke(Stroke::NONE))
                     .clicked()
                 {
                     done = Some(n.clone());
@@ -370,7 +370,7 @@ fn live_voices(
                     RichText::new(tr(lang, "voice_who").replace("{n}", &b.shown)).size(12.0).color(pal.text_faint),
                 );
                 for n in v.free_names.iter().take(4) {
-                    let chip = egui::Button::new(RichText::new(n).size(12.5).color(pal.accent)).stroke(Stroke::NONE);
+                    let chip = egui::Button::new(RichText::new(n).size(13.0).color(pal.accent)).stroke(Stroke::NONE);
                     if ui.add(chip).clicked() {
                         *act = Some(crate::meeting::MeetingAction::NameVoice(bid, b.key.clone(), n.clone()));
                     }
@@ -387,7 +387,7 @@ fn live_voices(
             ui.label(RichText::new(tr(lang, "meeting_suggest")).size(12.0).color(pal.text_faint));
             for (who, name) in &v.guesses {
                 let chip =
-                    egui::Button::new(RichText::new(format!("{who} \u{2192} {name}")).size(12.5).color(pal.accent))
+                    egui::Button::new(RichText::new(format!("{who} \u{2192} {name}")).size(13.0).color(pal.accent))
                         .stroke(Stroke::NONE);
                 if ui.add(chip).on_hover_text(tr(lang, "meeting_suggest_hint")).clicked() {
                     *act = Some(crate::meeting::MeetingAction::NameVoice(bid, who.clone(), name.clone()));

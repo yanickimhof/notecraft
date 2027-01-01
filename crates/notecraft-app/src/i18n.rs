@@ -789,6 +789,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("reminder_on_due", "On the due date, 9:00", "Le jour de l'échéance, 9h"),
     ("card_repeat", "Repeat", "Répéter"),
     ("card_progress", "Progress", "Avancement"),
+    ("no_list", "No list", "Sans liste"),
     ("month_previous", "Previous month", "Mois précédent"),
     ("month_next", "Next month", "Mois suivant"),
     ("reminder_exact", "Another date and time…", "Autre date et heure…"),

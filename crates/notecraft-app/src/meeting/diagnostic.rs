@@ -58,12 +58,12 @@ impl NcApp {
         egui::Modal::new(egui::Id::unique("voice-enroll")).show(ctx, |ui| {
             ui.set_width(560.0);
             ui.heading(tr(lang, "my_voice_enroll_title"));
-            ui.label(egui::RichText::new(tr(lang, "my_voice_enroll_hint")).size(12.5).color(pal.text_secondary));
+            ui.label(egui::RichText::new(tr(lang, "my_voice_enroll_hint")).size(13.0).color(pal.text_secondary));
             ui.add_space(8.0);
             if e.done {
                 ui.label(egui::RichText::new(tr(lang, "my_voice_enroll_done")).size(14.0).color(pal.accent));
             } else if let Some(err) = &e.error {
-                ui.label(egui::RichText::new(err).size(12.5).color(pal.danger));
+                ui.label(egui::RichText::new(err).size(13.0).color(pal.danger));
             } else if e.job.is_some() {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -141,7 +141,7 @@ impl NcApp {
             ui.label(egui::RichText::new(tr(lang, "meeting_diagnostic_hint")).size(12.0).color(pal.text_secondary));
             ui.add_space(6.0);
             egui::ScrollArea::both().id_salt("diag-report").max_height(h).auto_shrink([false, true]).show(ui, |ui| {
-                ui.label(egui::RichText::new(&d.report).monospace().size(11.5).color(pal.text));
+                ui.label(egui::RichText::new(&d.report).monospace().size(12.0).color(pal.text));
             });
             ui.add_space(8.0);
             ui.separator();
@@ -199,7 +199,7 @@ impl NcApp {
             }
             if let Some(r) = &d.result {
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(&r.table).monospace().size(11.5).color(pal.text));
+                ui.label(egui::RichText::new(&r.table).monospace().size(12.0).color(pal.text));
                 egui::ScrollArea::vertical().id_salt("diag-new").max_height(h * 0.8).auto_shrink([false, true]).show(
                     ui,
                     |ui| {

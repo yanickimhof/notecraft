@@ -249,7 +249,7 @@ impl EditorState {
                                     RichText::new(tr(env.lang, &format!("blk_{}", it.key))).size(14.0).color(pal.text),
                                 );
                                 ui.label(
-                                    RichText::new(slash_desc(env.lang, it.key)).size(11.5).color(pal.text_secondary),
+                                    RichText::new(slash_desc(env.lang, it.key)).size(12.0).color(pal.text_secondary),
                                 );
                             });
                             if resp.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {

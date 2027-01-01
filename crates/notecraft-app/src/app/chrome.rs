@@ -181,7 +181,7 @@ impl NcApp {
                     if text.chars().count() > 28 { text.chars().take(26).collect::<String>() + "…" } else { text };
                 let color = if k + 1 == n { pal.text } else { pal.text_secondary };
                 let (shown, flag) = crate::flags::reserve(&short);
-                let crumb = widgets::subtle_button(ui, RichText::new(shown).size(13.5).color(color), &pal);
+                let crumb = widgets::subtle_button(ui, RichText::new(shown).size(14.0).color(color), &pal);
                 if let Some(code) = flag {
                     crate::flags::paint_in_button(ui, &crumb, code, 13.5);
                 }
@@ -517,7 +517,7 @@ impl NcApp {
                     .unwrap_or_default();
                     let rel = widgets::relative_time(&updated, self.prefs.lang);
                     if !rel.is_empty() {
-                        ui.label(RichText::new(format!("{} {rel}", self.t("edited"))).size(12.5).color(pal.text_faint));
+                        ui.label(RichText::new(format!("{} {rel}", self.t("edited"))).size(13.0).color(pal.text_faint));
                     }
                 }
             });
@@ -665,7 +665,7 @@ impl NcApp {
             ui.add_space(22.0);
             ui.add_space(6.0);
             for k in ["welcome_how1", "welcome_how2", "welcome_how3"] {
-                ui.label(RichText::new(format!("•  {}", self.t(k))).size(13.5).color(pal.text_secondary));
+                ui.label(RichText::new(format!("•  {}", self.t(k))).size(14.0).color(pal.text_secondary));
             }
             ui.add_space(22.0);
             let big = |t: &str| egui::Button::new(RichText::new(t).size(15.0)).min_size(Vec2::new(340.0, 40.0));
@@ -757,10 +757,10 @@ impl NcApp {
                 egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
                     ui.set_max_width(screen.width() * 0.6);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(msg).size(13.5));
+                        ui.label(RichText::new(msg).size(14.0));
                         if open_link {
                             let r = ui.add(
-                                egui::Label::new(RichText::new(open_label).size(13.5).underline().color(accent))
+                                egui::Label::new(RichText::new(open_label).size(14.0).underline().color(accent))
                                     .sense(egui::Sense::click()),
                             );
                             if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

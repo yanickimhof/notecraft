@@ -131,6 +131,10 @@ impl DbUi {
         let keys: Vec<String> = groups.iter().filter_map(|g| g.key.clone()).collect();
         let column_bg =
             if pal.dark { Color32::from_rgb(0x24, 0x24, 0x27) } else { Color32::from_rgb(0xF5, 0xF5, 0xF7) };
+        // every column is as tall as the fullest one, measured on the frame before
+        let height_id = Id::unique(("board-height", db, &view.id));
+        let level: f32 = ui.data(|d| d.get_temp(height_id)).unwrap_or(160.0);
+        let mut tallest = 160.0_f32;
         egui::ScrollArea::horizontal().id_salt(("board", db, &view.id)).show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
@@ -139,8 +143,8 @@ impl DbUi {
                         continue;
                     }
                     let frame = egui::Frame::NONE
-                        .inner_margin(egui::Margin::same(10))
-                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(egui::Margin::same(8))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
                         .fill(column_bg);
                     let mut places: Vec<(String, Rect)> = Vec::new();
                     // read before the drop zone below, which empties whatever is released over it
@@ -148,7 +152,6 @@ impl DbUi {
                     let (column, dropped) = ui.dnd_drop_zone::<CardDrag, ()>(frame, |ui| {
                         ui.vertical(|ui| {
                             ui.set_width(CARD_WIDTH + 26.0);
-                            ui.set_min_height(160.0);
                             let typing = self
                                 .renaming
                                 .as_ref()
@@ -161,8 +164,19 @@ impl DbUi {
                                     return;
                                 }
                                 ui.style_mut().interaction.selectable_labels = false;
-                                group_label(ui, Some(&gprop), g.key.as_deref(), pal, lang);
-                                ui.label(small(&g.rows.len().to_string(), pal));
+                                ui.add_space(4.0);
+                                let option = g.key.as_deref().and_then(|k| gprop.option(k));
+                                if let Some(o) = option {
+                                    let (dot, _) = ui.allocate_exact_size(Vec2::new(8.0, 18.0), Sense::hover());
+                                    ui.painter().circle_filled(dot.center(), 4.0, pal.option_tokens(&o.color).2);
+                                }
+                                if let Some(name) = g.key.as_deref() {
+                                    ui.label(RichText::new(name).size(13.0).strong().color(pal.text));
+                                    ui.label(small(&g.rows.len().to_string(), pal));
+                                } else {
+                                    ui.label(RichText::new(tr(lang, "no_list")).size(13.0).color(pal.text_secondary));
+                                    ui.label(small(&g.rows.len().to_string(), pal));
+                                }
                                 ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
                             });
                             // the title is the handle of the column
@@ -191,7 +205,7 @@ impl DbUi {
                                     let r = egui::Frame::NONE
                                         .fill(pal.popup_bg)
                                         .stroke(Stroke::new(1.0, pal.border))
-                                        .corner_radius(CornerRadius::same(12))
+                                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
                                         .shadow(egui::epaint::Shadow {
                                             offset: [0, 2],
                                             blur: 8,
@@ -229,7 +243,7 @@ impl DbUi {
                                                         label_dots(ui, p, &row.value(p), pal);
                                                     }
                                                     let text = RichText::new(format!("{icon}{title}"))
-                                                        .size(14.5)
+                                                        .size(14.0)
                                                         .color(pal.text);
                                                     ui.add(egui::Label::new(text).wrap());
                                                 });
@@ -337,7 +351,7 @@ impl DbUi {
                                 if card.hovered() && !dragging {
                                     ui.painter().rect_stroke(
                                         card.rect,
-                                        CornerRadius::same(12),
+                                        CornerRadius::same(crate::theme::RADIUS_BOX),
                                         Stroke::new(1.0, pal.text_faint),
                                         StrokeKind::Inside,
                                     );
@@ -368,7 +382,7 @@ impl DbUi {
                             if finished
                                 && !g.rows.is_empty()
                                 && self.show_archived.as_ref() != Some(&key)
-                                && ui.link(RichText::new(tr(lang, "board_archive_done")).size(12.5)).clicked()
+                                && ui.link(RichText::new(tr(lang, "board_archive_done")).size(13.0)).clicked()
                             {
                                 to_archive = g.rows.clone();
                             }
@@ -390,6 +404,9 @@ impl DbUi {
                                     self.composer_focus = true;
                                 }
                             }
+                            let filled = ui.min_rect().height();
+                            tallest = tallest.max(filled);
+                            ui.add_space((level - filled).max(0.0));
                         })
                         .inner
                     });
@@ -430,6 +447,10 @@ impl DbUi {
                 }
             });
         });
+        if (tallest - level).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(height_id, tallest));
+            ui.ctx().request_repaint();
+        }
         let ordered = super::card::in_board_order(&gprop, Some(view));
         self.card_dialog(ui.ctx(), ws, db, &ordered, pal, lang, actions);
         for rid in to_archive {
@@ -512,7 +533,7 @@ impl DbUi {
                 } else {
                     format!("{} ({put_away})", tr(lang, "board_archived"))
                 };
-                if ui.link(RichText::new(label).size(12.5)).clicked() {
+                if ui.link(RichText::new(label).size(13.0)).clicked() {
                     showing = !showing;
                 }
             }
@@ -666,7 +687,7 @@ impl DbUi {
                     egui::Button::new(RichText::new(name).size(13.0).color(fg))
                         .fill(bg)
                         .stroke(Stroke::new(1.0, if on { pal.text } else { pal.border }))
-                        .corner_radius(CornerRadius::same(14))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS))
                         .min_size(Vec2::new(0.0, 28.0)),
                 )
                 .clicked()

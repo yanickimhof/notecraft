@@ -403,7 +403,7 @@ pub fn draw(painter: &Painter, d: &Diagram, size: Vec2, origin: Pos2, colors: &C
                             Pos2::new(origin.x + 6.0, y),
                             Align2::LEFT_CENTER,
                             t,
-                            FontId::proportional(11.5),
+                            FontId::proportional(12.0),
                             soft,
                         );
                     }

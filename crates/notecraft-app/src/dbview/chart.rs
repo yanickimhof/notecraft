@@ -18,7 +18,7 @@ pub(super) fn chart_menu(
 ) {
     use notecraft_core::database::{ChartFunc, ChartStyle};
     let schema = ws.dbs[db].schema.clone();
-    let btn = ui.add(egui::Button::new(RichText::new(tr(lang, "view_chart")).size(13.5).color(pal.text_secondary)));
+    let btn = ui.add(egui::Button::new(RichText::new(tr(lang, "view_chart")).size(14.0).color(pal.text_secondary)));
     egui::Popup::menu(&btn).id(Id::unique(("chart-menu", &view.id))).show(|ui| {
         ui.set_min_width(240.0);
         ui.label(RichText::new(tr(lang, "chart_style")).size(12.0).color(pal.text_faint));
@@ -92,7 +92,7 @@ pub(super) fn chart(ui: &mut Ui, ws: &Workspace, db: &str, view: &View, pal: &Pa
     }
     let width = ui.available_width().min(960.0);
     let fmt = database::format_number;
-    let faint = FontId::proportional(11.5);
+    let faint = FontId::proportional(12.0);
     match view.chart.style {
         ChartStyle::Donut => {
             let h = 260.0;
@@ -239,7 +239,7 @@ pub(super) fn timeline_menu(
     let schema = ws.dbs[db].schema.clone();
     let start = database::date_prop(&schema, view).map(|p| p.id.clone());
     let end = database::end_prop(&schema, view).map(|p| p.id.clone());
-    let btn = ui.add(egui::Button::new(RichText::new(tr(lang, "view_timeline")).size(13.5).color(pal.text_secondary)));
+    let btn = ui.add(egui::Button::new(RichText::new(tr(lang, "view_timeline")).size(14.0).color(pal.text_secondary)));
     egui::Popup::menu(&btn).id(Id::unique(("timeline-menu", &view.id))).show(|ui| {
         ui.set_min_width(220.0);
         ui.label(RichText::new(tr(lang, "timeline_start")).size(12.0).color(pal.text_faint));

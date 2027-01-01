@@ -44,7 +44,7 @@ pub fn status_chip(ui: &mut Ui, pal: &Palette, name: &str, color: &str) -> egui:
     let b = egui::Button::new(text)
         .fill(bg)
         .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS))
         .min_size(Vec2::new(0.0, 20.0));
     let r = ui.add(b);
     ui.painter().circle_filled(r.rect.left_center() + egui::vec2(12.0, 0.0), 3.5, dot);
@@ -60,7 +60,7 @@ pub fn pill(ui: &mut Ui, pal: &Palette, name: &str, color: &str, status: bool) -
     let pad_left = if status { 22.0 } else { 7.0 };
     let size = Vec2::new(galley.size().x + pad_left + 8.0, 20.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    let radius = if status { 10 } else { 4 };
+    let radius = if status { crate::theme::RADIUS } else { 4 };
     ui.painter().rect_filled(rect, CornerRadius::same(radius), bg);
     if status {
         ui.painter().circle_filled(rect.left_center() + egui::vec2(11.0, 0.0), 3.5, dot);
@@ -383,7 +383,7 @@ fn paint_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
         Glyph::Code(t) => {
             let r = egui::Rect::from_center_size(c, Vec2::new(8.0 + 6.5 * t.chars().count() as f32, 15.0));
             p.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.2, color), egui::StrokeKind::Inside);
-            p.text(c, egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(10.5), color);
+            p.text(c, egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(11.0), color);
         }
         Glyph::Laptop => {
             let r = egui::Rect::from_center_size(c + Vec2::new(0.0, -1.0), Vec2::new(14.0, 9.5));
@@ -437,7 +437,7 @@ fn chevron_right(p: &egui::Painter, c: egui::Pos2, color: Color32) {
 pub fn row_note(ui: &mut Ui, pal: &Palette, text: &str, color: Option<Color32>) {
     ui.horizontal_wrapped(|ui| {
         ui.add_space(10.0);
-        ui.label(RichText::new(text).size(11.5).color(color.unwrap_or(pal.text_faint)));
+        ui.label(RichText::new(text).size(12.0).color(color.unwrap_or(pal.text_faint)));
     });
     ui.add_space(4.0);
 }
@@ -756,7 +756,7 @@ pub fn model_menu(
                 let label = notecraft_ai::model_tier(m).1;
                 if label != last {
                     ui.add_space(6.0);
-                    ui.label(egui::RichText::new(label.to_uppercase()).size(10.5).color(pal.text_faint));
+                    ui.label(egui::RichText::new(label.to_uppercase()).size(11.0).color(pal.text_faint));
                     last = label;
                 }
                 if menu_item(ui, pal, m, m == current).clicked() {

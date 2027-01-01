@@ -798,7 +798,7 @@ impl NcApp {
             .fixed_pos(egui::pos2(screen.max.x - width - 16.0, screen.min.y + 50.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
-                    .corner_radius(CornerRadius::same(10))
+                    .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_width(width);
@@ -823,7 +823,7 @@ impl NcApp {
                             .inner_margin(egui::Margin::symmetric(8, 5))
                             .show(ui, |ui| {
                                 ui.set_width(width - 16.0);
-                                ui.label(RichText::new(note).size(12.5).color(color));
+                                ui.label(RichText::new(note).size(13.0).color(color));
                             });
                         ui.add_space(6.0);
                         if let Some(d) = &self.ai.draft {
@@ -845,7 +845,7 @@ impl NcApp {
                                 });
                             if let Some(w) = &d.warning {
                                 ui.add_space(4.0);
-                                ui.label(RichText::new(w).size(12.5).color(pal.danger));
+                                ui.label(RichText::new(w).size(13.0).color(pal.danger));
                             }
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
@@ -919,7 +919,7 @@ impl NcApp {
                             }
                             None => tr(lang, "ai_on_page").to_string(),
                         };
-                        ui.label(RichText::new(scope).size(12.5).color(pal.text_secondary));
+                        ui.label(RichText::new(scope).size(13.0).color(pal.text_secondary));
                         ui.add_space(4.0);
                         let item = |ui: &mut egui::Ui, a: AiAction| -> Option<AiAction> {
                             let b = egui::Button::new(RichText::new(tr(lang, a.key())).size(14.0))
@@ -957,7 +957,7 @@ impl NcApp {
                         });
                         if let Some(e) = &self.ai.error {
                             ui.add_space(6.0);
-                            ui.label(RichText::new(e).size(12.5).color(pal.danger));
+                            ui.label(RichText::new(e).size(13.0).color(pal.danger));
                         }
                     });
             });

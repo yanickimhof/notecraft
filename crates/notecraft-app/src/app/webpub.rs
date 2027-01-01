@@ -566,7 +566,7 @@ impl NcApp {
         let (mut go, mut cancel) = (false, false);
         let width = 264.0;
         let frame = egui::Frame::window(&ctx.global_style())
-            .corner_radius(egui::CornerRadius::same(16))
+            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_BOX))
             .inner_margin(egui::Margin::same(18));
         egui::Window::new("pub_guard")
             .title_bar(false)

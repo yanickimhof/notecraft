@@ -110,7 +110,7 @@ impl DbUi {
                 for day in days {
                     let frame = egui::Frame::NONE
                         .fill(if day == Some(today) { pal.accent_soft } else { pal.sidebar })
-                        .corner_radius(CornerRadius::same(10))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
                         .inner_margin(egui::Margin::same(6));
                     let (_, dropped) = ui.dnd_drop_zone::<Planned, ()>(frame, |ui| {
                         ui.vertical(|ui| {
@@ -124,7 +124,7 @@ impl DbUi {
                             for e in found.iter().filter(|e| e.due == day) {
                                 let id = Id::unique(("planned", &e.db, &e.row));
                                 let title = if e.title.is_empty() { tr(lang, "untitled") } else { &e.title };
-                                let chip = egui::Button::new(RichText::new(title).size(12.5).color(pal.text))
+                                let chip = egui::Button::new(RichText::new(title).size(13.0).color(pal.text))
                                     .fill(pal.popup_bg)
                                     .stroke(Stroke::new(1.0, pal.border))
                                     .corner_radius(CornerRadius::same(8))

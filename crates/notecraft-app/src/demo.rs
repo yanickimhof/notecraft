@@ -244,7 +244,7 @@ impl crate::app::NcApp {
                     ui.add_space(14.0);
                 }
                 if !page.kicker.is_empty() {
-                    ui.label(RichText::new(page.kicker.to_uppercase()).size(12.5).strong().color(pal.accent));
+                    ui.label(RichText::new(page.kicker.to_uppercase()).size(13.0).strong().color(pal.accent));
                 }
                 ui.label(RichText::new(&page.title).size(30.0).color(pal.text));
                 ui.add_space(8.0);

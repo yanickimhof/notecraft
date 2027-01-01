@@ -253,7 +253,7 @@ impl NcApp {
                         }
                     }
                 } else if tpl_open {
-                    ui.label(RichText::new(tr(lang, "templates_none")).size(12.5).color(pal.text_faint));
+                    ui.label(RichText::new(tr(lang, "templates_none")).size(13.0).color(pal.text_faint));
                 }
             },
         );
@@ -303,7 +303,7 @@ impl NcApp {
                 let pal = self.pal;
                 ui.horizontal(|ui| {
                     ui.add_space(30.0 + (depth + 1) as f32 * 14.0);
-                    ui.label(RichText::new(tr(self.prefs.lang, "no_pages")).size(12.5).color(pal.text_faint));
+                    ui.label(RichText::new(tr(self.prefs.lang, "no_pages")).size(13.0).color(pal.text_faint));
                 });
             }
             for k in kids {

@@ -33,7 +33,7 @@ impl EditorState {
                     rect.left_center(),
                     Align2::LEFT_CENTER,
                     format!("▥ {}", tr(env.lang, "columns")),
-                    FontId::proportional(11.5),
+                    FontId::proportional(12.0),
                     pal.text_faint,
                 );
                 if resp.clicked() {

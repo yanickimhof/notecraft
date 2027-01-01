@@ -113,7 +113,7 @@ impl EditorState {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("🔖").size(16.0));
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(title).size(14.5).strong().color(pal.text));
+                            ui.label(RichText::new(title).size(14.0).strong().color(pal.text));
                             ui.label(RichText::new(url).size(12.0).color(pal.text_faint));
                         });
                     });

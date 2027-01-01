@@ -116,7 +116,7 @@ impl DbUi {
                     complete_circle(ui, ws, db, &rid, gprop, pal, lang, actions);
                 });
                 let title = egui::TextEdit::singleline(&mut card.title)
-                    .font(FontId::proportional(24.0))
+                    .font(FontId::proportional(20.0))
                     .frame(egui::Frame::NONE)
                     .hint_text(RichText::new(tr(lang, "untitled")).color(pal.text_faint))
                     .desired_width(ui.available_width() - 36.0);
@@ -190,7 +190,13 @@ impl DbUi {
                     close = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if tool(ui, Icon::Trash, "card_trash", !locked).clicked() {
+                    if ui
+                        .add_enabled_ui(!locked, |ui| {
+                            icon_tool(ui, pal, Icon::Trash, tr(lang, "card_trash"), pal.danger)
+                        })
+                        .inner
+                        .clicked()
+                    {
                         if let Err(e) = ws.trash_doc(&DocId::Row(db.to_string(), rid.clone())) {
                             actions.push(DbAction::Error(e.to_string()));
                         }
@@ -367,7 +373,7 @@ impl DbUi {
         }
         if let Some(p) = labels {
             let toggle = tr(lang, if self.edit_labels { "labels_done" } else { "labels_manage" });
-            if ui.link(RichText::new(toggle).size(12.5)).clicked() {
+            if ui.link(RichText::new(toggle).size(13.0)).clicked() {
                 self.edit_labels = !self.edit_labels;
             }
             if self.edit_labels {
@@ -674,7 +680,7 @@ fn progress_ui(
         let mut fill = bar;
         fill.set_width(width * percent.min(100) as f32 / 100.0);
         ui.painter().rect_filled(fill, CornerRadius::same(3), pal.accent);
-        ui.label(RichText::new(format!("{percent}%")).size(12.5).color(pal.text_secondary));
+        ui.label(RichText::new(format!("{percent}%")).size(13.0).color(pal.text_secondary));
         if by_hand {
             crate::widgets::a11y(&r, tr(lang, "card_progress"));
             if r.hovered() || r.dragged() {
@@ -820,7 +826,7 @@ fn date_ui(
     ui.horizontal_wrapped(|ui| {
         for (key, days) in [("card_today", 0), ("card_tomorrow", 1), ("card_next_week", 7)] {
             let day = today.checked_add(jiff::Span::new().days(days)).unwrap_or(today);
-            let text = RichText::new(tr(lang, key)).size(12.5).color(pal.text_secondary);
+            let text = RichText::new(tr(lang, key)).size(13.0).color(pal.text_secondary);
             if ui.add(egui::Button::selectable(current == Some(day), text)).clicked() {
                 next = Some(PropValue::Date(day.to_string()));
             }
@@ -981,7 +987,7 @@ fn chip(
     let dot_width = if dot.is_some() { 12.0 } else { 0.0 };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(32.0 + text_width + dot_width, 28.0), Sense::click());
     let fill = if r.hovered() { pal.active } else { pal.sidebar };
-    ui.painter().rect_filled(rect, CornerRadius::same(14), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS), fill);
     let icon_rect = egui::Rect::from_center_size(rect.left_center() + egui::vec2(16.0, 0.0), egui::Vec2::splat(15.0));
     let tint = if text.is_empty() { pal.text_faint } else { color };
     crate::icons::paint(ui.painter(), icon_rect, icon, tint, fill);
@@ -1069,7 +1075,7 @@ fn date_menu(
                 let on = current == Some(day);
                 if on || r.hovered() {
                     let fill = if on { pal.accent } else { pal.active };
-                    ui.painter().rect_filled(rect, CornerRadius::same(12), fill);
+                    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS), fill);
                 }
                 let color = if on {
                     pal.bg
@@ -1083,7 +1089,7 @@ fn date_menu(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     number,
-                    FontId::proportional(12.5),
+                    FontId::proportional(13.0),
                     color,
                 );
                 crate::widgets::a11y(&r, &day.to_string());

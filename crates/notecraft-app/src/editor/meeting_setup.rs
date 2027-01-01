@@ -121,7 +121,7 @@ pub(super) fn idle(
         let start = egui::Button::new(RichText::new(format!("\u{25cf}  {label}")).size(13.0).color(pal.bg))
             .fill(pal.text)
             .stroke(Stroke::NONE)
-            .corner_radius(egui::CornerRadius::same(14))
+            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_BOX))
             .min_size(Vec2::new(0.0, 28.0));
         if ui.add(start).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             *act = Some(Act::Start(bid));
@@ -130,7 +130,7 @@ pub(super) fn idle(
             let arrow = if open { "\u{2303}" } else { "\u{203a}" };
             let text = format!("{} {arrow}", tr(lang, "meeting_settings"));
             if ui
-                .add(egui::Button::new(RichText::new(text).size(12.5).color(pal.text_secondary)).frame(false))
+                .add(egui::Button::new(RichText::new(text).size(13.0).color(pal.text_secondary)).frame(false))
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
@@ -151,10 +151,10 @@ pub(super) fn idle(
         for p in people.iter().take(SHOWN) {
             let chip = ui
                 .add(
-                    egui::Button::new(RichText::new(p).size(12.5).color(pal.text))
+                    egui::Button::new(RichText::new(p).size(13.0).color(pal.text))
                         .fill(pal.bg)
                         .stroke(Stroke::new(1.0, pal.border))
-                        .corner_radius(egui::CornerRadius::same(12))
+                        .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_BOX))
                         .wrap_mode(egui::TextWrapMode::Extend),
                 )
                 .on_hover_text(tr(lang, "meeting_remove_person"))
@@ -172,7 +172,7 @@ pub(super) fn idle(
         let add = egui::Button::new(RichText::new("+").size(13.0).color(pal.text_secondary))
             .fill(egui::Color32::TRANSPARENT)
             .stroke(Stroke::new(1.0, pal.border))
-            .corner_radius(egui::CornerRadius::same(12));
+            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_BOX));
         if ui
             .add(add)
             .on_hover_text(tr(lang, "meeting_add_person"))
@@ -227,7 +227,7 @@ pub(super) fn idle(
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), egui::Sense::click());
         let hot = resp.hovered();
         if hot {
-            ui.painter().rect_filled(rect, 10.0, pal.accent_soft);
+            ui.painter().rect_filled(rect, 8.0, pal.accent_soft);
         }
         let stroke = Stroke::new(1.2, if hot { pal.accent } else { pal.text_faint });
         let r = rect.shrink(0.5);
@@ -237,7 +237,7 @@ pub(super) fn idle(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             tr(lang, "meeting_drop_zone"),
-            egui::FontId::proportional(12.5),
+            egui::FontId::proportional(13.0),
             if hot { pal.text } else { pal.text_secondary },
         );
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -353,7 +353,7 @@ pub(super) fn live_tail(ui: &mut Ui, pal: &Pal, lang: crate::i18n::Lang, v: &Vie
         let stop = egui::Button::new(RichText::new(tr(lang, "meeting_stop")).size(13.0).color(egui::Color32::WHITE))
             .fill(pal.danger)
             .stroke(Stroke::NONE)
-            .corner_radius(egui::CornerRadius::same(14))
+            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_BOX))
             .min_size(Vec2::new(0.0, 28.0));
         if ui.add(stop).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             *act = Some(Act::Stop);

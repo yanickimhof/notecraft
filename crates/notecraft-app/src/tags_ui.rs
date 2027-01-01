@@ -22,7 +22,7 @@ pub struct TagView {
 fn pill(ui: &mut Ui, text: RichText, on: bool, pal: &theme::Palette) -> egui::Response {
     ui.add(
         egui::Button::new(text.size(13.0))
-            .corner_radius(13)
+            .corner_radius(crate::theme::RADIUS)
             .min_size(Vec2::new(0.0, 24.0))
             .fill(if on { pal.hover } else { egui::Color32::TRANSPARENT })
             .stroke(egui::Stroke::new(1.0, if on { pal.text } else { pal.border })),
@@ -96,7 +96,7 @@ impl NcApp {
                 }
                 let add = ui.add(
                     egui::Button::new(RichText::new("+ Tag").size(13.0).color(pal.text_faint))
-                        .corner_radius(13)
+                        .corner_radius(crate::theme::RADIUS)
                         .frame_when_inactive(false),
                 );
                 egui::Popup::menu(&add)

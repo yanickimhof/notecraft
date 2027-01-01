@@ -201,9 +201,9 @@ impl NcApp {
             ui.label(RichText::new(tr(lang, title_key)).size(17.0).strong());
             ui.add_space(4.0);
             if first {
-                ui.label(RichText::new(tr(lang, "vault_warning")).size(12.5).color(pal.danger));
+                ui.label(RichText::new(tr(lang, "vault_warning")).size(13.0).color(pal.danger));
             } else if encrypting && ask_pass {
-                ui.label(RichText::new(tr(lang, "vault_same_pass")).size(12.5).color(pal.text_secondary));
+                ui.label(RichText::new(tr(lang, "vault_same_pass")).size(13.0).color(pal.text_secondary));
             }
             if has_children && (encrypting || removing) {
                 ui.add_space(4.0);
@@ -212,20 +212,20 @@ impl NcApp {
             if let Some(p) = &preview {
                 let line = |key: &str, n: usize| format!("{} : {n}", tr(lang, key));
                 ui.add_space(4.0);
-                ui.label(RichText::new(line("vault_count_pages", p.pages.len())).size(12.5));
-                ui.label(RichText::new(line("vault_count_files", p.files.len())).size(12.5));
+                ui.label(RichText::new(line("vault_count_pages", p.pages.len())).size(13.0));
+                ui.label(RichText::new(line("vault_count_files", p.files.len())).size(13.0));
                 if p.databases > 0 {
                     let text = line("vault_count_databases", p.databases);
-                    ui.label(RichText::new(text).size(12.5).color(pal.danger));
+                    ui.label(RichText::new(text).size(13.0).color(pal.danger));
                 }
                 if !p.reshaped.is_empty() {
-                    ui.label(RichText::new(tr(lang, "vault_reshaped")).size(12.5).color(pal.danger));
+                    ui.label(RichText::new(tr(lang, "vault_reshaped")).size(13.0).color(pal.danger));
                     for title in p.reshaped.iter().take(5) {
                         ui.label(RichText::new(title).size(12.0).color(pal.text_secondary));
                     }
                 }
                 if !p.shared.is_empty() {
-                    ui.label(RichText::new(tr(lang, "vault_shared")).size(12.5).color(pal.danger));
+                    ui.label(RichText::new(tr(lang, "vault_shared")).size(13.0).color(pal.danger));
                     for f in p.shared.iter().take(5) {
                         let name = f.rsplit('/').next().unwrap_or(f);
                         ui.label(RichText::new(name).size(12.0).color(pal.text_secondary));
@@ -257,7 +257,7 @@ impl NcApp {
             }
             if let Some(e) = &self.vault.error {
                 ui.add_space(4.0);
-                ui.label(RichText::new(e).size(12.5).color(pal.danger));
+                ui.label(RichText::new(e).size(13.0).color(pal.danger));
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {

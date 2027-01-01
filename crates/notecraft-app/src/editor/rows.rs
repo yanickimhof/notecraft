@@ -199,7 +199,7 @@ impl EditorState {
             ui.set_min_height(22.0);
             if show_bar {
                 ui.add_space(rc.gutter);
-                ui.label(RichText::new(format!("▥ {}", tr(env.lang, "columns"))).size(11.5).color(pal.text_faint));
+                ui.label(RichText::new(format!("▥ {}", tr(env.lang, "columns"))).size(12.0).color(pal.text_faint));
                 if n < 5 && widgets::icon_button(ui, "+", tr(env.lang, "add_column")).clicked() {
                     deferred.push(Deferred::AddColumn(start));
                 }

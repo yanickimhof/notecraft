@@ -72,7 +72,7 @@ pub(super) fn dashboard(ui: &mut Ui, ws: &Workspace, db: &str, view: &View, pal:
                 let bar_w = (width - 230.0).max(80.0) * (*n as f32 / max);
                 let (bar, _) = ui.allocate_exact_size(Vec2::new(bar_w.max(3.0), 14.0), Sense::hover());
                 ui.painter().rect_filled(bar, CornerRadius::same(3), color);
-                ui.label(RichText::new(n.to_string()).size(12.5).color(pal.text_secondary));
+                ui.label(RichText::new(n.to_string()).size(13.0).color(pal.text_secondary));
             });
         }
     }

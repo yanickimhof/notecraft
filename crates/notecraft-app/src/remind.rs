@@ -182,7 +182,7 @@ impl NcApp {
                     let late = reminder::is_due(when, &now);
                     ui.horizontal(|ui| {
                         let color = if late { self.pal.danger } else { self.pal.text_secondary };
-                        ui.label(RichText::new(when).monospace().size(12.5).color(color));
+                        ui.label(RichText::new(when).monospace().size(13.0).color(color));
                         let label = if title.is_empty() { "Untitled" } else { title.as_str() };
                         if ui.link(label).clicked() {
                             open_page = Some(id.clone());

@@ -15,6 +15,7 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ### Changed
 - Lists are renamed with a click on their title; a card shows its labels as dots of colour
+- One scale of corners and text sizes across the app; board columns share one height
 
 ## [0.9.7] - 2027-01-01
 

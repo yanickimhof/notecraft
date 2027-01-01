@@ -181,7 +181,7 @@ impl NcApp {
         ui.horizontal(|ui| {
             ui.add_space(GUTTER);
             let heading = if some_in_body { "subpages_other" } else { "subpages" };
-            ui.label(RichText::new(tr(lang, heading)).size(12.5).color(pal.text_faint));
+            ui.label(RichText::new(tr(lang, heading)).size(13.0).color(pal.text_faint));
         });
         for k in kids {
             ui.horizontal(|ui| {
@@ -189,7 +189,7 @@ impl NcApp {
                 let icon = if k.icon.is_empty() { "📄".to_string() } else { k.icon.clone() };
                 if widgets::subtle_button(
                     ui,
-                    RichText::new(format!("{icon}  {}", k.title)).size(14.5).color(pal.text),
+                    RichText::new(format!("{icon}  {}", k.title)).size(14.0).color(pal.text),
                     &pal,
                 )
                 .clicked()
@@ -250,7 +250,7 @@ impl NcApp {
                 egui::UiBuilder::new().max_rect(btn_area).layout(egui::Layout::right_to_left(egui::Align::Center)),
             );
             let style_btn = |t: &str| {
-                egui::Button::new(RichText::new(t).size(12.5).color(pal.text))
+                egui::Button::new(RichText::new(t).size(13.0).color(pal.text))
                     .fill(pal.popup_bg.gamma_multiply(0.92))
                     .corner_radius(CornerRadius::same(4))
             };

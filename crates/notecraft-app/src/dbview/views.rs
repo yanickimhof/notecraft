@@ -215,7 +215,7 @@ impl DbUi {
                     }
                     let add = ui.add(
                         egui::Button::new(
-                            RichText::new(format!("+  {}", tr(lang, "new_row"))).size(13.5).color(pal.text_faint),
+                            RichText::new(format!("+  {}", tr(lang, "new_row"))).size(14.0).color(pal.text_faint),
                         )
                         .min_size(Vec2::new(0.0, 30.0)),
                     );
@@ -316,7 +316,7 @@ impl DbUi {
             .desired_width((w - 60.0).max(40.0))
             .desired_rows(1)
             .return_key(Some(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter)))
-            .font(egui::FontId::proportional(14.5))
+            .font(egui::FontId::proportional(14.0))
             .hint_text(RichText::new(tr(lang, "untitled")).color(pal.text_faint))
             .show(ui);
         note_caret_edges(ui, tid, &o);
@@ -332,7 +332,7 @@ impl DbUi {
         // quiet at rest: the button shows while the pointer is over this cell
         if ui.rect_contains_pointer(ui.max_rect()) {
             let open = ui.add(
-                egui::Button::new(RichText::new(tr(lang, "open")).size(11.5).color(pal.text_secondary))
+                egui::Button::new(RichText::new(tr(lang, "open")).size(12.0).color(pal.text_secondary))
                     .fill(pal.bg)
                     .stroke(Stroke::new(1.0, pal.border))
                     .corner_radius(CornerRadius::same(4)),
@@ -516,7 +516,7 @@ impl DbUi {
                                         row.meta.title.clone()
                                     };
                                     ui.label(RichText::new(icon).size(22.0));
-                                    ui.label(RichText::new(title).size(14.5).strong().color(pal.text));
+                                    ui.label(RichText::new(title).size(14.0).strong().color(pal.text));
                                     for p in &props {
                                         show_value_readonly(ui, ws, db, rid, p, pal);
                                     }
@@ -526,7 +526,7 @@ impl DbUi {
                                     ui.vertical_centered(|ui| {
                                         ui.label(
                                             RichText::new(format!("+  {}", tr(lang, "new_row")))
-                                                .size(13.5)
+                                                .size(14.0)
                                                 .color(pal.text_faint),
                                         );
                                     });
@@ -692,7 +692,7 @@ impl DbUi {
                                 egui::pos2(rect.min.x + 8.0, y + 6.0),
                                 egui::Align2::LEFT_CENTER,
                                 format!("+{}", list.len() - 3),
-                                egui::FontId::proportional(11.5),
+                                egui::FontId::proportional(12.0),
                                 pal.text_faint,
                             );
                             break;
@@ -866,7 +866,7 @@ impl DbUi {
                 let row = &ws.dbs[db].rows[&it.row];
                 let title =
                     if row.meta.title.is_empty() { tr(lang, "untitled").to_string() } else { row.meta.title.clone() };
-                let galley = painter.layout_no_wrap(title, egui::FontId::proportional(12.5), pal.text);
+                let galley = painter.layout_no_wrap(title, egui::FontId::proportional(13.0), pal.text);
                 let fits = galley.size().x + 12.0 <= bar.width();
                 let pos = if fits {
                     egui::pos2(bar.min.x + 6.0, bar.center().y - galley.size().y / 2.0)
@@ -948,7 +948,7 @@ impl DbUi {
                 // the text of a row is not selectable: it would take the click meant for the row
                 child.style_mut().interaction.selectable_labels = false;
                 child.label(RichText::new(icon).size(15.0));
-                child.label(RichText::new(title).size(14.5).color(pal.text));
+                child.label(RichText::new(title).size(14.0).color(pal.text));
                 child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for p in props.iter().rev() {
                         show_value_readonly(ui, ws, db, rid, p, pal);
@@ -960,7 +960,7 @@ impl DbUi {
                 ui.painter().hline(rect.x_range(), rect.max.y, Stroke::new(1.0, pal.border));
             }
             let add = ui.add(egui::Button::new(
-                RichText::new(format!("+  {}", tr(lang, "new_row"))).size(13.5).color(pal.text_faint),
+                RichText::new(format!("+  {}", tr(lang, "new_row"))).size(14.0).color(pal.text_faint),
             ));
             if add.clicked() {
                 let group = gprop.as_ref().filter(|_| grouped).map(|p| (p.id.clone(), g.key.clone()));
@@ -1008,7 +1008,7 @@ impl DbUi {
             },
         );
         let add = ui.add(egui::Button::new(
-            RichText::new(format!("+  {}", tr(lang, "add_property"))).size(13.5).color(pal.text_faint),
+            RichText::new(format!("+  {}", tr(lang, "add_property"))).size(14.0).color(pal.text_faint),
         ));
         egui::Popup::menu(&add).id(Id::unique(("row-add-prop", db))).show(|ui| {
             for k in PropKind::ADDABLE {

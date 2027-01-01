@@ -48,7 +48,7 @@ fn snippet_job(s: &str, normal: Color32, strong: Color32) -> LayoutJob {
     let flush = |job: &mut LayoutJob, buf: &mut String, on: bool| {
         if !buf.is_empty() {
             let f = TextFormat {
-                font_id: FontId::proportional(12.5),
+                font_id: FontId::proportional(13.0),
                 color: if on { strong } else { normal },
                 background: if on { strong.gamma_multiply(0.12) } else { Color32::TRANSPARENT },
                 ..Default::default()
@@ -124,7 +124,7 @@ impl NcApp {
             .fixed_pos(egui::pos2(screen.center().x - width / 2.0, screen.min.y + screen.height() * 0.14))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
-                    .corner_radius(CornerRadius::same(12))
+                    .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
                     .inner_margin(egui::Margin::same(0))
                     .show(ui, |ui| {
                         ui.set_width(width);
@@ -211,11 +211,11 @@ impl NcApp {
                                             } else {
                                                 r.title.clone()
                                             };
-                                            ui.label(RichText::new(title).size(14.5).color(pal.text));
+                                            ui.label(RichText::new(title).size(14.0).color(pal.text));
                                             if !r.path.is_empty() {
                                                 ui.label(
                                                     RichText::new(format!("— {}", r.path))
-                                                        .size(12.5)
+                                                        .size(13.0)
                                                         .color(pal.text_faint),
                                                 );
                                             }
@@ -284,7 +284,7 @@ mod tests {
             child.style_mut().interaction.selectable_labels = false;
         }
         child.label(RichText::new("📄").size(17.0));
-        child.label(RichText::new(title).size(14.5));
+        child.label(RichText::new(title).size(14.0));
         resp
     }
 

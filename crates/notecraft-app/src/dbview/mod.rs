@@ -505,7 +505,7 @@ impl DbUi {
                     ui.close();
                 }
             });
-        let b = egui::Button::new(RichText::new(tr(lang, "new_row")).color(Color32::WHITE).size(13.5))
+        let b = egui::Button::new(RichText::new(tr(lang, "new_row")).color(Color32::WHITE).size(14.0))
             .fill(pal.accent)
             .corner_radius(CornerRadius::same(6));
         if ui.add(b).clicked() {
@@ -577,7 +577,7 @@ impl DbUi {
         let n = view.filter.count();
         let label = if n > 0 { format!("{} · {n}", tr(lang, "filter")) } else { tr(lang, "filter").to_string() };
         let color = if n > 0 { pal.accent } else { pal.text_secondary };
-        let btn = ui.add(egui::Button::new(RichText::new(label).size(13.5).color(color)));
+        let btn = ui.add(egui::Button::new(RichText::new(label).size(14.0).color(color)));
         crate::widgets::sticky_popup(&btn, Id::unique(("filter-menu", &view.id)), 440.0, |ui| {
             let props = ws.dbs[db].schema.properties.clone();
             let mut v = view.clone();
@@ -603,7 +603,7 @@ impl DbUi {
         let n = view.sorts.len();
         let label = if n > 0 { format!("{} · {n}", tr(lang, "sort")) } else { tr(lang, "sort").to_string() };
         let color = if n > 0 { pal.accent } else { pal.text_secondary };
-        let btn = ui.add(egui::Button::new(RichText::new(label).size(13.5).color(color)));
+        let btn = ui.add(egui::Button::new(RichText::new(label).size(14.0).color(color)));
         crate::widgets::sticky_popup(&btn, Id::unique(("sort-menu", &view.id)), 320.0, |ui| {
             let props = ws.dbs[db].schema.properties.clone();
             let mut sorts = view.sorts.clone();
@@ -691,7 +691,7 @@ impl DbUi {
         if view.kind == ViewKind::Calendar {
             let current = database::date_prop(&ws.dbs[db].schema, view).map(|p| p.id.clone());
             let btn = ui
-                .add(egui::Button::new(RichText::new(tr(lang, "date_property")).size(13.5).color(pal.text_secondary)));
+                .add(egui::Button::new(RichText::new(tr(lang, "date_property")).size(14.0).color(pal.text_secondary)));
             egui::Popup::menu(&btn).id(Id::unique(("date-menu", &view.id))).show(|ui| {
                 ui.set_min_width(200.0);
                 for p in props.iter().filter(|p| p.kind == PropKind::Date) {
@@ -709,7 +709,7 @@ impl DbUi {
             });
             return;
         }
-        let btn = ui.add(egui::Button::new(RichText::new(tr(lang, "group")).size(13.5).color(color)));
+        let btn = ui.add(egui::Button::new(RichText::new(tr(lang, "group")).size(14.0).color(color)));
         egui::Popup::menu(&btn).id(Id::unique(("group-menu", &view.id))).show(|ui| {
             ui.set_min_width(200.0);
             if view.kind != ViewKind::Board && ui.selectable_label(current.is_none(), tr(lang, "no_grouping")).clicked()
@@ -741,7 +741,7 @@ impl DbUi {
         lang: Lang,
         actions: &mut Vec<DbAction>,
     ) {
-        let btn = ui.add(egui::Button::new(RichText::new(tr(lang, "properties")).size(13.5).color(pal.text_secondary)));
+        let btn = ui.add(egui::Button::new(RichText::new(tr(lang, "properties")).size(14.0).color(pal.text_secondary)));
         egui::Popup::menu(&btn)
             .id(Id::unique(("props-menu", &view.id)))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

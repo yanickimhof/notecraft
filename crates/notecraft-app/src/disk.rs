@@ -95,7 +95,7 @@ impl NcApp {
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
                         let title = if is_db { tr(lang, "conflict_db") } else { tr(lang, "conflict_title") };
-                        ui.label(RichText::new(format!("⚠  {title}")).size(13.5).color(pal.option_tokens("yellow").1));
+                        ui.label(RichText::new(format!("⚠  {title}")).size(14.0).color(pal.option_tokens("yellow").1));
                         ui.label(RichText::new(other_name.clone()).size(12.0).color(pal.text_secondary));
                         ui.horizontal(|ui| {
                             if ui.button(tr(lang, "keep_this")).clicked() {
@@ -116,7 +116,7 @@ impl NcApp {
                         if self.show_other_version {
                             let text = ws.other_version_text(doc).unwrap_or_default();
                             egui::ScrollArea::vertical().id_salt("other-version").max_height(220.0).show(ui, |ui| {
-                                ui.add(egui::Label::new(RichText::new(text).monospace().size(12.5)).wrap());
+                                ui.add(egui::Label::new(RichText::new(text).monospace().size(13.0)).wrap());
                             });
                         }
                     });
