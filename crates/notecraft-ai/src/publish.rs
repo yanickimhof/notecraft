@@ -38,6 +38,16 @@ impl fmt::Display for PubError {
 
 impl std::error::Error for PubError {}
 
+/// Stamp of the Worker this build deploys: a stored setup made with another one is done again.
+pub fn worker_version() -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in WORKER_JS.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
 /// What setup found or created; keep it to skip setup next time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Setup {

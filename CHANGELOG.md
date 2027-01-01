@@ -20,6 +20,9 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - A damaged list of publications is kept and the previous one used, instead of starting empty
 - Unpublishing and updating report what could not be removed; an interrupted upload can be unpublished
 - Typing `*`, `-`, `[]` and the other shortcuts at the start of any line works in a paragraph that holds several lines (imports, files written elsewhere): the line gets its own block
+- A workspace folder that was moved or renamed keeps its publications
+- A new version of the publishing Worker is installed at the next publication
+- A published SVG drawing opened on its own can no longer run scripts
 
 ## [0.9.6] - 2026-12-22
 

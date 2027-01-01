@@ -3,7 +3,7 @@
 //! The record of what is published lives in the app data folder, never inside the notes, so a
 //! shared or exported workspace carries no trace of it and no secret address.
 
-use notecraft_ai::publish::{Cloudflare, PubError, Setup};
+use notecraft_ai::publish::{worker_version, Cloudflare, PubError, Setup};
 use notecraft_core::publications::backup_path;
 use notecraft_core::publish_html::{render_page, Cover, Hooks, NavLink, Options};
 use notecraft_core::{DocId, Workspace};
@@ -23,14 +23,27 @@ pub struct SetupRec {
     pub account: String,
     pub namespace: String,
     pub host: String,
+    /// The Worker deployed by that setup; empty in older records.
+    #[serde(default)]
+    pub worker: String,
 }
 
 impl SetupRec {
+    /// Whether the deployed Worker is the one of this build.
+    fn is_current(&self) -> bool {
+        self.worker == worker_version()
+    }
+
     fn to_setup(&self) -> Setup {
         Setup { account: self.account.clone(), namespace: self.namespace.clone(), host: self.host.clone() }
     }
     fn from_setup(s: &Setup) -> Self {
-        SetupRec { account: s.account.clone(), namespace: s.namespace.clone(), host: s.host.clone() }
+        SetupRec {
+            account: s.account.clone(),
+            namespace: s.namespace.clone(),
+            host: s.host.clone(),
+            worker: worker_version(),
+        }
     }
 }
 
@@ -68,6 +81,9 @@ pub struct Store {
     /// The record could not be read nor set aside: never write over it.
     #[serde(skip)]
     locked: bool,
+    /// The workspace already looked at by `adopt`.
+    #[serde(skip)]
+    adopted_for: String,
 }
 
 /// Trouble with the record of publications.
@@ -154,6 +170,30 @@ impl Store {
             .filter(|(root, e)| ids.contains(*root) || e.pages.iter().any(|(p, _)| ids.contains(p)))
             .map(|(root, _)| root.clone())
             .collect()
+    }
+
+    /// A workspace folder that was moved or renamed keeps its publications: those recorded under a
+    /// folder that is gone, for pages this workspace holds, come to it. Looks once per workspace.
+    /// A folder on another disk may only be unplugged: it is left alone. Returns how many moved.
+    pub fn adopt(&mut self, ws_root: &str, has_page: impl Fn(&str) -> bool) -> usize {
+        if ws_root.is_empty() || self.adopted_for == ws_root {
+            return 0;
+        }
+        self.adopted_for = ws_root.to_string();
+        let mut moved = Vec::new();
+        for (old, sites) in &mut self.sites {
+            if old == ws_root || old.starts_with("/Volumes/") || Path::new(old).exists() {
+                continue;
+            }
+            let ids: Vec<String> = sites.keys().filter(|id| has_page(id)).cloned().collect();
+            moved.extend(ids.into_iter().filter_map(|id| sites.remove(&id).map(|e| (id, e))));
+        }
+        self.sites.retain(|_, sites| !sites.is_empty());
+        let n = moved.len();
+        for (id, e) in moved {
+            self.sites.entry(ws_root.to_string()).or_default().entry(id).or_insert(e);
+        }
+        n
     }
 
     pub fn set(&mut self, ws_root: &str, id: &str, e: Entry) {
@@ -580,7 +620,8 @@ impl Remote for Live<'_> {
     }
 }
 
-fn get_setup(cf: &Cloudflare, cached: &Option<SetupRec>) -> Result<(Setup, bool), PubError> {
+/// The stored setup when there is one, else a new one. Also says which of the two it is.
+fn get_setup(cf: &Cloudflare, cached: Option<&SetupRec>) -> Result<(Setup, bool), PubError> {
     match cached {
         Some(c) => Ok((c.to_setup(), true)),
         None => cf.setup().map(|s| (s, false)),
@@ -681,7 +722,7 @@ fn send(
     rendered: bool,
 ) -> Result<Sent, Box<Msg>> {
     let cf = Cloudflare::new(token, notecraft_ai::Timeouts::default());
-    let (mut setup, from_cache) = match get_setup(&cf, &cached) {
+    let (mut setup, from_cache) = match get_setup(&cf, cached.as_ref().filter(|c| c.is_current())) {
         Ok(v) => v,
         Err(e) => return Err(Box::new(fail(e, &cf))),
     };
@@ -786,7 +827,8 @@ pub fn run_unpublish_file(token: &str, cached: Option<SetupRec>, path: &str, sec
 
 fn take_down(token: &str, cached: Option<SetupRec>, secret: &str, known: &[String]) -> Result<(), Box<Msg>> {
     let cf = Cloudflare::new(token, notecraft_ai::Timeouts::default());
-    let (setup, _) = match get_setup(&cf, &cached) {
+    // removing does not depend on the Worker: no need to deploy it again first
+    let (setup, _) = match get_setup(&cf, cached.as_ref()) {
         Ok(v) => v,
         Err(e) => return Err(Box::new(fail(e, &cf))),
     };
@@ -804,6 +846,39 @@ pub fn run_set_subdomain(token: &str, account: &str, name: &str) -> Msg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_workspace_keeps_its_publications() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().display().to_string();
+        let entry = |secret: &str| Entry {
+            secret: secret.into(),
+            with_children: false,
+            url: String::new(),
+            name: String::new(),
+            pages: Vec::new(),
+            at: String::new(),
+            keys: Vec::new(),
+        };
+        let mut s = Store::default();
+        s.set("/gone/notes", "mine", entry("a"));
+        s.set("/gone/notes", "unknown", entry("b"));
+        s.set("/Volumes/usb/notes", "mine", entry("c"));
+        assert_eq!(s.adopt(&here, |id| id == "mine"), 1);
+        assert_eq!(s.get(&here, "mine").unwrap().secret, "a");
+        assert!(s.get("/gone/notes", "unknown").is_some());
+        assert!(s.get("/Volumes/usb/notes", "mine").is_some());
+        // looked at once only
+        s.set("/gone/other", "mine", entry("d"));
+        assert_eq!(s.adopt(&here, |_| true), 0);
+    }
+
+    #[test]
+    fn a_setup_made_with_another_worker_is_done_again() {
+        let old: SetupRec = serde_json::from_str(r#"{"account":"a","namespace":"n","host":"h"}"#).unwrap();
+        assert!(!old.is_current());
+        assert!(SetupRec::from_setup(&old.to_setup()).is_current());
+    }
 
     #[test]
     fn a_file_is_sent_as_it_is_or_refused() {

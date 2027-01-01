@@ -350,6 +350,11 @@ impl NcApp {
             notecraft_core::log::error(&m);
             self.notify(m);
         }
+        if let Some(ws) = &self.ws {
+            if self.pubs.adopt(&ws.root.display().to_string(), |id| ws.pages.contains_key(id)) > 0 {
+                self.save_pubs();
+            }
+        }
         let Some(rx) = &self.publishing else { return };
         let msg = match rx.try_recv() {
             Ok(m) => m,

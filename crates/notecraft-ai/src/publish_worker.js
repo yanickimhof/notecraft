@@ -33,6 +33,8 @@ export default {
     if (body === null) return new Response('Not found', { status: 404, headers: base });
     const ext = key.split('.').pop().toLowerCase();
     const headers = Object.assign({}, base, { 'Content-Type': TYPES[ext] || 'application/octet-stream' });
+    // a drawing opened on its own must not run scripts (shown inside a page, it never does)
+    if (ext === 'svg') headers['Content-Security-Policy'] = 'sandbox';
     if (parts[1] === 'a') headers['Cache-Control'] = 'private, max-age=86400';
     return new Response(body, { headers });
   },
