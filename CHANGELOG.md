@@ -14,6 +14,7 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ### Changed
 - Libraries brought up to date (interface, encryption, dates, speech)
+- One minute demo: larger window, readable pictures, publishing of files
 
 ### Fixed
 - No page is left online unnoticed (encryption, interrupted upload, damaged record, moved folder)

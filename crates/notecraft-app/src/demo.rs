@@ -71,9 +71,9 @@ const FR: &[Slide] = &[
         "Partager",
         "Publiez en un clic",
         &[
+            "Une page, ou un fichier : HTML, PDF, image",
             "Lien privé impossible à deviner, gratuit, sur votre compte Cloudflare",
-            "Aperçu, mise à jour et retrait quand vous voulez",
-            "Schémas, équations et mode sombre inclus",
+            "Tout ce qui est en ligne réuni au même endroit, retirable à tout moment",
         ],
         "page-dark.jpg",
     ),
@@ -135,9 +135,9 @@ const EN: &[Slide] = &[
         "Share",
         "Publish in one click",
         &[
+            "A page, or a file: HTML, PDF, picture",
             "Private, unguessable link, free, on your own Cloudflare account",
-            "Preview, update and withdraw whenever you want",
-            "Diagrams, equations and dark mode included",
+            "Everything online in one place, removable at any time",
         ],
         "page-dark.jpg",
     ),
@@ -187,6 +187,9 @@ pub fn pages(lang: Lang) -> Vec<Page> {
     v
 }
 
+/// The largest size of a picture in the window.
+const PICTURE: (f32, f32) = (960.0, 540.0);
+
 /// The bytes of a demo picture, by name.
 pub fn image(name: &str) -> &'static [u8] {
     IMAGES.iter().find(|(n, _)| *n == name).map(|(_, b)| *b).unwrap_or(&[])
@@ -215,33 +218,38 @@ impl crate::app::NcApp {
         let mut never = self.prefs.demo_seen;
         let (back_t, next_t, skip_t, done_t, never_t) =
             (self.t("onb_back"), self.t("onb_next"), self.t("onb_skip"), self.t("onb_finish"), self.t("demo_never"));
+        // pictures are read, not glanced at: as large as the window allows (16:9)
+        let screen = ctx.content_rect().size();
+        let picture = ((screen.x - 80.0) / PICTURE.0).min((screen.y - 330.0) / PICTURE.1).clamp(0.4, 1.0);
+        let picture = Vec2::new(PICTURE.0, PICTURE.1) * picture;
+        let body = Vec2::new(picture.x.max(600.0), picture.y + 200.0);
         let modal = egui::Modal::new(egui::Id::unique("nc-demo")).show(ctx, |ui| {
-            ui.set_width(720.0);
+            ui.set_width(body.x);
             let page = &pages[at];
             // Every page has the same height, so Next stays under the pointer: click, click, click.
-            ui.allocate_ui_with_layout(Vec2::new(720.0, 420.0), egui::Layout::top_down(egui::Align::Center), |ui| {
-                ui.set_min_size(Vec2::new(720.0, 420.0));
+            ui.allocate_ui_with_layout(body, egui::Layout::top_down(egui::Align::Center), |ui| {
+                ui.set_min_size(body);
                 match page.image {
-                    None => ui.add_space(110.0),
-                    Some("icon.png") => ui.add_space(50.0),
+                    None => ui.add_space(body.y * 0.3),
+                    Some("icon.png") => ui.add_space(body.y * 0.2),
                     _ => {}
                 }
                 if let Some(img) = page.image {
-                    let (w, h) = if img == "icon.png" { (120.0, 120.0) } else { (680.0, 360.0) };
+                    let size = if img == "icon.png" { Vec2::splat(140.0) } else { picture };
                     ui.add(
                         egui::Image::from_bytes(format!("bytes://nc-demo-{img}"), image(img))
-                            .fit_to_exact_size(Vec2::new(w, h))
+                            .fit_to_exact_size(size)
                             .corner_radius(12.0),
                     );
                     ui.add_space(14.0);
                 }
                 if !page.kicker.is_empty() {
-                    ui.label(RichText::new(page.kicker.to_uppercase()).size(11.5).strong().color(pal.accent));
+                    ui.label(RichText::new(page.kicker.to_uppercase()).size(12.5).strong().color(pal.accent));
                 }
-                ui.label(RichText::new(&page.title).size(26.0).color(pal.text));
+                ui.label(RichText::new(&page.title).size(30.0).color(pal.text));
                 ui.add_space(8.0);
                 for b in &page.bullets {
-                    ui.label(RichText::new(b).size(14.5).color(pal.text_secondary));
+                    ui.label(RichText::new(b).size(16.0).color(pal.text_secondary));
                     ui.add_space(3.0);
                 }
             });
