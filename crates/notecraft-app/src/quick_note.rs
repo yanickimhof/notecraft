@@ -47,9 +47,11 @@ impl NcApp {
             .with_fullsize_content_view(true)
             .with_title_shown(false)
             .with_titlebar_buttons_shown(false);
-        let (mut save, mut cancel) = (false, false);
+        let (mut save, mut cancel, mut task) = (false, false, false);
+        let task_label = tr(lang, "qn_task");
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("quick_note"), builder, |ui, _class| {
             let ctx = ui.ctx().clone();
+            task = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter));
             save = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
             cancel = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
                 || ctx.input(|i| i.viewport().close_requested());
@@ -90,6 +92,9 @@ impl NcApp {
                         if ui.add(egui::Button::new(save_label).small()).clicked() {
                             save = true;
                         }
+                        if ui.add(egui::Button::new(task_label).small()).on_hover_text("⌘⇧↩").clicked() {
+                            task = true;
+                        }
                     });
                 });
             });
@@ -98,13 +103,32 @@ impl NcApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
         });
-        if save {
+        if task {
+            if !text.trim().is_empty() {
+                self.save_quick_tasks(&text);
+            }
+        } else if save {
             if !text.trim().is_empty() {
                 self.save_quick_note(&text);
             }
         } else if !cancel {
             self.quick_note = Some((text, fresh));
         }
+    }
+
+    /// Each line becomes a task of the inbox, due today.
+    fn save_quick_tasks(&mut self, text: &str) {
+        let lang = self.prefs.lang;
+        let inbox = self.prefs.task_inbox.clone();
+        let Some(ws) = self.ws.as_mut() else { return };
+        let mut actions = Vec::new();
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            crate::dbview::add_task(ws, line, &inbox, lang, &mut actions);
+        }
+        if actions.is_empty() {
+            self.notify(tr(lang, "task_added").to_string());
+        }
+        self.handle_db_actions(actions);
     }
 
     fn save_quick_note(&mut self, text: &str) {

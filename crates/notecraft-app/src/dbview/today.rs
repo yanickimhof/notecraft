@@ -87,7 +87,7 @@ fn tasks_board(ws: &mut Workspace, chosen: &str, lang: Lang) -> notecraft_core::
 }
 
 /// A new task, due today.
-fn add_task(ws: &mut Workspace, title: &str, chosen: &str, lang: Lang, actions: &mut Vec<DbAction>) {
+pub(crate) fn add_task(ws: &mut Workspace, title: &str, chosen: &str, lang: Lang, actions: &mut Vec<DbAction>) {
     let db = match tasks_board(ws, chosen, lang) {
         Ok(db) => db,
         Err(e) => return actions.push(DbAction::Error(e.to_string())),
@@ -127,15 +127,24 @@ impl DbUi {
         let (mut open, mut done) = (None, None);
         egui::ScrollArea::vertical().id_salt("today-page").auto_shrink([false, false]).show(ui, |ui| {
             let avail = ui.available_width();
-            let col = (avail - 96.0).clamp(320.0, 760.0);
+            let widest = if self.hub_tab == super::hub::HubTab::Week { 1600.0 } else { 760.0 };
+            let col = (avail - 48.0).clamp(320.0, widest);
             ui.add_space(52.0);
             ui.horizontal_top(|ui| {
                 ui.add_space(((avail - col) / 2.0).max(16.0));
                 ui.vertical(|ui| {
                     ui.set_width(col);
                     ui.style_mut().interaction.selectable_labels = false;
-                    ui.label(RichText::new(tr(lang, "nav_today")).size(38.0).color(pal.text));
-                    ui.add_space(8.0);
+                    self.hub_tabs(ui, pal, lang);
+                    ui.add_space(12.0);
+                    match self.hub_tab {
+                        super::hub::HubTab::Week => {
+                            open = self.week_ui(ui, ws, pal, lang, actions);
+                            return;
+                        }
+                        super::hub::HubTab::Boards => return self.boards_ui(ui, ws, pal, lang, actions),
+                        super::hub::HubTab::Today => {}
+                    }
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut self.today_text)
                             .hint_text(RichText::new(tr(lang, "today_add")).color(pal.text_faint))
@@ -217,16 +226,7 @@ impl DbUi {
         if let Some((db, rid)) = open {
             self.open_card(ws, &db, &rid);
         }
-        let shown = self.card.as_ref().map(|c| c.db.clone());
-        if let Some(db) = shown {
-            let ordered = ws.dbs.get(&db).and_then(|d| {
-                let view = d.schema.views.iter().find(|v| v.kind == ViewKind::Board);
-                status_of(&d.schema).map(|p| super::card::in_board_order(p, view))
-            });
-            if let Some(gprop) = ordered {
-                self.card_dialog(ui.ctx(), ws, &db, &gprop, pal, lang, actions);
-            }
-        }
+        self.hub_card(ui, ws, pal, lang, actions);
     }
 }
 

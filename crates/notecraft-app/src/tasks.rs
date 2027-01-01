@@ -3,7 +3,7 @@
 use crate::app::{NcApp, Target};
 use crate::i18n::tr;
 use notecraft_core::blocks::{Block, BlockKind};
-use notecraft_core::database::{PropKind, PropValue, StatusGroup};
+use notecraft_core::database::{PropKind, PropValue, Property, StatusGroup};
 use notecraft_core::{inline, DocId, Workspace};
 
 /// Databases a task can go to: those with a status, neither trashed nor locked.
@@ -125,6 +125,56 @@ pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
     Ok(())
 }
 
+/// Take a card to another board, with its fields of the same name and kind. The original goes to the trash.
+pub fn move_card(ws: &mut Workspace, from: &str, row: &str, to: &str) -> notecraft_core::Result<()> {
+    let missing = || notecraft_core::Error::NotFound(row.to_string());
+    let source = ws.dbs.get(from).ok_or_else(missing)?;
+    let card = source.rows.get(row).ok_or_else(missing)?.clone();
+    let fields: Vec<(Property, PropValue)> = source
+        .schema
+        .properties
+        .iter()
+        .filter(|p| !matches!(p.kind, PropKind::Title | PropKind::Relation | PropKind::UniqueId))
+        .map(|p| (p.clone(), card.value(p)))
+        .filter(|(_, v)| *v != PropValue::Empty)
+        .collect();
+    let new = ws.add_row(to, None, &card.meta.title)?;
+    let Some(target) = ws.dbs.get_mut(to) else { return Err(missing()) };
+    let mut values = Vec::new();
+    for (p, value) in fields {
+        let Some(q) = target.schema.properties.iter_mut().find(|q| q.name == p.name && q.kind == p.kind) else {
+            continue;
+        };
+        if q.kind.has_options() {
+            let chosen = match &value {
+                PropValue::Select(s) => vec![s.clone()],
+                PropValue::Multi(m) => m.clone(),
+                _ => Vec::new(),
+            };
+            for name in chosen.iter().filter(|n| q.option(n).is_none()).cloned().collect::<Vec<_>>() {
+                if let Some(o) = p.option(&name) {
+                    q.options.push(o.clone());
+                }
+            }
+        }
+        values.push((q.clone(), value));
+    }
+    if let Some(r) = target.rows.get_mut(&new) {
+        for (p, value) in values {
+            r.set_value(&p, value);
+        }
+        r.blocks = card.blocks.clone();
+        r.meta.icon = card.meta.icon.clone();
+        r.meta.cover = card.meta.cover.clone();
+        r.meta.reminder = card.meta.reminder.clone();
+        r.meta.repeat = card.meta.repeat.clone();
+        r.touch();
+    }
+    ws.save_schema(to)?;
+    ws.save_row(to, &new)?;
+    ws.trash_doc(&DocId::Row(from.to_string(), row.to_string()))
+}
+
 impl NcApp {
     pub(crate) fn line_to_task(&mut self, block: u64, db: &str) {
         let lang = self.prefs.lang;
@@ -177,6 +227,22 @@ mod tests {
         let day = |s: &str| s.parse::<jiff::civil::Date>().unwrap();
         assert_eq!(next_day(day("2027-01-31"), "monthly", day("2027-01-01")), Some(day("2027-02-28")));
         assert_eq!(next_reminder("2027-01-01 09:00", "daily", day("2027-01-03")), Some("2027-01-04 09:00".into()));
+    }
+
+    #[test]
+    fn a_card_moves_to_another_board_with_its_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+        let a = ws.create_database(None, "A").unwrap();
+        let b = ws.create_database(None, "B").unwrap();
+        let id = ws.add_row(&a, None, "Call").unwrap();
+        let status = ws.dbs[&a].schema.properties.iter().find(|p| p.kind == PropKind::Status).unwrap().clone();
+        ws.dbs.get_mut(&a).unwrap().rows.get_mut(&id).unwrap().set_value(&status, PropValue::Select("Done".into()));
+        move_card(&mut ws, &a, &id, &b).unwrap();
+        assert_eq!(ws.dbs[&a].live_rows().count(), 0);
+        let row = ws.dbs[&b].live_rows().next().unwrap();
+        let there = ws.dbs[&b].schema.properties.iter().find(|p| p.kind == PropKind::Status).unwrap();
+        assert_eq!((row.meta.title.as_str(), row.value(there).display()), ("Call", "Done".into()));
     }
 
     #[test]

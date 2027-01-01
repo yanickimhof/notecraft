@@ -1,0 +1,264 @@
+//! Beside "Today": the week as a planner, and the list of boards.
+
+use super::card::{due_prop, in_board_order};
+use super::*;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HubTab {
+    #[default]
+    Today,
+    Week,
+    Boards,
+}
+
+/// A card picked up in the planner: database and row.
+struct Planned(String, String);
+
+struct Entry {
+    db: String,
+    row: String,
+    title: String,
+    board: String,
+    due: Option<jiff::civil::Date>,
+}
+
+/// Every open card of every board, with its due date.
+fn entries(ws: &Workspace) -> Vec<Entry> {
+    let mut found = Vec::new();
+    for (id, board) in crate::tasks::boards(ws) {
+        let Some(d) = ws.dbs.get(&id) else { continue };
+        let status = d.schema.properties.iter().find(|p| p.kind == PropKind::Status);
+        let due = due_prop(&d.schema);
+        for row in d.live_rows().filter(|r| !r.meta.archived) {
+            let group = status.and_then(|s| s.option(&row.value(s).display())).and_then(|o| o.group);
+            if group == Some(StatusGroup::Complete) {
+                continue;
+            }
+            let date = due.and_then(|p| match row.value(p) {
+                PropValue::Date(s) => s.get(..10).and_then(|s| s.parse().ok()),
+                _ => None,
+            });
+            found.push(Entry {
+                db: id.clone(),
+                row: row.meta.id.clone(),
+                title: row.meta.title.clone(),
+                board: board.clone(),
+                due: date,
+            });
+        }
+    }
+    found.sort_by(|a, b| (a.title.to_lowercase(), &a.row).cmp(&(b.title.to_lowercase(), &b.row)));
+    found
+}
+
+/// Monday of the week `offset` weeks from the one of `today`.
+fn monday(today: jiff::civil::Date, offset: i64) -> jiff::civil::Date {
+    let back = i64::from(today.weekday().to_monday_zero_offset());
+    today.checked_add(jiff::Span::new().days(offset * 7 - back)).unwrap_or(today)
+}
+
+impl DbUi {
+    /// Today, Week, Boards.
+    pub(super) fn hub_tabs(&mut self, ui: &mut Ui, pal: &Palette, lang: Lang) {
+        ui.horizontal(|ui| {
+            for (tab, key) in [(HubTab::Today, "nav_today"), (HubTab::Week, "hub_week"), (HubTab::Boards, "hub_boards")]
+            {
+                let on = self.hub_tab == tab;
+                let size = if on { 30.0 } else { 20.0 };
+                let colour = if on { pal.text } else { pal.text_faint };
+                let text = RichText::new(tr(lang, key)).size(size).color(colour);
+                if ui.add(egui::Button::new(text).frame(false)).clicked() {
+                    self.hub_tab = tab;
+                }
+                ui.add_space(10.0);
+            }
+        });
+    }
+
+    /// Seven days side by side; a card dragged to another day takes that date.
+    pub(super) fn week_ui(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) -> Option<(String, String)> {
+        let today = jiff::ZonedDateTime::now().date();
+        let start = monday(today, self.week_offset);
+        let found = entries(ws);
+        let (mut open, mut moved) = (None, None);
+        ui.horizontal(|ui| {
+            if ui.button("‹").clicked() {
+                self.week_offset -= 1;
+            }
+            if ui.button(tr(lang, "hub_this_week")).clicked() {
+                self.week_offset = 0;
+            }
+            if ui.button("›").clicked() {
+                self.week_offset += 1;
+            }
+        });
+        ui.add_space(8.0);
+        let days = [None].into_iter().chain((0..7).map(|n| start.checked_add(jiff::Span::new().days(n)).ok()));
+        let width = ((ui.available_width() - 7.0 * 6.0) / 8.0).clamp(96.0, 200.0);
+        egui::ScrollArea::horizontal().id_salt("week").show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for day in days {
+                    let frame = egui::Frame::NONE
+                        .fill(if day == Some(today) { pal.accent_soft } else { pal.sidebar })
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(egui::Margin::same(6));
+                    let (_, dropped) = ui.dnd_drop_zone::<Planned, ()>(frame, |ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(width - 12.0);
+                            ui.set_min_height(320.0);
+                            let name = day.map_or_else(
+                                || tr(lang, "hub_no_date").to_string(),
+                                |d| format!("{} {:02}.{:02}", weekday(lang, d), d.day(), d.month()),
+                            );
+                            ui.label(RichText::new(name).size(12.0).strong().color(pal.text_secondary));
+                            for e in found.iter().filter(|e| e.due == day) {
+                                let id = Id::unique(("planned", &e.db, &e.row));
+                                let title = if e.title.is_empty() { tr(lang, "untitled") } else { &e.title };
+                                let chip = egui::Button::new(RichText::new(title).size(12.5).color(pal.text))
+                                    .fill(pal.popup_bg)
+                                    .stroke(Stroke::new(1.0, pal.border))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .wrap()
+                                    .min_size(egui::vec2(ui.available_width(), 30.0))
+                                    .sense(Sense::click_and_drag());
+                                let r = ui.push_id(id, |ui| ui.add(chip)).inner.on_hover_text(&e.board);
+                                r.dnd_set_drag_payload(Planned(e.db.clone(), e.row.clone()));
+                                if r.clicked() {
+                                    open = Some((e.db.clone(), e.row.clone()));
+                                }
+                            }
+                        });
+                    });
+                    if let Some(p) = dropped {
+                        moved = Some((p.0.clone(), p.1.clone(), day));
+                    }
+                }
+            });
+        });
+        if let Some((db, rid, day)) = moved {
+            reschedule(ws, &db, &rid, day, actions);
+        }
+        open
+    }
+
+    /// Every board with what is left to do on it, and a field for a new one.
+    pub(super) fn boards_ui(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        let found = entries(ws);
+        let today = jiff::ZonedDateTime::now().date();
+        for (id, title) in crate::tasks::boards(ws) {
+            let open = found.iter().filter(|e| e.db == id).count();
+            let late = found.iter().filter(|e| e.db == id && e.due.is_some_and(|d| d < today)).count();
+            let name = if title.is_empty() { tr(lang, "untitled") } else { &title };
+            let mut detail = format!("{open} {}", tr(lang, "hub_open"));
+            if late > 0 {
+                detail = format!("{detail} · {late} {}", tr(lang, "due_late"));
+            }
+            let line = egui::Button::new(RichText::new(name).size(15.0).color(pal.text))
+                .frame_when_inactive(false)
+                .min_size(egui::vec2(ui.available_width(), 36.0))
+                .right_text(RichText::new(detail).size(12.0).color(pal.text_faint));
+            if ui.add(line).clicked() {
+                actions.push(DbAction::Open(DocId::Database(id.clone())));
+            }
+        }
+        ui.add_space(12.0);
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut self.new_board)
+                .hint_text(RichText::new(tr(lang, "hub_new_board")).color(pal.text_faint))
+                .margin(egui::Margin::same(8))
+                .desired_width(f32::INFINITY),
+        );
+        let name = self.new_board.trim().to_string();
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !name.is_empty() {
+            match new_board(ws, &name) {
+                Ok(id) => actions.push(DbAction::Open(DocId::Database(id))),
+                Err(e) => actions.push(DbAction::Error(e.to_string())),
+            }
+            self.new_board.clear();
+        }
+    }
+
+    /// The card opened from the planner or the Today list, over the page.
+    pub(super) fn hub_card(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        let Some(db) = self.card.as_ref().map(|c| c.db.clone()) else { return };
+        let ordered = ws.dbs.get(&db).and_then(|d| {
+            let view = d.schema.views.iter().find(|v| v.kind == ViewKind::Board);
+            let status = d.schema.properties.iter().find(|p| p.kind == PropKind::Status);
+            status.map(|p| in_board_order(p, view))
+        });
+        if let Some(gprop) = ordered {
+            self.card_dialog(ui.ctx(), ws, &db, &gprop, pal, lang, actions);
+        }
+    }
+}
+
+fn weekday(lang: Lang, d: jiff::civil::Date) -> &'static str {
+    const EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const FR: [&str; 7] = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
+    let n = d.weekday().to_monday_zero_offset().unsigned_abs() as usize;
+    if lang == Lang::Fr {
+        FR[n]
+    } else {
+        EN[n]
+    }
+}
+
+/// Give a card the due date `day`, or take it off.
+fn reschedule(ws: &mut Workspace, db: &str, rid: &str, day: Option<jiff::civil::Date>, actions: &mut Vec<DbAction>) {
+    let Some(p) = ws.dbs.get(db).and_then(|d| due_prop(&d.schema)).cloned() else { return };
+    let value = day.map_or(PropValue::Empty, |d| PropValue::Date(d.to_string()));
+    set_row_value(ws, db, rid, &p, value, actions);
+}
+
+/// A new database shown as a board.
+fn new_board(ws: &mut Workspace, title: &str) -> notecraft_core::Result<String> {
+    let id = ws.create_database(None, title)?;
+    if let Some(d) = ws.dbs.get_mut(&id) {
+        d.schema.views.insert(0, View::new("Board", ViewKind::Board));
+    }
+    ws.save_schema(&id)?;
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_planner_holds_open_cards_and_moves_them_between_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+        let db = new_board(&mut ws, "Home").unwrap();
+        let id = ws.add_row(&db, None, "Paint").unwrap();
+        let day: jiff::civil::Date = "2027-01-06".parse().unwrap();
+        assert_eq!(monday(day, 0).to_string(), "2027-01-04");
+        assert_eq!(monday(day, -1).to_string(), "2026-12-28");
+        assert_eq!(entries(&ws)[0].due, None);
+        let mut actions = Vec::new();
+        reschedule(&mut ws, &db, &id, Some(day), &mut actions);
+        assert_eq!(entries(&ws)[0].due, Some(day));
+        assert!(actions.is_empty());
+    }
+}

@@ -521,3 +521,26 @@ fn a_search_narrows_the_board_and_archived_cards_are_put_away() {
     assert!(h.query_by_label("Old errand").is_some());
     assert!(h.query_by_label("Buy bread").is_none());
 }
+
+#[test]
+fn the_week_and_the_boards_are_shown_beside_today() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "Home").unwrap();
+    ws.add_row(&db, None, "Paint").unwrap();
+    let pal = Palette::light();
+    let mut h = Harness::builder().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut (DbUi, Workspace, Vec<DbAction>)| {
+            dbui.today_page(ui, ws, &pal, Lang::En, actions);
+        },
+        (DbUi::default(), ws, Vec::new()),
+    );
+    h.run();
+    h.get_by_label("Week").click();
+    h.run();
+    assert!(h.query_by_label("No date").is_some());
+    assert!(h.query_by_label("Paint").is_some());
+    h.get_by_label("My boards").click();
+    h.run();
+    assert!(h.query_by_label_contains("1 to do").is_some() || h.query_by_label_contains("Home").is_some());
+}

@@ -172,6 +172,22 @@ impl DbUi {
                     }
                     close = true;
                 }
+                let others: Vec<(String, String)> =
+                    crate::tasks::boards(ws).into_iter().filter(|(id, _)| id != db).collect();
+                if !others.is_empty() && !locked {
+                    ui.menu_button(tr(lang, "card_move"), |ui| {
+                        for (id, title) in &others {
+                            if ui.button(title).clicked() {
+                                Self::keep_card_texts(ws, &card, actions);
+                                if let Err(e) = crate::tasks::move_card(ws, db, &rid, id) {
+                                    actions.push(DbAction::Error(e.to_string()));
+                                }
+                                close = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                }
                 let archived = ws.dbs[db].rows[&rid].meta.archived;
                 let key = if archived { "card_restore" } else { "card_archive" };
                 if ui.add_enabled(!locked, egui::Button::new(tr(lang, key))).clicked() {

@@ -14,11 +14,13 @@ use std::collections::HashMap;
 
 mod board;
 mod card;
+mod hub;
 pub(crate) use card::due_prop;
 mod cells;
 mod dashboard;
 mod links;
 mod today;
+pub(crate) use today::add_task;
 #[cfg(test)]
 mod ui_tests;
 mod views;
@@ -53,6 +55,10 @@ pub struct DbUi {
     /// Name of the list being added to a board.
     new_list: Option<String>,
     today_text: String,
+    hub_tab: hub::HubTab,
+    /// Weeks away from the present one in the planner.
+    week_offset: i64,
+    new_board: String,
     /// Text searched on each board (database, view).
     board_search: HashMap<(String, String), String>,
     /// The board showing its archived cards.
