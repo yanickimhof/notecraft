@@ -4,17 +4,15 @@
 
 <p align="center"><b>Your notes stay yours.</b><br>Pages, databases and meeting notes in one fast Mac app.</p>
 
-<p align="center"><a href="../../releases/latest"><img src="docs/brand/download.png" width="230" alt="Download for Mac"></a></p>
+<p align="center"><a href="../../releases/latest"><img src="docs/brand/download.png" width="200" alt="Download for Mac"></a></p>
 
 <p align="center">Apple silicon, macOS 11 or later · No account · No tracking · Works offline · Free for personal use</p>
 
-![A tour of NøteCraft](docs/brand/tour.gif)
+![Writing a page in NøteCraft](docs/brand/files.png)
 
 ## Your files, not our database
 
 Every page is a plain Markdown file in a folder you choose. Open it with any editor, back it up as you like, sync it with iCloud Drive, Dropbox or kDrive. Nothing is locked in.
-
-![Writing a page](docs/brand/files.png)
 
 ## From a list to a plan
 
