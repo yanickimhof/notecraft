@@ -6,6 +6,8 @@ use super::*;
 // ------------------------------------------------------------- keyboard etc.
 
 impl EditorState {
+    /// Keys of the block being typed in. Each group says whether it used the key: the first that
+    /// does ends the pass, so their order matters.
     pub(super) fn handle_keys(
         &mut self,
         ctx: &egui::Context,
@@ -14,15 +16,41 @@ impl EditorState {
         env: &Env,
         out: &mut Output,
     ) {
+        if self.slash_menu_keys(ctx, blocks, i, env, out) {
+            return;
+        }
+        let id = text_id(blocks[i].id);
+        let caret = cursor_range(ctx, id).unwrap_or((0, 0));
+        let rich = blocks[i].kind.has_rich_text();
+        if self.copy_cut_keys(ctx, blocks, i, caret, env, out)
+            || self.paste_keys(ctx, blocks, i, caret, env, out)
+            || self.format_keys(ctx, blocks, i, caret, env, out)
+            || self.command_keys(ctx, blocks, i, caret, env, out)
+        {
+            return;
+        }
+        if matches!(blocks[i].kind, BlockKind::Code { .. }) {
+            self.code_keys(ctx, blocks, i, caret, env, out);
+            return;
+        }
+        if !rich || self.delete_keys(ctx, blocks, i, caret, env, out) || self.horizontal_keys(ctx, blocks, i, caret) {
+            return;
+        }
+        self.vertical_keys(ctx, blocks, i, caret, env, out);
+    }
+
+    /// Arrows, Enter, Tab and Escape while the slash menu is open.
+    fn slash_menu_keys(
+        &mut self,
+        ctx: &egui::Context,
+        blocks: &mut Vec<Block>,
+        i: usize,
+        env: &Env,
+        out: &mut Output,
+    ) -> bool {
         let bid = blocks[i].id;
         let id = text_id(bid);
-        let kind = blocks[i].kind.clone();
-        let is_code = matches!(kind, BlockKind::Code { .. });
-        let rich = kind.has_rich_text();
         let consume = |m: Modifiers, k: Key| ctx.input_mut(|inp| inp.consume_key(m, k));
-        let cmd = Modifiers::COMMAND;
-        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
-
         // slash menu navigation
         if let Some(slash) = self.slash.clone() {
             if slash.block == bid {
@@ -35,20 +63,20 @@ impl EditorState {
                     self.slash = None;
                     let caret = cursor_range(ctx, id).map(|c| c.1).unwrap_or(char_len(&blocks[i].text));
                     self.request_focus(bid, Caret::At(caret));
-                    return;
+                    return true;
                 }
                 let n = items.len().max(1);
                 if consume(Modifiers::NONE, Key::ArrowDown) {
                     if let Some(s) = &mut self.slash {
                         s.selected = (s.selected.min(n - 1) + 1) % n;
                     }
-                    return;
+                    return true;
                 }
                 if consume(Modifiers::NONE, Key::ArrowUp) {
                     if let Some(s) = &mut self.slash {
                         s.selected = (s.selected.min(n - 1) + n - 1) % n;
                     }
-                    return;
+                    return true;
                 }
                 if consume(Modifiers::NONE, Key::Enter) || consume(Modifiers::NONE, Key::Tab) {
                     if let Some(item) = items.get(slash.selected.min(items.len().saturating_sub(1))) {
@@ -56,14 +84,25 @@ impl EditorState {
                     } else {
                         self.slash = None;
                     }
-                    return;
+                    return true;
                 }
             }
         }
+        false
+    }
 
-        let caret = cursor_range(ctx, id).unwrap_or((0, 0));
-        let len = char_len(&blocks[i].text);
-
+    /// Copy or cut of a part of the text.
+    fn copy_cut_keys(
+        &mut self,
+        ctx: &egui::Context,
+        blocks: &mut [Block],
+        i: usize,
+        caret: (usize, usize),
+        env: &Env,
+        out: &mut Output,
+    ) -> bool {
+        let bid = blocks[i].id;
+        let rich = blocks[i].kind.has_rich_text();
         // copying or cutting a part of the text keeps its formatting (bold, colours, links) as HTML
         if rich && caret.0 != caret.1 {
             let (copy, cut) = ctx.input(|inp| {
@@ -78,17 +117,30 @@ impl EditorState {
                 let frag: String = blocks[i].text.chars().skip(a).take(b - a).collect();
                 super::richpaste::copy_blocks(ctx, &[Block::paragraph(&frag)]);
                 if cut {
-                    let before = blocks.clone();
+                    let before = blocks.to_vec();
                     let kept: String = blocks[i].text.chars().take(a).chain(blocks[i].text.chars().skip(b)).collect();
                     blocks[i].text = kept;
                     self.request_focus(bid, Caret::At(a));
                     self.record(env.key, &before, None);
                     out.changed = true;
-                    return;
+                    return true;
                 }
             }
         }
+        false
+    }
 
+    /// Paste of several lines or of formatted content.
+    fn paste_keys(
+        &mut self,
+        ctx: &egui::Context,
+        blocks: &mut Vec<Block>,
+        i: usize,
+        caret: (usize, usize),
+        env: &Env,
+        out: &mut Output,
+    ) -> bool {
+        let rich = blocks[i].kind.has_rich_text();
         // pasting several lines (or Markdown blocks) makes blocks instead of one long block; HTML on the
         // clipboard (Outlook, Word, a web page) keeps its structure and formatting
         if rich {
@@ -105,7 +157,7 @@ impl EditorState {
                     if new_blocks.len() > 1 || (!new_blocks.is_empty() && !simple) {
                         ctx.input_mut(|inp| inp.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
                         self.paste_blocks(blocks, i, caret, new_blocks, env, out);
-                        return;
+                        return true;
                     } else if simple {
                         // one paragraph: its bold, italics and links go in as inline formatting
                         let text = new_blocks[0].text.clone();
@@ -122,12 +174,29 @@ impl EditorState {
                     if new_blocks.len() > 1 {
                         ctx.input_mut(|inp| inp.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
                         self.paste_blocks(blocks, i, caret, new_blocks, env, out);
-                        return;
+                        return true;
                     }
                 }
             }
         }
+        false
+    }
 
+    /// Bold, italic and the other inline formats, and links.
+    fn format_keys(
+        &mut self,
+        ctx: &egui::Context,
+        blocks: &mut [Block],
+        i: usize,
+        caret: (usize, usize),
+        env: &Env,
+        out: &mut Output,
+    ) -> bool {
+        let bid = blocks[i].id;
+        let rich = blocks[i].kind.has_rich_text();
+        let consume = |m: Modifiers, k: Key| ctx.input_mut(|inp| inp.consume_key(m, k));
+        let cmd = Modifiers::COMMAND;
+        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         if rich {
             let fmt: &[(Modifiers, Key, inline::StyleKind)] = &[
                 (cmd, Key::B, inline::StyleKind::Bold),
@@ -138,27 +207,47 @@ impl EditorState {
             ];
             for (m, k, style) in fmt {
                 if consume(*m, *k) {
-                    let before = blocks.clone();
+                    let before = blocks.to_vec();
                     let (t, sel) = inline::toggle_style(&blocks[i].text, caret, *style);
                     blocks[i].text = t;
                     self.request_focus(bid, Caret::Select(sel.0, sel.1));
                     self.record(env.key, &before, None);
                     out.changed = true;
-                    return;
+                    return true;
                 }
             }
             // Cmd+K with a selection asks for a link address
             if caret.0 != caret.1 && consume(cmd, Key::K) {
                 self.link_edit = Some((bid, caret.0, caret.1, String::new()));
                 self.link_replace = None;
-                return;
+                return true;
             }
             // Cmd+K inside an existing link edits its address
             if caret.0 == caret.1 && consume(cmd, Key::K) {
                 self.begin_link_edit(bid, &blocks[i].text, caret.0);
-                return;
+                return true;
             }
         }
+        false
+    }
+
+    /// Shortcuts that act on the block: date, duplicate, move, check, turn into, select all.
+    fn command_keys(
+        &mut self,
+        ctx: &egui::Context,
+        blocks: &mut Vec<Block>,
+        i: usize,
+        caret: (usize, usize),
+        env: &Env,
+        out: &mut Output,
+    ) -> bool {
+        let bid = blocks[i].id;
+        let id = text_id(bid);
+        let rich = blocks[i].kind.has_rich_text();
+        let is_code = matches!(blocks[i].kind, BlockKind::Code { .. });
+        let consume = |m: Modifiers, k: Key| ctx.input_mut(|inp| inp.consume_key(m, k));
+        let cmd = Modifiers::COMMAND;
+        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         // Cmd+Shift+D writes today's date at the caret, in the format last chosen in the slash menu
         if rich && consume(cmd_shift, Key::D) {
             let text = date_text(self.date_key, env.lang == Lang::Fr);
@@ -169,30 +258,30 @@ impl EditorState {
             self.request_focus(bid, Caret::At(a + char_len(&text)));
             self.record(env.key, &before, None);
             out.changed = true;
-            return;
+            return true;
         }
         if consume(cmd, Key::D) {
             self.duplicate(blocks, i, env, out);
-            return;
+            return true;
         }
         if consume(cmd_shift, Key::ArrowUp) {
             self.move_up_down(blocks, i, true, env, out);
-            return;
+            return true;
         }
         if consume(cmd_shift, Key::ArrowDown) {
             self.move_up_down(blocks, i, false, env, out);
-            return;
+            return true;
         }
         if consume(cmd, Key::Enter) {
             let before = blocks.clone();
             match &mut blocks[i].kind {
                 BlockKind::Todo { checked } => *checked = !*checked,
                 BlockKind::Toggle { open } => *open = !*open,
-                _ => return,
+                _ => return true,
             }
             self.record(env.key, &before, None);
             out.changed = true;
-            return;
+            return true;
         }
         if consume(cmd, Key::Slash) && (rich || is_code) {
             self.slash = Some(Slash {
@@ -202,7 +291,7 @@ impl EditorState {
                 selected: 0,
                 mode: SlashMode::TurnInto,
             });
-            return;
+            return true;
         }
         // Cmd+A: first the text of the block (native), then, when it is all selected already, every block
         if ctx.input(|inp| inp.modifiers.command && !inp.modifiers.shift && inp.key_pressed(Key::A)) {
@@ -213,7 +302,7 @@ impl EditorState {
                 self.slash = None;
                 ctx.memory_mut(|m| m.surrender_focus(id));
                 self.focused_block = None;
-                return;
+                return true;
             }
         }
         if consume(Modifiers::NONE, Key::Escape) {
@@ -222,41 +311,64 @@ impl EditorState {
             self.slash = None;
             ctx.memory_mut(|m| m.surrender_focus(id));
             self.focused_block = None;
-            return;
+            return true;
         }
-        if is_code {
-            // code keeps Enter and Tab; leave it with the arrow keys at its edges
-            if self.at_last_row && caret.0 == len && consume(Modifiers::NONE, Key::ArrowDown) {
-                self.focus_neighbor(blocks, i, false);
-            } else if self.at_first_row && caret.0 == 0 && consume(Modifiers::NONE, Key::ArrowUp) {
-                self.focus_neighbor(blocks, i, true);
-            } else if blocks[i].text.is_empty() && consume(Modifiers::NONE, Key::Backspace) {
-                let before = blocks.clone();
-                blocks[i].kind = BlockKind::Paragraph;
-                self.request_focus(bid, Caret::Start);
-                self.record(env.key, &before, None);
-                out.changed = true;
-            }
-            return;
+        false
+    }
+
+    /// A code block keeps Enter and Tab; the arrows leave it at its edges.
+    fn code_keys(
+        &mut self,
+        ctx: &egui::Context,
+        blocks: &mut [Block],
+        i: usize,
+        caret: (usize, usize),
+        env: &Env,
+        out: &mut Output,
+    ) {
+        let bid = blocks[i].id;
+        let len = char_len(&blocks[i].text);
+        let consume = |m: Modifiers, k: Key| ctx.input_mut(|inp| inp.consume_key(m, k));
+        // code keeps Enter and Tab; leave it with the arrow keys at its edges
+        if self.at_last_row && caret.0 == len && consume(Modifiers::NONE, Key::ArrowDown) {
+            self.focus_neighbor(blocks, i, false);
+        } else if self.at_first_row && caret.0 == 0 && consume(Modifiers::NONE, Key::ArrowUp) {
+            self.focus_neighbor(blocks, i, true);
+        } else if blocks[i].text.is_empty() && consume(Modifiers::NONE, Key::Backspace) {
+            let before = blocks.to_vec();
+            blocks[i].kind = BlockKind::Paragraph;
+            self.request_focus(bid, Caret::Start);
+            self.record(env.key, &before, None);
+            out.changed = true;
         }
-        if !rich {
-            return;
-        }
+    }
+
+    /// Enter, Backspace and Delete, over the visible text.
+    fn delete_keys(
+        &mut self,
+        ctx: &egui::Context,
+        blocks: &mut Vec<Block>,
+        i: usize,
+        caret: (usize, usize),
+        env: &Env,
+        out: &mut Output,
+    ) -> bool {
+        let bid = blocks[i].id;
+        let consume = |m: Modifiers, k: Key| ctx.input_mut(|inp| inp.consume_key(m, k));
         if consume(Modifiers::NONE, Key::Enter) {
             self.enter(blocks, i, caret, env, out);
-            return;
+            return true;
         }
         // Formatting markers are hidden, so the caret and deletion work on
         // visible characters only.
         let mask = inline::marker_mask(&blocks[i].text);
         let plain = caret.0 == caret.1;
         // `consume_key` ignores extra Alt, so ⌥← ⌥→ (word moves) would be eaten as a single step
-        let no_alt = !ctx.input(|inp| inp.modifiers.alt);
         let visible_before = mask[..caret.0.min(mask.len())].iter().any(|m| !m);
         let visible_after = mask[caret.1.min(mask.len())..].iter().any(|m| !m);
         if plain && !visible_before && consume(Modifiers::NONE, Key::Backspace) {
             self.backspace_at_start(blocks, i, env, out);
-            return;
+            return true;
         }
         if plain && consume(Modifiers::NONE, Key::Backspace) {
             if let Some((t, c)) = inline::delete_visible(&blocks[i].text, caret.0, true) {
@@ -267,7 +379,7 @@ impl EditorState {
                 self.record(env.key, &snap, Some(&format!("t{bid}")));
                 out.changed = true;
             }
-            return;
+            return true;
         }
         if plain && consume(Modifiers::NONE, Key::Delete) {
             if let Some((t, c)) = inline::delete_visible(&blocks[i].text, caret.0, false) {
@@ -279,8 +391,24 @@ impl EditorState {
             } else if !visible_after {
                 self.delete_at_end(blocks, i, env, out);
             }
-            return;
+            return true;
         }
+        false
+    }
+
+    /// Left and right, by character or by word, with or without selecting.
+    fn horizontal_keys(&mut self, ctx: &egui::Context, blocks: &mut [Block], i: usize, caret: (usize, usize)) -> bool {
+        let bid = blocks[i].id;
+        let id = text_id(bid);
+        let consume = |m: Modifiers, k: Key| ctx.input_mut(|inp| inp.consume_key(m, k));
+        // Formatting markers are hidden, so the caret and deletion work on
+        // visible characters only.
+        let mask = inline::marker_mask(&blocks[i].text);
+        let plain = caret.0 == caret.1;
+        // `consume_key` ignores extra Alt, so ⌥← ⌥→ (word moves) would be eaten as a single step
+        let no_alt = !ctx.input(|inp| inp.modifiers.alt);
+        let visible_before = mask[..caret.0.min(mask.len())].iter().any(|m| !m);
+        let visible_after = mask[caret.1.min(mask.len())..].iter().any(|m| !m);
         let shift = ctx.input(|inp| {
             inp.modifiers.shift
                 || inp.events.iter().any(|e| {
@@ -297,7 +425,7 @@ impl EditorState {
                     self.request_focus(bid, Caret::End);
                 }
             }
-            return;
+            return true;
         }
         if plain && !no_alt && !shift && consume(Modifiers::ALT, Key::ArrowLeft) {
             if visible_before {
@@ -308,7 +436,7 @@ impl EditorState {
                     self.request_focus(bid, Caret::Start);
                 }
             }
-            return;
+            return true;
         }
         // (`consume_key` also matches with Shift held, which would move the caret instead of extending the selection)
         if plain && no_alt && !shift && consume(Modifiers::NONE, Key::ArrowRight) {
@@ -320,7 +448,7 @@ impl EditorState {
                     self.request_focus(bid, Caret::End);
                 }
             }
-            return;
+            return true;
         }
         if plain && no_alt && !shift && consume(Modifiers::NONE, Key::ArrowLeft) {
             if visible_before {
@@ -331,7 +459,7 @@ impl EditorState {
                     self.request_focus(bid, Caret::Start);
                 }
             }
-            return;
+            return true;
         }
         // Shift+← Shift+→ (and with ⌥, a word): the selection grows over the visible text only. Left to
         // egui it would walk through every hidden character of a colour, bold or link marker.
@@ -346,10 +474,28 @@ impl EditorState {
                     let to =
                         if alt { inline::step_word(text, head, right) } else { inline::step_caret(text, head, right) };
                     self.request_focus(bid, Caret::Select(anchor, to));
-                    return;
+                    return true;
                 }
             }
         }
+        false
+    }
+
+    /// Indent, and up and down: inside the block, to its neighbours or to block selection.
+    fn vertical_keys(
+        &mut self,
+        ctx: &egui::Context,
+        blocks: &mut [Block],
+        i: usize,
+        caret: (usize, usize),
+        env: &Env,
+        out: &mut Output,
+    ) {
+        let bid = blocks[i].id;
+        let id = text_id(bid);
+        let len = char_len(&blocks[i].text);
+        let consume = |m: Modifiers, k: Key| ctx.input_mut(|inp| inp.consume_key(m, k));
+        let no_alt = !ctx.input(|inp| inp.modifiers.alt);
         if consume(Modifiers::NONE, Key::Tab) {
             self.indent(blocks, i, true, env, out);
             return;
