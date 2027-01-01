@@ -12,6 +12,9 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - Publish a file on the web: HTML, PDF, image or text
 - *On the web* in the sidebar: everything online, in one place
 
+### Changed
+- Libraries brought up to date (interface, encryption, dates, speech)
+
 ### Fixed
 - No page is left online unnoticed (encryption, interrupted upload, damaged record, moved folder)
 - Published SVG drawings can no longer run scripts
