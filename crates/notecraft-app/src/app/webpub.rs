@@ -16,6 +16,23 @@ pub enum PubAct {
     Unpublish,
 }
 
+/// What was asked about a published HTML file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FileAct {
+    Update,
+    CopyLink,
+    Open,
+    OpenLocal,
+    Reveal,
+    Rename,
+    Unpublish,
+}
+
+/// The file name of a published path.
+pub fn file_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string())
+}
+
 /// What was about to happen to a page that is still live on the web.
 #[derive(Debug, Clone)]
 pub enum GuardAction {
@@ -115,6 +132,7 @@ impl NcApp {
         });
         self.publishing = Some(rx);
         self.pub_retry = Some((id.to_string(), with_children));
+        self.pub_retry_file = None;
         let mut m = self.t("pub_sending").to_string();
         if skipped > 0 {
             m = format!("{m} ({skipped} {})", self.t("pub_skipped"));
@@ -176,6 +194,111 @@ impl NcApp {
         }
     }
 
+    /// Set the name a published file shows in the sidebar; the file and its address do not change.
+    pub fn pub_file_rename(&mut self, path: &str, name: &str) {
+        let name = name.trim();
+        if let Some(e) = self.pubs.files.get_mut(path) {
+            e.name = if name == file_name(path) { String::new() } else { name.to_string() };
+            self.pubs.save();
+        }
+    }
+
+    /// Choose a file and publish it after one confirmation.
+    pub fn pub_file_pick(&mut self) {
+        let Some(file) = rfd::FileDialog::new()
+            .set_title(self.t("pub_file"))
+            .add_filter("HTML, PDF, images, text", &publish::FILE_TYPES)
+            .pick_file()
+        else {
+            return;
+        };
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let answer = rfd::MessageDialog::new()
+            .set_title(self.t("pub_file_confirm"))
+            .set_description(format!("{name}\n\n{}", self.t("pub_file_warning")))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if answer == rfd::MessageDialogResult::Yes {
+            self.pub_file_start(&file.display().to_string());
+        }
+    }
+
+    /// Publish a file, or send its new version to the same address.
+    pub fn pub_file_start(&mut self, path: &str) {
+        if self.publishing.is_some() {
+            let m = self.t("pub_busy").to_string();
+            return self.notify(m);
+        }
+        let Some(token) = keychain::load_item(keychain::PUBLISH_TOKEN_ACCOUNT) else {
+            let m = self.t("pub_need_token").to_string();
+            return self.notify(m);
+        };
+        let secret =
+            self.pubs.files.get(path).map(|e| e.secret.clone()).unwrap_or_else(notecraft_ai::publish::new_secret);
+        let built = match publish::build_file(path, &secret) {
+            Ok(b) => b,
+            Err(e) => {
+                let m = match e {
+                    publish::FileError::Type => self.t("pub_file_type").to_string(),
+                    publish::FileError::TooBig => self.t("pub_file_size").to_string(),
+                    publish::FileError::Read(e) => format!("{} ({e})", self.t("pub_file_read")),
+                };
+                return self.notify(m);
+            }
+        };
+        let cached = self.pubs.setup.clone();
+        let target = path.to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(publish::run_publish_file(&token, cached, &target, &secret, built));
+        });
+        self.publishing = Some(rx);
+        self.pub_retry = None;
+        self.pub_retry_file = Some(path.to_string());
+        let m = self.t("pub_sending").to_string();
+        self.notify(m);
+    }
+
+    pub fn pub_file_act(&mut self, ctx: &egui::Context, path: &str, act: FileAct) {
+        let Some(entry) = self.pubs.files.get(path).cloned() else { return };
+        match act {
+            FileAct::Update => self.pub_file_start(path),
+            FileAct::Rename => {
+                let name = if entry.name.is_empty() { file_name(path) } else { entry.name };
+                self.pub_rename = Some((path.to_string(), name));
+            }
+            FileAct::CopyLink => {
+                ctx.copy_text(entry.url);
+                let m = self.t("pub_link_copied").to_string();
+                self.notify(m);
+            }
+            FileAct::Open => open_external(&entry.url),
+            FileAct::OpenLocal => open_external(path),
+            FileAct::Reveal => crate::app::reveal(std::path::Path::new(path)),
+            FileAct::Unpublish => {
+                if self.publishing.is_some() {
+                    let m = self.t("pub_busy").to_string();
+                    return self.notify(m);
+                }
+                let Some(token) = keychain::load_item(keychain::PUBLISH_TOKEN_ACCOUNT) else {
+                    let m = self.t("pub_need_token").to_string();
+                    return self.notify(m);
+                };
+                let cached = self.pubs.setup.clone();
+                let target = path.to_string();
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(publish::run_unpublish_file(&token, cached, &target, &entry.secret));
+                });
+                self.publishing = Some(rx);
+                self.pub_retry = None;
+                self.pub_retry_file = None;
+                let m = self.t("pub_removing").to_string();
+                self.notify(m);
+            }
+        }
+    }
+
     /// Pick up the end of a publishing job.
     pub fn poll_publish(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.publishing else { return };
@@ -199,6 +322,25 @@ impl NcApp {
                 let m = self.t("pub_done").to_string();
                 self.notify(m);
             }
+            Msg::FilePublished { path, mut entry, setup } => {
+                // an update keeps the name given in the sidebar
+                if let Some(old) = self.pubs.files.get(&path) {
+                    entry.name.clone_from(&old.name);
+                }
+                ctx.copy_text(entry.url.clone());
+                self.pubs.setup = Some(setup);
+                self.pubs.files.insert(path, entry);
+                self.pubs.save();
+                self.pub_retry_file = None;
+                let m = self.t("pub_done").to_string();
+                self.notify(m);
+            }
+            Msg::FileUnpublished { path } => {
+                self.pubs.files.remove(&path);
+                self.pubs.save();
+                let m = self.t("pub_removed").to_string();
+                self.notify(m);
+            }
             Msg::Unpublished { root } => {
                 self.pubs.remove(&key, &root);
                 self.pubs.save();
@@ -214,6 +356,8 @@ impl NcApp {
                 self.subdomain = None;
                 if let Some((id, children)) = self.pub_retry.take() {
                     self.pub_start(&id, children);
+                } else if let Some(path) = self.pub_retry_file.take() {
+                    self.pub_file_start(&path);
                 }
             }
             Msg::Failed(e) => {
@@ -484,6 +628,7 @@ impl NcApp {
             });
         if cancel {
             self.pub_retry = None;
+            self.pub_retry_file = None;
             return;
         }
         if create && self.publishing.is_none() {

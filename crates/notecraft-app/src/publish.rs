@@ -12,6 +12,8 @@ use std::path::PathBuf;
 
 const MAX_PAGES: usize = 200;
 const MAX_IMAGE_WIDTH: u32 = 1600;
+/// The largest value Cloudflare KV takes.
+const MAX_HTML_BYTES: u64 = 25 * 1024 * 1024;
 /// Replaced by the real address when the page is sent (link previews need an absolute address).
 const HOST_MARK: &str = "https://__NC_HOST__";
 
@@ -37,6 +39,9 @@ pub struct Entry {
     pub secret: String,
     pub with_children: bool,
     pub url: String,
+    /// A name given in the sidebar, for files only; empty means the file name.
+    #[serde(default)]
+    pub name: String,
     /// (page id, `updated` stamp of the page when it was sent)
     pub pages: Vec<(String, String)>,
     pub at: String,
@@ -49,6 +54,10 @@ pub struct Store {
     /// workspace folder -> root page id -> entry
     #[serde(default)]
     pub sites: BTreeMap<String, BTreeMap<String, Entry>>,
+    /// HTML files published as they are: file path -> entry (`pages` holds the path and the stamp
+    /// of the file when it was sent). Not tied to a workspace.
+    #[serde(default)]
+    pub files: BTreeMap<String, Entry>,
 }
 
 impl Store {
@@ -91,6 +100,89 @@ impl Store {
 /// True when a page of the publication changed (or went away) since it was sent.
 pub fn is_stale(ws: &Workspace, e: &Entry) -> bool {
     e.pages.iter().any(|(id, updated)| ws.pages.get(id).map(|p| &p.meta.updated != updated).unwrap_or(true))
+}
+
+/// Size and modification time of a file, to tell whether it changed since it was sent.
+pub fn file_stamp(path: &str) -> String {
+    let Ok(m) = std::fs::metadata(path) else { return String::new() };
+    let time = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    format!("{}:{}", m.len(), time.map(|d| d.as_nanos()).unwrap_or(0))
+}
+
+/// The formats that can be published: what the Worker serves with its right type, and plain text,
+/// which is wrapped in a small page.
+pub const FILE_TYPES: [&str; 12] =
+    ["html", "htm", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "txt", "md", "csv"];
+
+fn text_page(title: &str, text: &str) -> Vec<u8> {
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<title>{}</title><style>body{{max-width:52rem;margin:2rem auto;padding:0 1rem;font:14px/1.6 ui-monospace,Menlo,monospace}}\
+pre{{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}}</style><pre>{}</pre>",
+        esc(title),
+        esc(text)
+    )
+    .into_bytes()
+}
+
+/// The address of a publication: a page answers at its folder, another file at its own name.
+fn file_url(host: &str, secret: &str, b: &Build) -> String {
+    match b.files.last().and_then(|(k, _)| k.split_once('/')) {
+        Some((_, name)) if name != "index.html" => format!("{host}/{secret}/{name}"),
+        _ => format!("{host}/{secret}/"),
+    }
+}
+
+/// True when a published file changed (or went away) since it was sent.
+pub fn file_changed(path: &str, e: &Entry) -> bool {
+    e.pages.first().is_some_and(|(_, stamp)| *stamp != file_stamp(path))
+}
+
+/// Why a file cannot be published.
+#[derive(Debug, PartialEq)]
+pub enum FileError {
+    Type,
+    TooBig,
+    Read(String),
+}
+
+/// A publication made of one file. HTML, PDF and images are sent byte for byte, text is wrapped
+/// in a small page. Files next to it (images, styles, scripts) are not sent.
+pub fn build_file(path: &str, secret: &str) -> Result<Build, FileError> {
+    let p = std::path::Path::new(path);
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if !FILE_TYPES.contains(&ext.as_str()) {
+        return Err(FileError::Type);
+    }
+    let stamp = file_stamp(path);
+    let meta = std::fs::metadata(path).map_err(|e| FileError::Read(e.to_string()))?;
+    if meta.len() > MAX_HTML_BYTES {
+        return Err(FileError::TooBig);
+    }
+    let bytes = std::fs::read(path).map_err(|e| FileError::Read(e.to_string()))?;
+    let (name, bytes) = match ext.as_str() {
+        "html" | "htm" => ("index.html".to_string(), bytes),
+        "txt" | "md" | "csv" => {
+            let title = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let page = text_page(&title, &String::from_utf8_lossy(&bytes));
+            if page.len() as u64 > MAX_HTML_BYTES {
+                return Err(FileError::TooBig);
+            }
+            ("index.html".to_string(), page)
+        }
+        _ => {
+            let stem = p.file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let safe: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(60).collect();
+            let safe = safe.trim_matches('-');
+            (format!("{}.{ext}", if safe.is_empty() { "file" } else { safe }), bytes)
+        }
+    };
+    Ok(Build {
+        files: vec![(format!("{secret}/{name}"), bytes)],
+        pages: vec![(path.to_string(), stamp)],
+        skipped: Vec::new(),
+    })
 }
 
 /// Everything a publication is made of, ready to send or to preview.
@@ -341,6 +433,8 @@ pub enum Msg {
     Unpublished { root: String },
     NeedSubdomain { account: String },
     SubdomainSet,
+    FilePublished { path: String, entry: Entry, setup: SetupRec },
+    FileUnpublished { path: String },
     Failed(String),
 }
 
@@ -394,23 +488,17 @@ fn content_ok(files: &[(String, Vec<u8>)], cf: &Cloudflare, s: &Setup) -> Result
     cf.put(s, &last.0, &last.1)
 }
 
-/// Send a publication (new or an update of the same address).
-pub fn run_publish(
-    token: &str,
-    cached: Option<SetupRec>,
-    root: &str,
-    with_children: bool,
-    secret: &str,
-    mut b: Build,
-) -> Msg {
+/// Send the files under their secret, then remove what an older version left behind.
+fn send(token: &str, cached: Option<SetupRec>, secret: &str, b: &mut Build, rendered: bool) -> Result<Setup, Box<Msg>> {
     let cf = Cloudflare::new(token, notecraft_ai::Timeouts::default());
     let (mut setup, from_cache) = match get_setup(&cf, &cached) {
         Ok(v) => v,
-        Err(e) => return fail(e, &cf),
+        Err(e) => return Err(Box::new(fail(e, &cf))),
     };
     let fill = |files: &mut Vec<(String, Vec<u8>)>, host: &str| {
         for (k, bytes) in files.iter_mut() {
-            if k.ends_with(".html") {
+            // only rewrite when the mark is there: a published file must arrive byte for byte
+            if rendered && k.ends_with(".html") && bytes.windows(HOST_MARK.len()).any(|w| w == HOST_MARK.as_bytes()) {
                 let text = String::from_utf8_lossy(bytes).replace(HOST_MARK, host);
                 *bytes = text.into_bytes();
             }
@@ -426,11 +514,11 @@ pub fn run_publish(
                 setup = s;
                 res = content_ok(&b.files, &cf, &setup);
             }
-            Err(e) => return fail(e, &cf),
+            Err(e) => return Err(Box::new(fail(e, &cf))),
         }
     }
     if let Err(e) = res {
-        return fail(e, &cf);
+        return Err(Box::new(fail(e, &cf)));
     }
     // an update: remove what the new version no longer has
     if let Ok(old) = cf.keys(&setup, &format!("{secret}/")) {
@@ -439,38 +527,86 @@ pub fn run_publish(
             let _ = cf.remove(&setup, k);
         }
     }
+    Ok(setup)
+}
+
+/// Send a publication (new or an update of the same address).
+pub fn run_publish(
+    token: &str,
+    cached: Option<SetupRec>,
+    root: &str,
+    with_children: bool,
+    secret: &str,
+    mut b: Build,
+) -> Msg {
+    let setup = match send(token, cached, secret, &mut b, true) {
+        Ok(s) => s,
+        Err(m) => return *m,
+    };
     let entry = Entry {
         secret: secret.to_string(),
         with_children,
         url: format!("{}/{secret}/", setup.host),
+        name: String::new(),
         pages: b.pages,
         at: notecraft_core::now_string(),
     };
     Msg::Published { root: root.to_string(), entry, setup: SetupRec::from_setup(&setup) }
 }
 
+/// Send one HTML file (new or an update of the same address).
+pub fn run_publish_file(token: &str, cached: Option<SetupRec>, path: &str, secret: &str, mut b: Build) -> Msg {
+    let setup = match send(token, cached, secret, &mut b, false) {
+        Ok(s) => s,
+        Err(m) => return *m,
+    };
+    let entry = Entry {
+        secret: secret.to_string(),
+        with_children: false,
+        url: file_url(&setup.host, secret, &b),
+        name: String::new(),
+        pages: b.pages,
+        at: notecraft_core::now_string(),
+    };
+    Msg::FilePublished { path: path.to_string(), entry, setup: SetupRec::from_setup(&setup) }
+}
+
 /// Take a publication down: every key under its secret goes.
 pub fn run_unpublish(token: &str, cached: Option<SetupRec>, root: &str, secret: &str) -> Msg {
+    match take_down(token, cached, secret) {
+        Ok(()) => Msg::Unpublished { root: root.to_string() },
+        Err(m) => *m,
+    }
+}
+
+pub fn run_unpublish_file(token: &str, cached: Option<SetupRec>, path: &str, secret: &str) -> Msg {
+    match take_down(token, cached, secret) {
+        Ok(()) => Msg::FileUnpublished { path: path.to_string() },
+        Err(m) => *m,
+    }
+}
+
+fn take_down(token: &str, cached: Option<SetupRec>, secret: &str) -> Result<(), Box<Msg>> {
     let cf = Cloudflare::new(token, notecraft_ai::Timeouts::default());
     let (setup, _) = match get_setup(&cf, &cached) {
         Ok(v) => v,
-        Err(e) => return fail(e, &cf),
+        Err(e) => return Err(Box::new(fail(e, &cf))),
     };
     for _ in 0..5 {
         let keys = match cf.keys(&setup, &format!("{secret}/")) {
             Ok(k) => k,
-            Err(e) => return Msg::Failed(e.to_string()),
+            Err(e) => return Err(Box::new(Msg::Failed(e.to_string()))),
         };
         if keys.is_empty() {
             break;
         }
         for k in keys {
             if let Err(e) = cf.remove(&setup, &k) {
-                return Msg::Failed(e.to_string());
+                return Err(Box::new(Msg::Failed(e.to_string())));
             }
         }
     }
-    Msg::Unpublished { root: root.to_string() }
+    Ok(())
 }
 
 pub fn run_set_subdomain(token: &str, account: &str, name: &str) -> Msg {
@@ -484,6 +620,54 @@ pub fn run_set_subdomain(token: &str, account: &str, name: &str) -> Msg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_sent_as_it_is_or_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = dir.path().join("Plan.HTML");
+        let bytes = [b"<!doctype html>".as_slice(), &[0xE9, 0xFF]].concat();
+        std::fs::write(&page, &bytes).unwrap();
+        let path = page.display().to_string();
+        let b = build_file(&path, "s3cr3t").unwrap();
+        assert_eq!(b.files, vec![("s3cr3t/index.html".to_string(), bytes)]);
+        let e = Entry {
+            secret: "s3cr3t".into(),
+            with_children: false,
+            url: String::new(),
+            name: String::new(),
+            pages: b.pages,
+            at: String::new(),
+        };
+        assert!(!file_changed(&path, &e));
+        std::fs::write(&page, b"<p>new</p>").unwrap();
+        assert!(file_changed(&path, &e));
+        let other = dir.path().join("a.docx");
+        std::fs::write(&other, b"x").unwrap();
+        assert!(matches!(build_file(&other.display().to_string(), "s"), Err(FileError::Type)));
+        assert!(matches!(build_file("/nowhere/x.html", "s"), Err(FileError::Read(_))));
+    }
+
+    #[test]
+    fn a_pdf_keeps_its_name_and_text_is_escaped_in_a_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("Rapport été (v2).PDF");
+        std::fs::write(&pdf, b"%PDF-1.7").unwrap();
+        let b = build_file(&pdf.display().to_string(), "k").unwrap();
+        assert_eq!(b.files[0].0, "k/rapport--t---v2.pdf");
+        assert_eq!(file_url("https://h", "k", &b), "https://h/k/rapport--t---v2.pdf");
+        let txt = dir.path().join("n.md");
+        std::fs::write(&txt, "<script>x</script>").unwrap();
+        let b = build_file(&txt.display().to_string(), "k").unwrap();
+        let page = String::from_utf8(b.files[0].1.clone()).unwrap();
+        assert!(page.contains("&lt;script&gt;") && !page.contains("<script>"));
+        assert_eq!(file_url("https://h", "k", &b), "https://h/k/");
+    }
+
+    #[test]
+    fn an_older_record_without_files_still_loads() {
+        let s: Store = serde_json::from_str(r#"{"setup":null,"sites":{}}"#).unwrap();
+        assert!(s.files.is_empty());
+    }
 
     #[test]
     fn slugs_are_plain_and_unique_by_id() {

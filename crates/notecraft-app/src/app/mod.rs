@@ -25,7 +25,7 @@ mod system;
 mod tabs;
 mod templates;
 mod updates;
-mod webpub;
+pub(crate) mod webpub;
 pub use system::*;
 pub use templates::{note_template_text, note_templates, template_results};
 pub(crate) use templates::{notes_group, templates_root};
@@ -301,6 +301,9 @@ pub struct NcApp {
     pub update_found: Option<notecraft_ai::update::Release>,
     /// The page to publish again once the web address name is set.
     pub pub_retry: Option<(String, bool)>,
+    pub pub_retry_file: Option<String>,
+    /// The published file being renamed in the sidebar: its path and the text typed so far.
+    pub pub_rename: Option<(String, String)>,
     pub subdomain: Option<SubdomainDlg>,
     /// Asked when a removal would leave a page live on the web.
     pub pub_guard: Option<PubGuard>,
@@ -407,6 +410,8 @@ impl NcApp {
             update_ok: false,
             update_found: None,
             pub_retry: None,
+            pub_retry_file: None,
+            pub_rename: None,
             subdomain: None,
             pub_guard: None,
             meeting: crate::meeting::MeetingState::default(),

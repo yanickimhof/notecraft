@@ -1,6 +1,7 @@
 //! The sidebar: workspace menu, search and settings, favourites, the page
 //! tree with drag-to-reorder and nesting, new page / database, trash.
 
+use crate::app::webpub::{file_name, FileAct, PubAct};
 use crate::app::{NcApp, Target};
 use crate::i18n::tr;
 use crate::icons::Icon;
@@ -200,6 +201,9 @@ impl NcApp {
                         }
                     }
                     ui.add_space(10.0);
+                }
+                if self.online_section(ui, &mut nav) {
+                    nav_fav = false;
                 }
                 let (pages_open, add_clicked) = section_toggle(ui, &pal, tr(lang, "pages"), "pages", true);
                 if add_clicked {
@@ -412,7 +416,8 @@ impl NcApp {
                 x -= 16.0;
             }
             if live {
-                ui.painter().circle_filled(egui::pos2(x, rect.center().y), 3.5, Color32::from_rgb(46, 160, 100));
+                let globe = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::splat(13.0));
+                crate::icons::paint(ui.painter(), globe, Icon::Web, ONLINE_GREEN, pal.bg);
             }
         }
         // hover actions: ⋯ menu and + (add inside)
@@ -674,6 +679,17 @@ impl NcApp {
 }
 
 fn nav_item(ui: &mut Ui, pal: &crate::theme::Palette, icon: Icon, label: &str, hint: Option<&str>) -> egui::Response {
+    nav_item_tinted(ui, pal, icon, pal.text_secondary, label, hint)
+}
+
+fn nav_item_tinted(
+    ui: &mut Ui,
+    pal: &crate::theme::Palette,
+    icon: Icon,
+    tint: Color32,
+    label: &str,
+    hint: Option<&str>,
+) -> egui::Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::click());
     crate::widgets::a11y(&resp, label);
@@ -681,7 +697,7 @@ fn nav_item(ui: &mut Ui, pal: &crate::theme::Palette, icon: Icon, label: &str, h
         ui.painter().rect_filled(rect, CornerRadius::same(6), pal.hover);
     }
     let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.min.x + 14.0, rect.center().y), Vec2::splat(16.0));
-    crate::icons::paint(ui.painter(), icon_rect, icon, pal.text_secondary, pal.bg);
+    crate::icons::paint(ui.painter(), icon_rect, icon, tint, pal.bg);
     ui.painter().text(
         egui::pos2(rect.min.x + 30.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -701,6 +717,125 @@ fn nav_item(ui: &mut Ui, pal: &crate::theme::Palette, icon: Icon, label: &str, h
         }
     }
     resp
+}
+
+const ONLINE_GREEN: Color32 = Color32::from_rgb(46, 160, 100);
+const FILE_BLUE: Color32 = Color32::from_rgb(52, 120, 246);
+
+impl NcApp {
+    /// The text box that replaces a file's row while it is renamed: Enter or a click elsewhere
+    /// keeps the name, Escape drops it.
+    fn rename_field(&mut self, ui: &mut Ui, path: &str) {
+        let Some((_, text)) = self.pub_rename.as_mut() else { return };
+        let id = ui.make_persistent_id(("pub_rename", path));
+        let r = ui.add(egui::TextEdit::singleline(text).id(id).desired_width(f32::INFINITY));
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.pub_rename = None;
+        } else if r.lost_focus() {
+            let name = text.clone();
+            self.pub_file_rename(path, &name);
+            self.pub_rename = None;
+        } else if !r.has_focus() {
+            r.request_focus();
+        }
+    }
+
+    /// Everything that is live on the web: pages of this workspace, then published HTML files.
+    /// Shown only when something is. True when a page was chosen.
+    fn online_section(&mut self, ui: &mut Ui, nav: &mut Option<DocId>) -> bool {
+        let pal = self.pal;
+        let lang = self.prefs.lang;
+        let key = self.ws.as_ref().map(|w| w.root.display().to_string()).unwrap_or_default();
+        let pages: Vec<(String, String)> = match (self.pubs.sites.get(&key), self.ws.as_ref()) {
+            (Some(sites), Some(ws)) => {
+                sites.keys().filter_map(|id| ws.pages.get(id).map(|p| (id.clone(), p.meta.title.clone()))).collect()
+            }
+            _ => Vec::new(),
+        };
+        let files: Vec<(String, bool)> =
+            self.pubs.files.iter().map(|(p, e)| (p.clone(), crate::publish::file_changed(p, e))).collect();
+        if pages.is_empty() && files.is_empty() {
+            return false;
+        }
+        let (open, add) = section_toggle(ui, &pal, tr(lang, "online"), "online", true);
+        if add {
+            self.pub_file_pick();
+        }
+        let mut chosen = false;
+        if open {
+            let mut page_act = None;
+            for (id, title) in pages {
+                let title = if title.is_empty() { tr(lang, "untitled").to_string() } else { title };
+                let r = nav_item_tinted(ui, &pal, Icon::Web, ONLINE_GREEN, &title, None);
+                // a click opens the page in NoteCraft, a right click manages what is online
+                egui::Popup::context_menu(&r).show(|ui| {
+                    ui.set_min_width(200.0);
+                    for (text, what) in
+                        [("pub_view", PubAct::Open), ("pub_copy", PubAct::CopyLink), ("pub_update", PubAct::Update)]
+                    {
+                        if ui.button(tr(lang, text)).clicked() {
+                            page_act = Some((id.clone(), what));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button(tr(lang, "pub_unpublish")).clicked() {
+                        page_act = Some((id.clone(), PubAct::Unpublish));
+                        ui.close();
+                    }
+                });
+                if r.clicked() {
+                    *nav = Some(DocId::Page(id));
+                    chosen = true;
+                }
+            }
+            if let Some((id, what)) = page_act {
+                let ctx = ui.ctx().clone();
+                self.pub_act(&ctx, &id, what);
+            }
+            let mut act = None;
+            for (path, changed) in files {
+                if self.pub_rename.as_ref().is_some_and(|(p, _)| *p == path) {
+                    self.rename_field(ui, &path);
+                    continue;
+                }
+                let name = match self.pubs.files.get(&path) {
+                    Some(e) if !e.name.is_empty() => e.name.clone(),
+                    _ => file_name(&path),
+                };
+                let label = if changed { format!("{name} •") } else { name };
+                let r = nav_item_tinted(ui, &pal, Icon::File, FILE_BLUE, &label, None);
+                let local = std::path::Path::new(&path).is_file();
+                egui::Popup::menu(&r).show(|ui| {
+                    ui.set_min_width(200.0);
+                    for (text, what, enabled) in [
+                        ("pub_view", FileAct::Open, true),
+                        ("pub_copy", FileAct::CopyLink, true),
+                        ("pub_update", FileAct::Update, local),
+                        ("pub_rename", FileAct::Rename, true),
+                        ("pub_local", FileAct::OpenLocal, local),
+                        ("pub_finder", FileAct::Reveal, local),
+                        ("pub_unpublish", FileAct::Unpublish, true),
+                    ] {
+                        if matches!(what, FileAct::OpenLocal | FileAct::Unpublish) {
+                            ui.separator();
+                        }
+                        if ui.add_enabled(enabled, egui::Button::new(tr(lang, text))).clicked() {
+                            act = Some((path.clone(), what));
+                            ui.close();
+                        }
+                    }
+                });
+                r.on_hover_text(path.as_str());
+            }
+            if let Some((path, what)) = act {
+                let ctx = ui.ctx().clone();
+                self.pub_file_act(&ctx, &path, what);
+            }
+        }
+        ui.add_space(10.0);
+        chosen
+    }
 }
 
 /// A section title that folds and unfolds its list (the state is remembered), with an optional + on hover.

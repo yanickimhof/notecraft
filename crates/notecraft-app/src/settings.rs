@@ -456,6 +456,9 @@ impl NcApp {
         if toggle_box {
             self.publish_cfg.open = !self.publish_cfg.open;
         }
+        if ready && crate::widgets::text_link(ui, &pal, tr(lang, "pub_file")).clicked() {
+            self.pub_file_pick();
+        }
         let Some(anchor) = anchor else { return };
         if !self.publish_cfg.open {
             return;

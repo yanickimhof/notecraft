@@ -70,6 +70,7 @@ From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a fi
 - Publishes a page, or a page with its sub-pages, to a private, unguessable link on your own free Cloudflare account.
 - **Preview** first, **Update** later, **Unpublish** to take it down (within a minute).
 - A green dot marks published pages. They must be unpublished before being trashed.
+- **Files:** Settings, Publishing, *Publish a file…* puts one file (up to 25 MB) online: self contained HTML, PDF, PNG, JPEG, GIF, WebP, SVG, or TXT, Markdown and CSV shown as plain text. The sidebar section *On the web* lists what is live: pages with a green globe (right click to manage), files with a blue sheet (click to view online, copy the link, update, rename in the sidebar only, open or reveal the local file, unpublish). A dot means the file changed since it was sent.
 - Encrypted pages are never published. Links to unpublished pages stay plain text.
 - One-time setup in Settings, Publishing: a Cloudflare API token with edit access to Workers Scripts and Workers KV Storage.
 

@@ -4,6 +4,17 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.9.7] - 2027-01-01
+
+**Publish a file on the web, and see everything that is online**
+
+### Added
+- Settings, Publishing, *Publish a file…*: one HTML, PDF, image, text, Markdown or CSV file (up to 25 MB) goes online with its own secret address
+- Sidebar section *On the web*: published pages (green globe, right click to manage) and files (blue sheet: view online, copy link, update, rename in the sidebar only, open the local file, show in Finder, unpublish). A dot marks a file changed since it was sent
+
+### Changed
+- A published page shows a green globe in the page tree instead of a dot
+
 ## [0.9.6] - 2026-12-22
 
 **Security fixes for files that come from elsewhere, a choice of app icons**
