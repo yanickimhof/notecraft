@@ -4,9 +4,9 @@
 
 <p align="center"><b>Your notes stay yours.</b><br>Pages, databases and meeting notes in one fast Mac app.</p>
 
-<p align="center"><a href="../../releases/latest"><img src="docs/brand/download.png" width="200" alt="Download for Mac"></a></p>
+<p align="center"><a href="../../releases/latest"><img src="docs/brand/download.png" width="200" alt="Download for Mac"></a>&nbsp;&nbsp;<a href="../../releases/latest"><img src="docs/brand/download-pc.png" width="200" alt="Download for PC"></a></p>
 
-<p align="center">Apple silicon, macOS 11 or later · No account · No tracking · Works offline · Free for personal use</p>
+<p align="center">No account · No tracking · Works offline · Free for personal use<br><sub>Mac: Apple silicon, macOS 11 or later. PC: Windows trial version.</sub></p>
 
 ![Writing a page in NøteCraft](docs/brand/files.png)
 
