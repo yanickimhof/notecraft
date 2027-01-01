@@ -4,9 +4,9 @@
 
 <p align="center"><b>Your notes stay yours.</b><br>Pages, databases and meeting notes in one fast Mac app.</p>
 
-<p align="center"><a href="../../releases/latest"><img src="docs/brand/download.png" width="200" alt="Download for Mac"></a>&nbsp;&nbsp;<a href="../../releases/latest"><img src="docs/brand/download-pc.png" width="200" alt="Download for PC"></a></p>
+<p align="center"><a href="../../releases/latest"><img src="docs/brand/download.png" width="200" alt="Download for Mac"></a>&nbsp;&nbsp;<a href="../../releases/latest"><img src="docs/brand/download-pc.png" width="200" alt="Download for PC (beta)"></a></p>
 
-<p align="center">No account · No tracking · Works offline · Free for personal use<br><sub>Mac: Apple silicon, macOS 11 or later. PC: Windows trial version.</sub></p>
+<p align="center">No account · No tracking · Works offline · Free for personal use<br><sub>Mac: Apple silicon, macOS 11 or later. PC: Windows, beta.</sub></p>
 
 ![Writing a page in NøteCraft](docs/brand/files.png)
 
@@ -42,7 +42,7 @@ Use a local model with Ollama and nothing leaves your Mac. Cloud AI with your ow
 
 A short assistant then helps you pick your language and folder. Nothing is downloaded without your click.
 
-Windows: a trial package is attached to the [latest release](../../releases/latest). It has no installer and has not been tried on a physical PC yet.
+Windows (beta): a package is attached to the [latest release](../../releases/latest). It has no installer and has not been tried on a physical PC yet.
 
 ## Learn more
 
