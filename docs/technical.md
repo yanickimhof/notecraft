@@ -13,10 +13,11 @@ cargo test --workspace           # unit and integration tests
 ./target/release/notecraft-app ~/Notes         # open (or create) a workspace folder
 scripts/bundle-macos.sh                          # NoteCraft.app in target/NoteCraft.noindex
 scripts/install-macos.sh [--dmg]                 # install in /Applications, optionally build the DMG
-scripts/screenshots.sh                           # regenerate docs/screenshots (needs a demo workspace)
+scripts/screenshots.sh                           # regenerate docs/screenshots from a sample workspace
+python3 scripts/gen-readme.py                    # README pictures in docs/brand, from the screenshots (needs Pillow)
 ```
 
-App options: `--workspace <folder>`, `--dark`, `--open <title>`, `--view table|board|list|gallery|calendar`, `--panel ai|settings|tabs|remind|demo:<page>|present:<slide>`, `--screenshot <file.png>` (saves the window as PNG), `--export-icns <file>`.
+App options: `--workspace <folder>`, `--dark`, `--open <title>`, `--view table|board|list|gallery|calendar`, `--panel ai|settings|tabs|remind|demo:<page>|present:<slide>`, `--screenshot <file.png>` (saves the window as PNG; uses a sample workspace and never lists published files), `--export-icns <file>`.
 
 Beyond the unit tests, `crates/notecraft-core/tests/torture.rs` replays long random sequences with restarts and two writers on one folder, and `tests/damage.rs` opens damaged files, types awkward text into database cells and checks that encrypted text never reaches the disk in clear.
 

@@ -31,6 +31,16 @@ Dependencies point one way: `app`, `cli` and `mcp` depend on `core`; `app` also 
 
 The search index is a rebuildable cache stored outside the workspace, in `~/Library/Application Support/NoteCraft/indexes/<hash of the workspace path>/index.db`, so that a synced folder never carries it. Every write goes to a temporary file in the same folder, is flushed, then renamed over the target.
 
+## Publishing on the web
+
+Optional, on the person's own Cloudflare account: one Worker (`notecraft-pub`) serves the files kept in one KV namespace, under a random secret in the address. `notecraft-ai/src/publish.rs` talks to Cloudflare, `notecraft-app/src/publish.rs` prepares what is sent and keeps the record.
+
+- The record of what is online (addresses included) is in the app data folder, never in the workspace. A damaged record is set aside and the previous copy is used; one that cannot be read is never overwritten.
+- The secret is recorded before the first upload, so an interrupted publication can still be removed.
+- A publication is reported removed only when Cloudflare lists no key left for it.
+- The Worker is deployed again when its script changes. SVG files are served in a CSP sandbox; published HTML keeps its scripts.
+- A moved or renamed workspace folder keeps its publications.
+
 ## File format version
 
 Every file the app writes starts with `format: <n>` (front matter of pages, rows and templates) or has `"format": <n>` as the first key of `schema.json`. The current number is `FORMAT_VERSION` in `notecraft-core`. A file without it was written before versioning and counts as format 1.
@@ -58,7 +68,7 @@ cargo test --workspace
 ./scripts/bundle-macos.sh        # target/NoteCraft.noindex/NoteCraft.app with the MCP server and the CLI inside
 ```
 
-Continuous integration runs the same checks plus `cargo audit` and `cargo deny` (`.github/workflows/ci.yml`), and the tests and the build on Windows (`windows.yml`; the Windows port is tested but no installer is published yet). Every GitHub Action is pinned by commit SHA and the workflow token is read-only.
+Continuous integration runs the same checks plus `cargo audit` and `cargo deny` (`.github/workflows/ci.yml`), and the tests and the build on Windows (`windows.yml`; releases carry a beta Windows package, without an installer, not yet tried on a physical PC). Every GitHub Action is pinned by commit SHA and the workflow token is read-only.
 
 ## Performance budget
 
