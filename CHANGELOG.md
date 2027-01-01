@@ -6,132 +6,90 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ## [0.9.7] - 2027-01-01
 
-**Publish a file on the web, and see everything that is online**
+**Publish any file, see what is online**
 
 ### Added
-- Settings, Publishing, *Publish a file…*: one HTML, PDF, image, text, Markdown or CSV file (up to 25 MB) goes online with its own secret address
-- Sidebar section *On the web*: published pages (green globe, right click to manage) and files (blue sheet: view online, copy link, update, rename in the sidebar only, open the local file, show in Finder, unpublish). A dot marks a file changed since it was sent
-
-### Changed
-- A published page shows a green globe in the page tree instead of a dot
+- Publish a file on the web: HTML, PDF, image or text
+- *On the web* in the sidebar: everything online, in one place
 
 ### Fixed
-- Encrypting a page that is published asks to unpublish it first
-- A damaged list of publications is kept and the previous one used, instead of starting empty
-- Unpublishing and updating report what could not be removed; an interrupted upload can be unpublished
-- Typing `*`, `-`, `[]` and the other shortcuts at the start of any line works in a paragraph that holds several lines (imports, files written elsewhere): the line gets its own block
-- A workspace folder that was moved or renamed keeps its publications
-- A new version of the publishing Worker is installed at the next publication
-- A published SVG drawing opened on its own can no longer run scripts
+- No page is left online unnoticed (encryption, interrupted upload, damaged record, moved folder)
+- Published SVG drawings can no longer run scripts
+- Typing shortcuts work on every line of a paragraph
 
 ## [0.9.6] - 2026-12-22
 
-**Security fixes for files that come from elsewhere, a choice of app icons**
+**Safer imports, a choice of app icons**
 
 ### Added
-- MCP server: assistants can read, search and set the tags of pages
-- Settings, App icon (macOS): Standard, Minimal, Nordic, Paper or Seasonal for the Dock and Cmd+Tab
-
-### Changed
-- The app icon follows Apple's icon grid, so it is no longer larger than its neighbours
+- Page tags for AI assistants (MCP)
+- Five app icons (macOS)
 
 ### Security
-- Every path read from a file (an imported export, a page of the synced folder, a backup) stays inside its folder: absolute paths, `..` and symbolic links are refused. Imports, exports, e-mail, publishing, backups and the MCP server all use the same check
-- Imports copy only the files of the export itself; hidden files are left out, links are not followed, and links that climb above a page with `..` are no longer followed. Exports with pictures in sub-folders, and Obsidian vaults with an attachments folder, import as before
-- Pages, databases and attachments that are symbolic links in the notes folder are neither read nor written through
-- Snapshot and backup files are handled only inside their own folder, whatever their manifest says, and restoring takes only regular files
-- A file linked from a database cell opens only when it lies inside the notes folder
-- The cost of opening an encrypted page or attachment, read from the file, is bounded
-- Zip imports have one size budget shared with the zips they contain and a maximum compression ratio; a picture shown many times in a Word file is stored once
+- Files from elsewhere (imports, sync, backups) can no longer reach outside their folder
+- Limits on oversized zips and encrypted files
 
 ### Fixed
-- A page left without a title no longer turns into "Untitled" after a restart
-- In a synced folder, a file only touched by the sync tool no longer makes a conflicted copy, and typing in a database is no longer interrupted
-- An answer from Claude cut by its length limit is reported, in meeting notes and in the AI panel, and Claude has more room to answer
+- Untitled pages, sync conflicts and long AI answers
 
 ## [0.9.5] - 2026-12-19
 
-**Fixes, redirects checked by the network guard**
+**Stricter network guard**
 
 ### Security
-- The network guard also checks every redirect, so a server cannot send a request to a host the guard refuses
-- Follow-up of the security audit: unsafe code is forbidden where none is used, a minimum Rust version is set, and dependencies are watched every week
+- Redirects are checked too
+- Follow-up of the security audit
 
 ### Fixed
-- `/table` inserts a simple table again, the Windows build and tests pass, and the secret of a published page comes from the system random source on every platform
+- `/table`, the Windows build and the randomness of published addresses
 
 ## [0.9.4] - 2026-12-19
 
-**Merged cells in exports, sub-pages from database rows, stricter network guard**
+**Merged cells in exports**
 
 ### Added
-- Merged cells keep their shape when a page is exported to Word, PDF, HTML or plain text
-- `/page` in a database row creates a page under that database, linked from the row
-- Every network request now goes through one guard that knows its purpose, so nothing can connect around the network lockdown
-- The Windows port is part of the main line
-
-### Fixed
-- Various fixes and internal clean-ups, including a security audit of the code and its dependencies
+- Merged cells in Word, PDF, HTML and text exports
+- `/page` in a database row creates a sub-page
+- One network guard for every request
+- Windows port in the main line
 
 ## [0.9.3] - 2026-12-18
 
-**Cleaner meeting notes, PDFs and merged cells**
+**Cleaner meeting notes, text from PDFs**
 
 ### Added
-- The text of a PDF can be read (right-click on the attachment): its text layer, or the recognised text of scanned pages
-- Cells of a table can be merged downwards as well as sideways
-- A page named "Glossary" (or "Glossaire") is read as the vocabulary of the meetings; a line may be written "Elio, Helio → Surelio"
-- A recording can be transcribed again from its kept audio files, with a link next to "Rewrite the notes"
-- The meeting diagnostic warns when one voice carries over 80 % of the speech
+- Read the text of a PDF, scanned pages included
+- Merge table cells downwards
+- Meeting glossary, new transcription from the kept audio, warning when one voice dominates
 
 ### Fixed
-- Invitation lists from Outlook are read properly: roles, rooms and addresses are dropped, "Name, First name" is turned around, and the invited people head the participants
-- An action keeps an owner only if that person speaks in the transcript, and the same fact is no longer repeated in several sections
-- A decision or an action that the transcript does not support is marked with (?)
-- A recording saved twice is counted once, and a failed recording no longer stops the others from being transcribed again
-- The meeting block and its transcript are never removed when the notes are rewritten
-- The custom vocabulary field is back in the settings, and the words of a title no longer use up its 30 names
-- An unchanged sync copy of a page such as "Page 2.md" is removed silently
+- Outlook invitations, action owners, unsupported decisions, duplicated recordings
 
 ## [0.9.2] - 2026-12-18
 
 **Better meeting notes, pictures and tables**
 
 ### Added
-- The level meter of a recording is in decibels, so a voice a few metres away is visible
-- A picture can be cropped: drag over the part to keep, the original file stays and the page uses the cut copy
-- A picture has a Read text button: the text it contains is written below it, read on this Mac
-- Rows and columns of a table can be moved by dragging their grip or column header, and the columns of a database table by dragging their header
-- A table column has a menu: sort the rows (numbers as numbers), or show only the rows containing a text
-- Cells of a table row can be merged (right-click on the selected cells) and split again
-- Simulated meetings to test the transcription and the notes without a real meeting (see docs/meeting-simulation.md)
+- Crop a picture, read its text
+- Move, sort, filter and merge in tables
+- Sound level meter, simulated meetings for testing
 
 ### Fixed
-- People talking in the same room are less often merged into a single speaker
-- Two runs on the same meeting give the same notes: the notes are written with a lower temperature
-- A figure corrected during a meeting appears in its last form in the notes
-- A task nobody took on stays in the list of actions, without an owner
-- The owner of an action is the person who took it on, not the person who raised the problem
-- A meeting action is left unassigned when nobody was named for it
-- Invitation statuses such as "Accepted" or "Required" are no longer read as participants
+- Speakers, corrected figures, action owners and participants in meeting notes
 
 ## [0.9.1] - 2026-12-16
 
 **Meetings that just work**
 
 ### Added
-- One-click install of the models used for meetings
+- One-click install of the meeting models
 
 ### Changed
-- Better notes for long meetings with a local model
-- A meeting held in French gets notes in French
-- Calls and in-room meetings are detected automatically
-- Settings show only the model in use. Switching a model off no longer deletes it
-- With a cloud AI, meeting notes are written only when you click. Nothing is sent when a recording stops
+- Calls and rooms detected, notes in the language of the meeting
+- With a cloud AI, nothing is sent until you click
 
 ### Removed
-- Structured notes. Notes follow your template
-- Most meeting settings, replaced by automatic defaults. Keeping the audio for 30 days can still be switched off
+- Structured notes and most meeting settings
 
 Requires an Apple silicon Mac with macOS 11 or later (14.6 to record the audio of video calls). Local AI requires Ollama.
 
