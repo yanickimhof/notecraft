@@ -172,15 +172,6 @@ impl DbUi {
                                 }
                             }
                             ui.add_space(6.0);
-                            let finished = g.key.as_ref().and_then(|k| gprop.option(k)).and_then(|o| o.group)
-                                == Some(StatusGroup::Complete);
-                            if finished
-                                && !g.rows.is_empty()
-                                && self.show_archived.as_ref() != Some(&key)
-                                && ui.link(RichText::new(tr(lang, "board_archive_done")).size(12.5)).clicked()
-                            {
-                                to_archive = g.rows.clone();
-                            }
                             for rid in &g.rows {
                                 let id = Id::unique(("card", db, rid, g.key.clone()));
                                 let dragging = ui.ctx().is_being_dragged(id);
@@ -331,6 +322,15 @@ impl DbUi {
                                 ui.add_space(4.0);
                             }
                             let column = (view.id.clone(), g.key.clone());
+                            let finished = g.key.as_ref().and_then(|k| gprop.option(k)).and_then(|o| o.group)
+                                == Some(StatusGroup::Complete);
+                            if finished
+                                && !g.rows.is_empty()
+                                && self.show_archived.as_ref() != Some(&key)
+                                && ui.link(RichText::new(tr(lang, "board_archive_done")).size(12.5)).clicked()
+                            {
+                                to_archive = g.rows.clone();
+                            }
                             if self.composer.as_ref() == Some(&column) {
                                 if let Some(title) = self.composer_field(ui, pal, lang) {
                                     let group = Some((gprop.id.clone(), g.key.clone()));
@@ -679,14 +679,15 @@ fn label_bars(ui: &mut Ui, labels: &Property, value: &PropValue, pal: &Palette) 
     if chosen.is_empty() {
         return;
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for o in labels.options.iter().filter(|o| chosen.contains(&o.name)) {
-            let (rect, r) = ui.allocate_exact_size(egui::vec2(32.0, 6.0), Sense::hover());
-            ui.painter().rect_filled(rect, CornerRadius::same(3), pal.option_tokens(&o.color).2);
-            r.on_hover_text(&o.name);
-        }
-    });
+    let chosen: Vec<_> = labels.options.iter().filter(|o| chosen.contains(&o.name)).collect();
+    let width = (chosen.len() as f32 * 36.0).min(ui.available_width());
+    let (area, _) = ui.allocate_exact_size(egui::vec2(width, 6.0), Sense::hover());
+    for (n, o) in chosen.iter().enumerate() {
+        let min = area.min + egui::vec2(n as f32 * 36.0, 0.0);
+        let rect = egui::Rect::from_min_size(min, egui::vec2(32.0, 6.0));
+        ui.painter().rect_filled(rect, CornerRadius::same(3), pal.option_tokens(&o.color).2);
+        ui.interact(rect, ui.scope_id().with(("label", &o.name)), Sense::hover()).on_hover_text(&o.name);
+    }
 }
 
 #[cfg(test)]

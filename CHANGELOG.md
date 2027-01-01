@@ -4,6 +4,16 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+- Boards that work as task boards: cards typed in the column, opened over the board, moved and ordered by hand
+- Card dependencies, reminders, repetition, archive and search
+- Today page with a week planner and the list of boards
+- A line of a page can be sent to a board as a task
+- The tour of a new workspace explains tasks and boards
+
+### Changed
+- Lists are renamed with a click on their title; a card shows its labels as strokes of colour
+
 ## [0.9.7] - 2027-01-01
 
 **Publish any file, see what is online**

@@ -60,7 +60,9 @@ fn monday(today: jiff::civil::Date, offset: i64) -> jiff::civil::Date {
 impl DbUi {
     /// Today, Week, Boards.
     pub(super) fn hub_tabs(&mut self, ui: &mut Ui, pal: &Palette, lang: Lang) {
-        ui.horizontal(|ui| {
+        // one row, the words resting on the same line
+        let row = egui::vec2(ui.available_width(), 40.0);
+        ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Max), |ui| {
             for (tab, key) in [(HubTab::Today, "nav_today"), (HubTab::Week, "hub_week"), (HubTab::Boards, "hub_boards")]
             {
                 let on = self.hub_tab == tab;
@@ -166,7 +168,7 @@ impl DbUi {
             let name = if title.is_empty() { tr(lang, "untitled") } else { &title };
             let mut detail = format!("{open} {}", tr(lang, "hub_open"));
             if late > 0 {
-                detail = format!("{detail} · {late} {}", tr(lang, "due_late"));
+                detail = format!("{detail} · {late} {}", tr(lang, "due_late").to_lowercase());
             }
             let line = egui::Button::new(RichText::new(name).size(15.0).color(pal.text))
                 .frame_when_inactive(false)

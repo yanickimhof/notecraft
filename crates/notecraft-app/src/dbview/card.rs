@@ -606,7 +606,7 @@ fn repeat_ui(
         [("", "repeat_never"), ("daily", "repeat_daily"), ("weekly", "repeat_weekly"), ("monthly", "repeat_monthly")];
     let shown = choices.iter().find(|(value, _)| *value == current).map_or("repeat_never", |(_, key)| key);
     let mut picked = None;
-    let title = RichText::new(format!("{}…", tr(lang, shown))).size(12.5).color(pal.text_secondary);
+    let title = RichText::new(tr(lang, shown)).size(12.5).color(pal.text_secondary);
     ui.menu_button(title, |ui| {
         for (value, key) in choices {
             if ui.selectable_label(current == value, tr(lang, key)).clicked() {

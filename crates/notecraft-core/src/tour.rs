@@ -132,6 +132,16 @@ Une base de données peut vivre dans une page, avec ses vues Tableau, Tableau de
 
 Propriétés : texte, nombre, sélection, sélection multiple, statut, date, case à cocher, lien, e-mail, téléphone, relation, personne, fichiers, identifiant, dates de création et de modification, formule et cumul. Filtres, tris, regroupements et modèles de ligne sont disponibles.
 
+## Tâches et boards
+
+Toute base qui a un **Statut** sert de board, à la manière d'un tableau de tâches. La base ci-dessus en est un : ouvre son onglet Board.
+
+- **Créer** : « + Nouveau » au bas d'une liste, écris le titre, Entrée. Entrée à nouveau pour la suivante.
+- **Déplacer** : glisse une carte d'une liste à l'autre, ou une liste par son titre. Un clic sur le titre d'une liste la renomme.
+- **Carte** : un clic l'ouvre avec description, checklist, pièces jointes, étiquettes, échéance, rappel, répétition et dépendances.
+- **Today** (barre latérale) : ce qui est en retard ou dû aujourd'hui, tous boards confondus. **Semaine** : glisse une tâche sur un autre jour. **Mes boards** : ce qui reste à faire, et la création d'un board.
+- **Depuis une note** : sur une ligne d'une page non protégée, **⌘/**, puis « Tâche dans » et le board.
+
 ## Retrouver
 
 ⌘P ouvre la recherche rapide. La recherche plein texte couvre toutes les pages et toutes les bases, et répond pendant que tu tapes.
@@ -304,6 +314,16 @@ A database can live inside a page, with Table, Dashboard, Board, List, Calendar,
 <!--database:Projects-->
 
 Properties: text, number, select, multi-select, status, date, checkbox, link, email, phone, relation, person, files, unique ID, created and edited time, formula and rollup. Filters, sorting, grouping and row templates are there too.
+
+## Tasks and boards
+
+Any database with a **Status** works as a task board. The one above is one: open its Board tab.
+
+- **Create**: "+ New" at the bottom of a list, type the title, Enter. Enter again for the next one.
+- **Move**: drag a card from one list to another, or a list by its title. A click on a list title renames it.
+- **Card**: a click opens it with description, checklist, attachments, labels, due date, reminder, repetition and dependencies.
+- **Today** (sidebar): what is overdue or due today, across all boards. **Week**: drag a task to another day. **My boards**: what is left to do, and where to make a new board.
+- **From a note**: on a line of an unprotected page, **⌘/**, then "Task in" and the board.
 
 ## Find
 
