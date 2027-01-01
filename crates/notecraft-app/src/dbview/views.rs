@@ -470,121 +470,6 @@ impl DbUi {
         }
     }
 
-    // ------------------------------------------------------------------- board
-
-    pub(super) fn board(
-        &mut self,
-        ui: &mut Ui,
-        ws: &mut Workspace,
-        db: &str,
-        view: &View,
-        pal: &Palette,
-        lang: Lang,
-        actions: &mut Vec<DbAction>,
-    ) {
-        let schema = ws.dbs[db].schema.clone();
-        let Some(gprop) = database::group_prop(&schema, view).cloned() else {
-            ui.label(small(tr(lang, "group"), pal));
-            return;
-        };
-        let groups = database::query(&ws.dbs[db], view);
-        let props: Vec<Property> = schema
-            .visible_props(view)
-            .into_iter()
-            .filter(|p| p.kind != PropKind::Title && p.id != gprop.id)
-            .cloned()
-            .collect();
-        let mut moved: Option<(String, Option<String>)> = None;
-        let column_bg =
-            if pal.dark { Color32::from_rgb(0x24, 0x24, 0x27) } else { Color32::from_rgb(0xF7, 0xF7, 0xF5) };
-        egui::ScrollArea::horizontal().id_salt(("board", db, &view.id)).show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                for g in &groups {
-                    if g.key.is_none() && g.rows.is_empty() {
-                        continue;
-                    }
-                    let frame = egui::Frame::NONE
-                        .inner_margin(egui::Margin::same(8))
-                        .corner_radius(CornerRadius::same(8))
-                        .fill(column_bg);
-                    let (_, dropped) = ui.dnd_drop_zone::<CardDrag, ()>(frame, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(252.0);
-                            ui.set_min_height(140.0);
-                            ui.horizontal(|ui| {
-                                group_label(ui, Some(&gprop), g.key.as_deref(), pal, lang);
-                                ui.label(small(&g.rows.len().to_string(), pal));
-                            });
-                            ui.add_space(4.0);
-                            for rid in &g.rows {
-                                let id = Id::unique(("card", db, rid, g.key.clone()));
-                                let mut clicked = false;
-                                ui.dnd_drag_source(id, CardDrag { row: rid.clone() }, |ui| {
-                                    let r = egui::Frame::NONE
-                                        .fill(pal.popup_bg)
-                                        .stroke(Stroke::new(1.0, pal.border))
-                                        .corner_radius(CornerRadius::same(6))
-                                        .shadow(egui::epaint::Shadow {
-                                            offset: [0, 1],
-                                            blur: 3,
-                                            spread: 0,
-                                            color: Color32::from_black_alpha(if pal.dark { 60 } else { 14 }),
-                                        })
-                                        .inner_margin(egui::Margin::symmetric(10, 8))
-                                        .show(ui, |ui| {
-                                            ui.vertical(|ui| {
-                                                ui.set_width(230.0);
-                                                let row = &ws.dbs[db].rows[rid];
-                                                let title = if row.meta.title.is_empty() {
-                                                    tr(lang, "untitled").to_string()
-                                                } else {
-                                                    row.meta.title.clone()
-                                                };
-                                                let icon = if row.meta.icon.is_empty() {
-                                                    String::new()
-                                                } else {
-                                                    format!("{} ", row.meta.icon)
-                                                };
-                                                ui.label(
-                                                    RichText::new(format!("{icon}{title}")).size(14.0).color(pal.text),
-                                                );
-                                                for p in &props {
-                                                    show_value_readonly(ui, ws, db, rid, p, pal);
-                                                }
-                                            })
-                                        });
-                                    clicked = r.response.interact(Sense::click()).clicked();
-                                });
-                                if clicked {
-                                    actions.push(DbAction::Open(DocId::Row(db.to_string(), rid.clone())));
-                                }
-                                ui.add_space(3.0);
-                            }
-                            let add = ui.add(egui::Button::new(
-                                RichText::new(format!("+  {}", tr(lang, "new_row"))).size(13.0).color(pal.text_faint),
-                            ));
-                            if add.clicked() {
-                                self.add_row(ws, db, &view.id, None, Some((gprop.id.clone(), g.key.clone())), actions);
-                            }
-                        })
-                        .inner
-                    });
-                    if let Some(p) = dropped {
-                        moved = Some((p.row.clone(), g.key.clone()));
-                    }
-                    ui.add_space(4.0);
-                }
-            });
-        });
-        if let Some((rid, key)) = moved {
-            if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(&rid)) {
-                row.set_value(&gprop, group_value(&gprop, key));
-                row.touch();
-            }
-            let _ = ws.save_row(db, &rid);
-        }
-    }
-
     // ----------------------------------------------------------------- gallery
 
     pub(super) fn gallery(
@@ -661,7 +546,9 @@ impl DbUi {
                     if resp.clicked() {
                         match rid {
                             Some(rid) => actions.push(DbAction::Open(DocId::Row(db.to_string(), (*rid).clone()))),
-                            None => self.add_row(ws, db, &view.id, None, None, actions),
+                            None => {
+                                self.add_row(ws, db, &view.id, None, None, actions);
+                            }
                         }
                     }
                     ui.add_space(4.0);

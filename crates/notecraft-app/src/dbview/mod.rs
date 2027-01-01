@@ -12,6 +12,7 @@ use notecraft_core::database::{
 use notecraft_core::{DocId, Workspace};
 use std::collections::HashMap;
 
+mod board;
 mod cells;
 mod dashboard;
 #[cfg(test)]
@@ -36,6 +37,8 @@ pub struct DbUi {
     focus_row: Option<String>,
     /// Width of the column being dragged, until the mouse is released.
     col_drag: Option<(String, f32)>,
+    /// Project picked above each board: (database, view) to row id.
+    board_project: HashMap<(String, String), String>,
 }
 
 /// What the database UI asks the app to do.
@@ -458,12 +461,12 @@ impl DbUi {
         template: Option<&str>,
         group: Option<(String, Option<String>)>,
         actions: &mut Vec<DbAction>,
-    ) {
+    ) -> Option<String> {
         let rid = match ws.add_row(db, template, "") {
             Ok(r) => r,
             Err(e) => {
                 actions.push(DbAction::Error(e.to_string()));
-                return;
+                return None;
             }
         };
         let view = ws.dbs[db].view(view_id).cloned();
@@ -493,10 +496,11 @@ impl DbUi {
         let _ = ws.save_row(db, &rid);
         if view.as_ref().is_some_and(|v| v.kind == ViewKind::Table) {
             // in a table the new row appears in place, with the caret in its first cell
-            self.focus_row = Some(rid);
+            self.focus_row = Some(rid.clone());
         } else {
-            actions.push(DbAction::Open(DocId::Row(db.to_string(), rid)));
+            actions.push(DbAction::Open(DocId::Row(db.to_string(), rid.clone())));
         }
+        Some(rid)
     }
 
     fn filter_menu(

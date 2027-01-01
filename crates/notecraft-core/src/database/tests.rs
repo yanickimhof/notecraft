@@ -180,3 +180,13 @@ fn filters_and_sorts_read_the_words_of_a_formatted_text() {
     view.sorts.push(Sort { prop: pid, descending: false });
     assert_eq!(sorted_rows(&ws.dbs[&db], &view), vec![b, a]);
 }
+
+#[test]
+fn a_card_dropped_on_a_board_keeps_its_place() {
+    let ids = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let shown = ids(&["a", "b", "c", "d"]);
+    let column = ids(&["a", "c"]);
+    assert_eq!(move_card(&shown, &column, "c", Some("a")), ids(&["c", "a", "b", "d"]));
+    assert_eq!(move_card(&shown, &column, "b", None), ids(&["a", "c", "b", "d"]));
+    assert_eq!(move_card(&shown, &[], "a", None), ids(&["b", "c", "d", "a"]));
+}

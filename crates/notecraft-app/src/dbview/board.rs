@@ -1,0 +1,350 @@
+//! The board view: cards in columns, filtered by project and ordered by hand.
+
+use super::*;
+use eframe::egui::{Rect, Stroke, StrokeKind};
+use notecraft_core::database::StatusGroup;
+
+const CARD_WIDTH: f32 = 236.0;
+
+/// A card let go over a column.
+struct Drop {
+    row: String,
+    /// Group value of the column.
+    key: Option<String>,
+    /// Cards the column showed.
+    column: Vec<String>,
+    /// Card it was dropped above, `None` at the bottom.
+    before: Option<String>,
+}
+
+/// The relation that stands for the project of a card: the first one pointing to another database.
+fn project_prop<'a>(schema: &'a database::Schema, db: &str) -> Option<&'a Property> {
+    schema.properties.iter().find(|p| p.kind == PropKind::Relation && p.relation_db.as_deref().is_some_and(|t| t != db))
+}
+
+fn linked(ws: &Workspace, db: &str, rid: &str, p: &Property) -> Vec<String> {
+    match ws.dbs[db].rows[rid].value(p) {
+        PropValue::Multi(ids) => ids,
+        _ => Vec::new(),
+    }
+}
+
+/// Text and urgency of a due date: 2 late, 1 today or tomorrow, 0 later.
+fn due_label(date: &str, today: jiff::civil::Date, done: bool, lang: Lang) -> Option<(String, u8)> {
+    let day: jiff::civil::Date = date.get(..10)?.parse().ok()?;
+    let short = if day.year() == today.year() {
+        format!("{:02}.{:02}", day.day(), day.month())
+    } else {
+        format!("{:02}.{:02}.{}", day.day(), day.month(), day.year())
+    };
+    Some(if done {
+        (short, 0)
+    } else if day < today {
+        (format!("{} · {short}", tr(lang, "due_late")), 2)
+    } else if day == today {
+        (tr(lang, "due_today").to_string(), 1)
+    } else if Some(day) == today.tomorrow().ok() {
+        (tr(lang, "due_tomorrow").to_string(), 1)
+    } else {
+        (short, 0)
+    })
+}
+
+fn is_done(ws: &Workspace, db: &str, rid: &str, status: Option<&Property>) -> bool {
+    status.is_some_and(|p| match ws.dbs[db].rows[rid].value(p) {
+        PropValue::Select(s) => p.option(&s).is_some_and(|o| o.group == Some(StatusGroup::Complete)),
+        _ => false,
+    })
+}
+
+fn progress_bar(ui: &mut Ui, pal: &Palette, done: usize, total: usize, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(2), pal.border);
+    let mut fill = rect;
+    fill.set_width(rect.width() * done as f32 / total.max(1) as f32);
+    ui.painter().rect_filled(fill, CornerRadius::same(2), pal.text);
+}
+
+impl DbUi {
+    pub(super) fn board(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        db: &str,
+        view: &View,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        let schema = ws.dbs[db].schema.clone();
+        let Some(gprop) = database::group_prop(&schema, view).cloned() else {
+            ui.label(small(tr(lang, "group"), pal));
+            return;
+        };
+        let mut groups = database::query(&ws.dbs[db], view);
+        let project = project_prop(&schema, db).cloned();
+        let status = schema.properties.iter().find(|p| p.kind == PropKind::Status).cloned();
+        let key = (db.to_string(), view.id.clone());
+        let picked =
+            project.as_ref().and_then(|p| self.project_bar(ui, ws, db, &key, p, &groups, &status, pal, lang, actions));
+        if let (Some(p), Some(id)) = (&project, &picked) {
+            for g in &mut groups {
+                g.rows.retain(|rid| linked(ws, db, rid, p).contains(id));
+            }
+        }
+        let visible = schema.visible_props(view);
+        let dates: Vec<Property> = visible.iter().filter(|p| p.kind == PropKind::Date).map(|p| (*p).clone()).collect();
+        let props: Vec<Property> = visible
+            .into_iter()
+            .filter(|p| p.kind != PropKind::Title && p.id != gprop.id && project.as_ref().is_none_or(|d| d.id != p.id))
+            .cloned()
+            .collect();
+        let today = jiff::ZonedDateTime::now().date();
+        let mut dropped_card: Option<Drop> = None;
+        let column_bg =
+            if pal.dark { Color32::from_rgb(0x24, 0x24, 0x27) } else { Color32::from_rgb(0xF5, 0xF5, 0xF7) };
+        egui::ScrollArea::horizontal().id_salt(("board", db, &view.id)).show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                for g in &groups {
+                    if g.key.is_none() && g.rows.is_empty() {
+                        continue;
+                    }
+                    let frame = egui::Frame::NONE
+                        .inner_margin(egui::Margin::same(10))
+                        .corner_radius(CornerRadius::same(14))
+                        .fill(column_bg);
+                    let mut places: Vec<(String, Rect)> = Vec::new();
+                    let (column, dropped) = ui.dnd_drop_zone::<CardDrag, ()>(frame, |ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(CARD_WIDTH + 26.0);
+                            ui.set_min_height(160.0);
+                            ui.horizontal(|ui| {
+                                group_label(ui, Some(&gprop), g.key.as_deref(), pal, lang);
+                                ui.label(small(&g.rows.len().to_string(), pal));
+                            });
+                            ui.add_space(6.0);
+                            for rid in &g.rows {
+                                let id = Id::unique(("card", db, rid, g.key.clone()));
+                                let mut clicked = false;
+                                let source = ui.dnd_drag_source(id, CardDrag { row: rid.clone() }, |ui| {
+                                    let r = egui::Frame::NONE
+                                        .fill(pal.popup_bg)
+                                        .stroke(Stroke::new(1.0, pal.border))
+                                        .corner_radius(CornerRadius::same(12))
+                                        .shadow(egui::epaint::Shadow {
+                                            offset: [0, 2],
+                                            blur: 8,
+                                            spread: 0,
+                                            color: Color32::from_black_alpha(if pal.dark { 70 } else { 16 }),
+                                        })
+                                        .inner_margin(egui::Margin::same(12))
+                                        .show(ui, |ui| {
+                                            ui.vertical(|ui| {
+                                                ui.set_width(CARD_WIDTH);
+                                                ui.spacing_mut().item_spacing.y = 6.0;
+                                                let row = &ws.dbs[db].rows[rid];
+                                                if let Some(p) = &project {
+                                                    let names = ws.display_value(db, row, p);
+                                                    if !names.is_empty() {
+                                                        crate::widgets::pill(ui, pal, &names, "blue", false);
+                                                    }
+                                                }
+                                                let title = if row.meta.title.is_empty() {
+                                                    tr(lang, "untitled")
+                                                } else {
+                                                    &row.meta.title
+                                                };
+                                                let icon = if row.meta.icon.is_empty() {
+                                                    String::new()
+                                                } else {
+                                                    format!("{} ", row.meta.icon)
+                                                };
+                                                ui.label(
+                                                    RichText::new(format!("{icon}{title}")).size(14.5).color(pal.text),
+                                                );
+                                                // the due date of a card: its first date that is filled in
+                                                let due =
+                                                    dates.iter().find(|p| matches!(row.value(p), PropValue::Date(_)));
+                                                for p in props.iter().filter(|p| due.is_none_or(|d| d.id != p.id)) {
+                                                    show_value_readonly(ui, ws, db, rid, p, pal);
+                                                }
+                                                let date = due.and_then(|p| match row.value(p) {
+                                                    PropValue::Date(d) => {
+                                                        let done = is_done(ws, db, rid, status.as_ref());
+                                                        due_label(&d, today, done, lang)
+                                                    }
+                                                    _ => None,
+                                                });
+                                                let tasks = database::checklist(&row.blocks);
+                                                if date.is_some() || tasks.is_some() {
+                                                    ui.horizontal(|ui| {
+                                                        if let Some((done, total)) = tasks {
+                                                            progress_bar(ui, pal, done, total, 60.0);
+                                                            ui.label(small(&format!("{done}/{total}"), pal));
+                                                        }
+                                                        if let Some((text, urgency)) = &date {
+                                                            let color = match urgency {
+                                                                2 => "red",
+                                                                1 => "orange",
+                                                                _ => "gray",
+                                                            };
+                                                            ui.with_layout(
+                                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                                |ui| crate::widgets::pill(ui, pal, text, color, false),
+                                                            );
+                                                        }
+                                                    });
+                                                }
+                                            })
+                                        });
+                                    let card = r.response.interact(Sense::click());
+                                    if card.hovered() {
+                                        ui.painter().rect_stroke(
+                                            card.rect,
+                                            CornerRadius::same(12),
+                                            Stroke::new(1.0, pal.text_faint),
+                                            StrokeKind::Inside,
+                                        );
+                                    }
+                                    clicked = card.clicked();
+                                });
+                                places.push((rid.clone(), source.response.rect));
+                                if clicked {
+                                    actions.push(DbAction::Open(DocId::Row(db.to_string(), rid.clone())));
+                                }
+                                ui.add_space(4.0);
+                            }
+                            let add = ui.add(egui::Button::new(
+                                RichText::new(format!("+  {}", tr(lang, "new_row"))).size(13.0).color(pal.text_faint),
+                            ));
+                            if add.clicked() {
+                                let group = Some((gprop.id.clone(), g.key.clone()));
+                                let added = self.add_row(ws, db, &view.id, None, group, actions);
+                                // a card added under a project belongs to it
+                                if let (Some(rid), Some(p), Some(id)) = (added, &project, &picked) {
+                                    set_row_value(ws, db, &rid, p, PropValue::Multi(vec![id.clone()]), actions);
+                                }
+                            }
+                        })
+                        .inner
+                    });
+                    // where a card held over this column would land
+                    let holding = egui::DragAndDrop::has_payload_of_type::<CardDrag>(ui.ctx());
+                    let pointer = ui.input(|i| i.pointer.interact_pos());
+                    let over = pointer.filter(|p| column.response.rect.contains(*p));
+                    let before = over.and_then(|p| places.iter().find(|(_, r)| r.center().y > p.y));
+                    if view.sorts.is_empty() && holding && over.is_some() {
+                        let y = before.map(|(_, r)| r.min.y - 4.0).or(places.last().map(|(_, r)| r.max.y + 4.0));
+                        if let Some(y) = y {
+                            let x = column.response.rect.x_range().shrink(10.0);
+                            ui.painter().hline(x, y, Stroke::new(2.0, pal.accent));
+                        }
+                    }
+                    if let Some(p) = dropped {
+                        let before = before.map(|(id, _)| id.clone());
+                        dropped_card =
+                            Some(Drop { row: p.row.clone(), key: g.key.clone(), column: g.rows.clone(), before });
+                    }
+                }
+            });
+        });
+        let Some(Drop { row: rid, key, column, before }) = dropped_card else { return };
+        if view.sorts.is_empty() && before.as_deref() != Some(rid.as_str()) {
+            let shown = database::sorted_rows(&ws.dbs[db], view);
+            let mut order = database::move_card(&shown, &column, &rid, before.as_deref());
+            // cards hidden by the view's filter keep their rank
+            order.extend(view.order.iter().filter(|id| !shown.contains(id)).cloned());
+            edit_view(ws, db, &view.id, actions, |v| v.order = order);
+        }
+        if !column.contains(&rid) {
+            set_row_value(ws, db, &rid, &gprop, group_value(&gprop, key), actions);
+        }
+    }
+
+    /// The project chips above a board, with the progress of the picked one. Returns the picked row id.
+    #[allow(clippy::too_many_arguments)]
+    fn project_bar(
+        &mut self,
+        ui: &mut Ui,
+        ws: &Workspace,
+        db: &str,
+        key: &(String, String),
+        project: &Property,
+        groups: &[database::Group],
+        status: &Option<Property>,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) -> Option<String> {
+        let target = project.relation_db.clone()?;
+        let mut projects: Vec<(String, String)> =
+            ws.dbs.get(&target)?.live_rows().map(|r| (r.meta.title.clone(), r.meta.id.clone())).collect();
+        projects.sort_by_key(|(title, _)| title.to_lowercase());
+        let mut picked = self.board_project.get(key).cloned().filter(|id| projects.iter().any(|(_, p)| p == id));
+        ui.horizontal_wrapped(|ui| {
+            let chip = |ui: &mut Ui, name: &str, on: bool| {
+                let (bg, fg) = if on { (pal.text, pal.bg) } else { (pal.bg, pal.text) };
+                ui.add(
+                    egui::Button::new(RichText::new(name).size(13.0).color(fg))
+                        .fill(bg)
+                        .stroke(Stroke::new(1.0, if on { pal.text } else { pal.border }))
+                        .corner_radius(CornerRadius::same(14))
+                        .min_size(Vec2::new(0.0, 28.0)),
+                )
+                .clicked()
+            };
+            if chip(ui, tr(lang, "board_all"), picked.is_none()) {
+                picked = None;
+            }
+            for (title, id) in &projects {
+                let title = if title.is_empty() { tr(lang, "untitled") } else { title };
+                if chip(ui, title, picked.as_ref() == Some(id)) {
+                    picked = Some(id.clone());
+                }
+            }
+        });
+        match &picked {
+            Some(id) => {
+                self.board_project.insert(key.clone(), id.clone());
+                let cards: Vec<&String> = groups
+                    .iter()
+                    .flat_map(|g| &g.rows)
+                    .filter(|rid| linked(ws, db, rid, project).contains(id))
+                    .collect();
+                let done = cards.iter().filter(|rid| is_done(ws, db, rid, status.as_ref())).count();
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    progress_bar(ui, pal, done, cards.len(), 220.0);
+                    ui.label(small(&format!("{done}/{} {}", cards.len(), tr(lang, "board_progress")), pal));
+                    ui.add_space(12.0);
+                    if ui.link(tr(lang, "board_open_project")).clicked() {
+                        actions.push(DbAction::Open(DocId::Row(target.clone(), id.clone())));
+                    }
+                });
+            }
+            None => {
+                self.board_project.remove(key);
+            }
+        }
+        ui.add_space(10.0);
+        picked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_due_date_says_how_urgent_it_is() {
+        let today: jiff::civil::Date = "2027-01-05".parse().unwrap();
+        let urgency = |d: &str, done| due_label(d, today, done, Lang::En).unwrap().1;
+        assert_eq!(urgency("2027-01-04", false), 2);
+        assert_eq!(urgency("2027-01-05T10:00:00Z", false), 1);
+        assert_eq!(urgency("2027-01-06", false), 1);
+        assert_eq!(urgency("2027-01-20", false), 0);
+        assert_eq!(urgency("2027-01-04", true), 0, "a finished card is never late");
+        assert!(due_label("soon", today, false, Lang::En).is_none());
+    }
+}

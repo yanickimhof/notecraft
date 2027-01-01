@@ -1,7 +1,7 @@
 //! Databases: a folder with `schema.json` (properties and views) and one
 //! Markdown file per row. Also the query engine (filter, sort, group).
 
-use crate::blocks::{self, Block};
+use crate::blocks::{self, Block, BlockKind};
 use crate::{frontmatter, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -375,6 +375,9 @@ pub struct View {
     /// Visible property ids in order; empty = all properties.
     #[serde(default)]
     pub visible: Vec<String>,
+    /// Cards of a board in the order they were dragged into (row ids); used when no sort is set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
     /// Column widths for the table view (property id → points).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub widths: BTreeMap<String, f32>,
@@ -396,6 +399,7 @@ impl View {
             sorts: Vec::new(),
             group_by: None,
             visible: Vec::new(),
+            order: Vec::new(),
             widths: BTreeMap::new(),
             chart: ChartSettings::default(),
             end_by: None,
@@ -871,9 +875,40 @@ pub fn sorted_rows(db: &Database, view: &View) -> Vec<String> {
                 }
             }
         }
-        a.meta.created.cmp(&b.meta.created).then(a.meta.id.cmp(&b.meta.id))
+        let manual = || {
+            if view.kind != ViewKind::Board {
+                return Ordering::Equal;
+            }
+            let at = |r: &Row| view.order.iter().position(|id| *id == r.meta.id).unwrap_or(usize::MAX);
+            at(a).cmp(&at(b))
+        };
+        manual().then_with(|| a.meta.created.cmp(&b.meta.created)).then(a.meta.id.cmp(&b.meta.id))
     });
     rows.into_iter().map(|r| r.meta.id.clone()).collect()
+}
+
+/// The card order after `moved` was dropped in a column, before the card `before`, or after the last
+/// card of `column` when `before` is `None`. `shown` is the current order of the view.
+pub fn move_card(shown: &[String], column: &[String], moved: &str, before: Option<&str>) -> Vec<String> {
+    let mut order: Vec<String> = shown.iter().filter(|id| *id != moved).cloned().collect();
+    let at = match before {
+        Some(b) => order.iter().position(|id| id == b),
+        None => order.iter().rposition(|id| column.contains(id)).map(|i| i + 1),
+    };
+    order.insert(at.unwrap_or(order.len()), moved.to_string());
+    order
+}
+
+/// Ticked and total to-do lines of a page, `None` when it has none.
+pub fn checklist(blocks: &[Block]) -> Option<(usize, usize)> {
+    let (mut done, mut total) = (0, 0);
+    for b in blocks {
+        if let BlockKind::Todo { checked } = b.kind {
+            total += 1;
+            done += usize::from(checked);
+        }
+    }
+    (total > 0).then_some((done, total))
 }
 
 /// The property a view groups by (boards fall back to the first status or select).

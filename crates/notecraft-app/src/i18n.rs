@@ -779,6 +779,12 @@ const TABLE: &[(&str, &str, &str)] = &[
     // databases
     ("new_row", "New", "Nouveau"),
     ("new_view", "Add view", "Ajouter une vue"),
+    ("board_all", "All", "Tous"),
+    ("board_open_project", "Open the project page", "Ouvrir la page du projet"),
+    ("board_progress", "done", "terminé"),
+    ("due_today", "Today", "Aujourd'hui"),
+    ("due_tomorrow", "Tomorrow", "Demain"),
+    ("due_late", "Late", "En retard"),
     ("filter", "Filter", "Filtrer"),
     ("sort", "Sort", "Trier"),
     ("group", "Group", "Grouper"),
