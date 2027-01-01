@@ -13,8 +13,10 @@ use notecraft_core::{DocId, Workspace};
 use std::collections::HashMap;
 
 mod board;
+mod card;
 mod cells;
 mod dashboard;
+mod links;
 #[cfg(test)]
 mod ui_tests;
 mod views;
@@ -44,6 +46,10 @@ pub struct DbUi {
     composer_text: String,
     /// The card title field takes the caret on its next frame.
     composer_focus: bool,
+    /// The card open over its board.
+    card: Option<card::OpenCard>,
+    /// Name of the list being added to a board.
+    new_list: Option<String>,
 }
 
 /// What the database UI asks the app to do.

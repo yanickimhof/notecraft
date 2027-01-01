@@ -1,5 +1,6 @@
 //! The board view: cards in columns, filtered by project and ordered by hand.
 
+use super::links::{blocks_of, depends_on, depends_prop};
 use super::*;
 use eframe::egui::{Rect, Stroke, StrokeKind};
 use notecraft_core::database::StatusGroup;
@@ -96,6 +97,7 @@ impl DbUi {
         let dates: Vec<Property> = visible.iter().filter(|p| p.kind == PropKind::Date).map(|p| (*p).clone()).collect();
         let props: Vec<Property> = visible
             .into_iter()
+            .filter(|p| depends_prop(&schema, db).is_none_or(|d| d.id != p.id))
             .filter(|p| p.kind != PropKind::Title && p.id != gprop.id && project.as_ref().is_none_or(|d| d.id != p.id))
             .cloned()
             .collect();
@@ -126,8 +128,8 @@ impl DbUi {
                             ui.add_space(6.0);
                             for rid in &g.rows {
                                 let id = Id::unique(("card", db, rid, g.key.clone()));
-                                let mut clicked = false;
-                                let source = ui.dnd_drag_source(id, CardDrag { row: rid.clone() }, |ui| {
+                                let dragging = ui.ctx().is_being_dragged(id);
+                                let body = |ui: &mut Ui| {
                                     let r = egui::Frame::NONE
                                         .fill(pal.popup_bg)
                                         .stroke(Stroke::new(1.0, pal.border))
@@ -142,6 +144,8 @@ impl DbUi {
                                         .show(ui, |ui| {
                                             ui.vertical(|ui| {
                                                 ui.set_width(CARD_WIDTH);
+                                                // selectable text would take the click meant for the card
+                                                ui.style_mut().interaction.selectable_labels = false;
                                                 ui.spacing_mut().item_spacing.y = 6.0;
                                                 let row = &ws.dbs[db].rows[rid];
                                                 if let Some(p) = &project {
@@ -176,6 +180,25 @@ impl DbUi {
                                                     }
                                                     _ => None,
                                                 });
+                                                let waiting = depends_on(ws, db, rid)
+                                                    .iter()
+                                                    .filter(|d| !is_done(ws, db, d, status.as_ref()))
+                                                    .count();
+                                                let blocking = blocks_of(ws, db, rid).len();
+                                                if waiting + blocking > 0 {
+                                                    ui.horizontal(|ui| {
+                                                        if waiting > 0 {
+                                                            let text =
+                                                                format!("{} · {waiting}", tr(lang, "card_waiting"));
+                                                            crate::widgets::pill(ui, pal, &text, "orange", false);
+                                                        }
+                                                        if blocking > 0 {
+                                                            let text =
+                                                                format!("{} · {blocking}", tr(lang, "card_blocks"));
+                                                            crate::widgets::pill(ui, pal, &text, "gray", false);
+                                                        }
+                                                    });
+                                                }
                                                 let tasks = database::checklist(&row.blocks);
                                                 if date.is_some() || tasks.is_some() {
                                                     ui.horizontal(|ui| {
@@ -198,20 +221,49 @@ impl DbUi {
                                                 }
                                             })
                                         });
-                                    let card = r.response.interact(Sense::click());
-                                    if card.hovered() {
-                                        ui.painter().rect_stroke(
-                                            card.rect,
-                                            CornerRadius::same(12),
-                                            Stroke::new(1.0, pal.text_faint),
-                                            StrokeKind::Inside,
-                                        );
+                                    r.response.rect
+                                };
+                                // a card in the hand floats under the pointer
+                                let rect = if dragging {
+                                    let layer = egui::LayerId::new(egui::Order::Tooltip, id);
+                                    let ghost = ui.scope_builder(egui::UiBuilder::new().layer_id(layer), body);
+                                    if let Some(p) = ui.ctx().pointer_interact_pos() {
+                                        let delta = p - ghost.response.rect.center();
+                                        let shift = egui::emath::TSTransform::from_translation(delta);
+                                        ui.ctx().transform_layer_shapes(layer, shift);
                                     }
-                                    clicked = card.clicked();
-                                });
-                                places.push((rid.clone(), source.response.rect));
-                                if clicked {
-                                    actions.push(DbAction::Open(DocId::Row(db.to_string(), rid.clone())));
+                                    ghost.inner
+                                } else {
+                                    ui.scope(body).inner
+                                };
+                                // one widget for both gestures: a click opens the card, a drag carries it
+                                let card = ui.interact(rect, id, Sense::click_and_drag());
+                                card.dnd_set_drag_payload(CardDrag { row: rid.clone() });
+                                if card.hovered() && !dragging {
+                                    ui.painter().rect_stroke(
+                                        card.rect,
+                                        CornerRadius::same(12),
+                                        Stroke::new(1.0, pal.text_faint),
+                                        StrokeKind::Inside,
+                                    );
+                                }
+                                places.push((rid.clone(), rect));
+                                if card.clicked() {
+                                    self.open_card(ws, db, rid);
+                                }
+                                // shortcuts on the card under the pointer, when nothing is being typed
+                                let idle = self.card.is_none() && ui.memory(|m| m.focused()).is_none();
+                                if idle && ui.rect_contains_pointer(rect) {
+                                    let pressed = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+                                    if pressed(egui::Key::Enter) || pressed(egui::Key::E) || pressed(egui::Key::T) {
+                                        self.open_card(ws, db, rid);
+                                    } else if pressed(egui::Key::N) {
+                                        // the letter itself must not end up in the new card
+                                        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+                                        self.composer = Some((view.id.clone(), g.key.clone()));
+                                        self.composer_text.clear();
+                                        self.composer_focus = true;
+                                    }
                                 }
                                 ui.add_space(4.0);
                             }
@@ -255,8 +307,12 @@ impl DbUi {
                             Some(Drop { row: p.row.clone(), key: g.key.clone(), column: g.rows.clone(), before });
                     }
                 }
+                if gprop.kind.has_options() {
+                    self.add_list(ui, ws, db, &gprop, pal, lang, actions);
+                }
             });
         });
+        self.card_dialog(ui.ctx(), ws, db, &gprop, pal, lang, actions);
         let Some(Drop { row: rid, key, column, before }) = dropped_card else { return };
         if view.sorts.is_empty() && before.as_deref() != Some(rid.as_str()) {
             let shown = database::sorted_rows(&ws.dbs[db], view);
@@ -268,6 +324,51 @@ impl DbUi {
         if !column.contains(&rid) {
             set_row_value(ws, db, &rid, &gprop, group_value(&gprop, key), actions);
         }
+    }
+
+    /// The button after the last column that adds a list (an option of the grouping property).
+    #[allow(clippy::too_many_arguments)]
+    fn add_list(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        db: &str,
+        gprop: &Property,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        let Some(name) = &mut self.new_list else {
+            let add = egui::Button::new(
+                RichText::new(format!("+  {}", tr(lang, "board_add_list"))).size(13.0).color(pal.text_secondary),
+            );
+            if ui.add(add).clicked() {
+                self.new_list = Some(String::new());
+            }
+            return;
+        };
+        let r = ui.add(
+            egui::TextEdit::singleline(name)
+                .hint_text(RichText::new(tr(lang, "board_list_name")).color(pal.text_faint))
+                .desired_width(CARD_WIDTH)
+                .margin(egui::Margin::same(12)),
+        );
+        if !r.lost_focus() {
+            if !r.has_focus() {
+                r.request_focus();
+            }
+            return;
+        }
+        let name = name.trim().to_string();
+        self.new_list = None;
+        if name.is_empty() || !ui.input(|i| i.key_pressed(egui::Key::Enter)) || gprop.option(&name).is_some() {
+            return;
+        }
+        let group = (gprop.kind == PropKind::Status).then_some(StatusGroup::InProgress);
+        if let Some(p) = ws.dbs.get_mut(db).and_then(|d| d.schema.properties.iter_mut().find(|p| p.id == gprop.id)) {
+            p.options.push(database::SelectOption { name, color: "gray".into(), group });
+        }
+        save_schema(ws, db, actions);
     }
 
     /// The title field at the bottom of a column. Returns a title to turn into a card: on Enter the

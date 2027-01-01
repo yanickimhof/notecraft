@@ -372,3 +372,54 @@ fn cards_are_typed_one_after_the_other_without_leaving_the_board() {
     assert_eq!(titles, ["First card", "Second card"]);
     assert!(actions.is_empty(), "no page is opened");
 }
+
+#[test]
+fn a_card_opens_over_the_board_and_a_list_can_be_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    let rid = ws.add_row(&db, None, "First card").unwrap();
+    let view = View::new("B", ViewKind::Board);
+    let pal = Palette::light();
+    let (id, v) = (db.clone(), view.clone());
+    let mut h = Harness::builder().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut (DbUi, Workspace, Vec<DbAction>)| {
+            dbui.board(ui, ws, &id, &v, &pal, Lang::En, actions);
+        },
+        (DbUi::default(), ws, Vec::new()),
+    );
+    h.run();
+    h.get_by_label("First card").click();
+    h.run();
+    assert!(h.query_by_label("Open the page").is_some(), "the card is open over the board");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.query_by_label("Open the page").is_none());
+    h.get_by_label("+  Add a list").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::TextInput).type_text("Waiting");
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let d = &h.state().1.dbs[&db];
+    assert!(d.schema.properties.iter().any(|p| p.option("Waiting").is_some()));
+    assert_eq!(d.rows[&rid].meta.title, "First card");
+    assert!(h.state().2.is_empty(), "no page is opened");
+
+    // dragging the card onto another column changes its list
+    let from = h.get_by_label("First card").rect().center();
+    let add = format!("+  {}", crate::i18n::tr(Lang::En, "new_row"));
+    let mut adds: Vec<_> = h.get_all_by_label(&add).map(|n| n.rect().center()).collect();
+    adds.sort_by(|a, b| a.x.total_cmp(&b.x));
+    // the new list stands just before "Done", the last one
+    let to = adds[adds.len() - 2];
+    h.drag_at(from);
+    h.run();
+    h.hover_at(to);
+    h.run();
+    h.drop_at(to);
+    h.run();
+    let d = &h.state().1.dbs[&db];
+    let list = database::group_prop(&d.schema, &view).unwrap();
+    assert_eq!(d.rows[&rid].value(list).display(), "Waiting");
+}
