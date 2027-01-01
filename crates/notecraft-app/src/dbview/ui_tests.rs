@@ -361,7 +361,7 @@ fn cards_are_typed_one_after_the_other_without_leaving_the_board() {
     h.get_all_by_label("+  New").next().unwrap().click();
     h.run();
     for title in ["First card", "Second card"] {
-        h.get_by_role(egui::accesskit::Role::TextInput).type_text(title);
+        h.get_all_by_role(egui::accesskit::Role::TextInput).last().unwrap().type_text(title);
         h.run();
         h.key_press(egui::Key::Enter);
         h.run();
@@ -412,7 +412,7 @@ fn a_card_opens_over_the_board_and_a_list_can_be_added() {
     assert!(h.query_by_label("Open the page").is_none());
     h.get_by_label("+  Add a list").click();
     h.run();
-    h.get_by_role(egui::accesskit::Role::TextInput).type_text("Waiting");
+    h.get_all_by_role(egui::accesskit::Role::TextInput).last().unwrap().type_text("Waiting");
     h.run();
     h.key_press(egui::Key::Enter);
     h.run();
@@ -488,10 +488,36 @@ fn a_list_is_renamed_by_clicking_its_title() {
     h.run();
     h.get_by_label("List: Done").click();
     h.run();
-    h.get_by_role(egui::accesskit::Role::TextInput).type_text(" for good");
+    h.get_all_by_role(egui::accesskit::Role::TextInput).last().unwrap().type_text(" for good");
     h.run();
     h.key_press(egui::Key::Enter);
     h.run();
     assert!(h.query_by_label("List: Done for good").is_some(), "the column carries its new name");
     assert!(h.state().1.dbs[&db].rows.contains_key(&rid));
+}
+
+#[test]
+fn a_search_narrows_the_board_and_archived_cards_are_put_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    ws.add_row(&db, None, "Buy bread").unwrap();
+    let old = ws.add_row(&db, None, "Old errand").unwrap();
+    ws.dbs.get_mut(&db).unwrap().rows.get_mut(&old).unwrap().meta.archived = true;
+    let view = View::new("B", ViewKind::Board);
+    let pal = Palette::light();
+    let (id, v) = (db.clone(), view.clone());
+    let mut h = Harness::builder().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut (DbUi, Workspace, Vec<DbAction>)| {
+            dbui.board(ui, ws, &id, &v, &pal, Lang::En, actions);
+        },
+        (DbUi::default(), ws, Vec::new()),
+    );
+    h.run();
+    assert!(h.query_by_label("Buy bread").is_some());
+    assert!(h.query_by_label("Old errand").is_none(), "put away");
+    h.get_by_label("Archived (1)").click();
+    h.run();
+    assert!(h.query_by_label("Old errand").is_some());
+    assert!(h.query_by_label("Buy bread").is_none());
 }

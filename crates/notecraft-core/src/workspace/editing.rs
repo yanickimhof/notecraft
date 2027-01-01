@@ -171,6 +171,31 @@ impl Workspace {
         v
     }
 
+    /// Set (or clear) the reminder of a database row. The time must be `YYYY-MM-DD HH:MM`.
+    pub fn set_row_reminder(&mut self, db: &str, row: &str, when: &str) -> Result<()> {
+        let when = if when.is_empty() {
+            String::new()
+        } else {
+            crate::reminder::normalize(when).ok_or_else(|| Error::Invalid(format!("not a date and time: {when}")))?
+        };
+        let r = self.dbs.get_mut(db).and_then(|d| d.rows.get_mut(row)).ok_or_else(|| Error::NotFound(row.into()))?;
+        r.meta.reminder = when;
+        r.touch();
+        self.save_row(db, row)
+    }
+
+    /// `(database, row, title, when)` of every row reminder, soonest first.
+    pub fn row_reminders(&self) -> Vec<(String, String, String, String)> {
+        let mut v = Vec::new();
+        for (db, d) in self.dbs.iter().filter(|(_, d)| d.schema.trashed.is_none()) {
+            for r in d.live_rows().filter(|r| !r.meta.reminder.is_empty() && !r.meta.archived) {
+                v.push((db.clone(), r.meta.id.clone(), r.meta.title.clone(), r.meta.reminder.clone()));
+            }
+        }
+        v.sort_by(|a, b| a.3.cmp(&b.3));
+        v
+    }
+
     pub fn set_favorite(&mut self, doc: &DocId, fav: bool) -> Result<()> {
         match doc {
             DocId::Page(id) => self.pages.get_mut(id).map(|p| p.meta.favorite = fav),

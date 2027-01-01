@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 mod board;
 mod card;
+pub(crate) use card::due_prop;
 mod cells;
 mod dashboard;
 mod links;
@@ -52,6 +53,10 @@ pub struct DbUi {
     /// Name of the list being added to a board.
     new_list: Option<String>,
     today_text: String,
+    /// Text searched on each board (database, view).
+    board_search: HashMap<(String, String), String>,
+    /// The board showing its archived cards.
+    show_archived: Option<(String, String)>,
     /// The board chosen for tasks typed on the Today page; empty until one is picked.
     pub task_inbox: String,
     edit_labels: bool,

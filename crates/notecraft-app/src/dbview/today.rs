@@ -35,7 +35,7 @@ fn tasks(ws: &Workspace, today: jiff::civil::Date) -> Vec<Task> {
             continue;
         }
         let due = due_prop(&d.schema);
-        for row in d.live_rows() {
+        for row in d.live_rows().filter(|r| !r.meta.archived) {
             let group = status.option(&row.value(status).display()).and_then(|o| o.group);
             if group == Some(StatusGroup::Complete) {
                 continue;
@@ -118,6 +118,11 @@ impl DbUi {
         actions: &mut Vec<DbAction>,
     ) {
         let today = jiff::ZonedDateTime::now().date();
+        for (id, _) in crate::tasks::boards(ws) {
+            if let Err(e) = crate::tasks::renew(ws, &id) {
+                actions.push(DbAction::Error(e.to_string()));
+            }
+        }
         let found = tasks(ws, today);
         let (mut open, mut done) = (None, None);
         egui::ScrollArea::vertical().id_salt("today-page").auto_shrink([false, false]).show(ui, |ui| {

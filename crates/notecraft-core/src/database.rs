@@ -496,6 +496,15 @@ pub struct RowMeta {
     /// Protected against edits, moves and deletion (it also protects everything inside it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// Off the boards but kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
+    /// Local date and time to be reminded about this row, `YYYY-MM-DD HH:MM`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reminder: String,
+    /// `daily`, `weekly` or `monthly`: a new copy is made when this one is completed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repeat: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]

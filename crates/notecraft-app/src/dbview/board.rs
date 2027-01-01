@@ -80,6 +80,9 @@ impl DbUi {
         lang: Lang,
         actions: &mut Vec<DbAction>,
     ) {
+        if let Err(e) = crate::tasks::renew(ws, db) {
+            actions.push(DbAction::Error(e.to_string()));
+        }
         let schema = ws.dbs[db].schema.clone();
         let Some(gprop) = database::group_prop(&schema, view).cloned() else {
             ui.label(small(tr(lang, "group"), pal));
@@ -96,6 +99,7 @@ impl DbUi {
                 g.rows.retain(|rid| linked(ws, db, rid, p).contains(id));
             }
         }
+        self.search_bar(ui, ws, db, &key, &mut groups, &gprop, &schema, pal, lang);
         let visible = schema.visible_props(view);
         let dates: Vec<Property> = visible
             .iter()
@@ -110,6 +114,7 @@ impl DbUi {
             .collect();
         let today = jiff::ZonedDateTime::now().date();
         let mut dropped_card: Option<Drop> = None;
+        let mut to_archive: Vec<String> = Vec::new();
         let mut moved_column: Option<(String, Option<String>)> = None;
         let keys: Vec<String> = groups.iter().filter_map(|g| g.key.clone()).collect();
         let column_bg =
@@ -167,6 +172,15 @@ impl DbUi {
                                 }
                             }
                             ui.add_space(6.0);
+                            let finished = g.key.as_ref().and_then(|k| gprop.option(k)).and_then(|o| o.group)
+                                == Some(StatusGroup::Complete);
+                            if finished
+                                && !g.rows.is_empty()
+                                && self.show_archived.as_ref() != Some(&key)
+                                && ui.link(RichText::new(tr(lang, "board_archive_done")).size(12.5)).clicked()
+                            {
+                                to_archive = g.rows.clone();
+                            }
                             for rid in &g.rows {
                                 let id = Id::unique(("card", db, rid, g.key.clone()));
                                 let dragging = ui.ctx().is_being_dragged(id);
@@ -377,6 +391,9 @@ impl DbUi {
         });
         let ordered = super::card::in_board_order(&gprop, Some(view));
         self.card_dialog(ui.ctx(), ws, db, &ordered, pal, lang, actions);
+        for rid in to_archive {
+            super::card::set_archived(ws, db, &rid, true, actions);
+        }
         if let Some((moved, before)) = moved_column {
             if before.as_deref() != Some(moved.as_str()) {
                 let columns = database::move_card(&keys, &keys, &moved, before.as_deref());
@@ -418,6 +435,64 @@ impl DbUi {
         if !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             super::cells::rename_option(ws, db, gprop, &old, &new, actions);
         }
+    }
+
+    /// A field to find cards by title or label, and the switch to the archived ones.
+    #[allow(clippy::too_many_arguments)]
+    fn search_bar(
+        &mut self,
+        ui: &mut Ui,
+        ws: &Workspace,
+        db: &str,
+        key: &(String, String),
+        groups: &mut [database::Group],
+        gprop: &Property,
+        schema: &database::Schema,
+        pal: &Palette,
+        lang: Lang,
+    ) {
+        let rows = &ws.dbs[db].rows;
+        let put_away = groups.iter().flat_map(|g| &g.rows).filter(|r| rows[*r].meta.archived).count();
+        let mut showing = self.show_archived.as_ref() == Some(key) && put_away > 0;
+        let mut text = self.board_search.get(key).cloned().unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .hint_text(RichText::new(tr(lang, "board_search")).color(pal.text_faint))
+                    .margin(egui::Margin::symmetric(10, 5))
+                    .desired_width(220.0),
+            );
+            if !text.is_empty() && ui.link(tr(lang, "clear")).clicked() {
+                text.clear();
+            }
+            if put_away > 0 {
+                let label = if showing {
+                    tr(lang, "board_back").to_string()
+                } else {
+                    format!("{} ({put_away})", tr(lang, "board_archived"))
+                };
+                if ui.link(RichText::new(label).size(12.5)).clicked() {
+                    showing = !showing;
+                }
+            }
+        });
+        self.show_archived = match showing {
+            true => Some(key.clone()),
+            false => self.show_archived.take().filter(|k| k != key),
+        };
+        let needle = text.trim().to_lowercase();
+        let labels = labels_of(schema, gprop);
+        for g in groups {
+            g.rows.retain(|rid| {
+                let row = &rows[rid];
+                let found = needle.is_empty()
+                    || row.meta.title.to_lowercase().contains(&needle)
+                    || labels.is_some_and(|p| row.value(p).display().to_lowercase().contains(&needle));
+                row.meta.archived == showing && found
+            });
+        }
+        self.board_search.insert(key.clone(), text);
+        ui.add_space(8.0);
     }
 
     /// The button after the last column that adds a list (an option of the grouping property).

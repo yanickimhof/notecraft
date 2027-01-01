@@ -172,6 +172,12 @@ impl DbUi {
                     }
                     close = true;
                 }
+                let archived = ws.dbs[db].rows[&rid].meta.archived;
+                let key = if archived { "card_restore" } else { "card_archive" };
+                if ui.add_enabled(!locked, egui::Button::new(tr(lang, key))).clicked() {
+                    set_archived(ws, db, &rid, !archived, actions);
+                    close = true;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let delete = egui::Button::new(RichText::new(tr(lang, "card_trash")).color(pal.danger));
                     if ui.add_enabled(!locked, delete).clicked() {
@@ -308,6 +314,13 @@ impl DbUi {
             date_ui(ui, ws, db, rid, prop, names, pal, lang, actions);
         }
 
+        ui.add_space(14.0);
+        heading(ui, tr(lang, "card_reminder"));
+        self.reminder_ui(ui, ws, db, rid, due, pal, lang, actions);
+        ui.add_space(14.0);
+        heading(ui, tr(lang, "card_repeat"));
+        repeat_ui(ui, ws, db, rid, pal, lang, actions);
+
         let shown = [labels, due, start];
         let depends = depends_prop(&schema, db).map(|p| p.id.clone());
         for p in schema.properties.iter().filter(|p| {
@@ -327,6 +340,81 @@ impl DbUi {
                     ui.set_width(ui.available_width());
                     cell_editor(ui, ws, db, rid, p, 230.0, pal, lang, actions, &mut self.new_option);
                 });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn reminder_ui(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        db: &str,
+        rid: &str,
+        due: Option<&Property>,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        use notecraft_core::reminder::{preset, Preset};
+        let Some(row) = ws.dbs.get(db).and_then(|d| d.rows.get(rid)) else { return };
+        let current = row.meta.reminder.clone();
+        let due_day = due.and_then(|p| row.value(p).display().get(..10).map(str::to_string)).filter(|d| !d.is_empty());
+        let now = jiff::ZonedDateTime::now();
+        let mut picked = None;
+        if !current.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&current).color(pal.text));
+                if ui.link(tr(lang, "reminder_clear")).clicked() {
+                    picked = Some(String::new());
+                }
+            });
+        }
+        // one line until asked for more
+        let id = Id::unique(("reminder-text", rid));
+        let open_id = Id::unique(("reminder-exact", rid));
+        let mut exact: bool = ui.data_mut(|d| d.get_temp(open_id)).unwrap_or(false);
+        let add = RichText::new(tr(lang, "reminder_add").to_string() + "…").size(12.5).color(pal.text_secondary);
+        ui.menu_button(add, |ui| {
+            for (key, p) in [
+                ("in_one_hour", Preset::InOneHour),
+                ("tomorrow_9", Preset::Tomorrow),
+                ("next_monday_9", Preset::NextMonday),
+            ] {
+                if ui.button(tr(lang, key)).clicked() {
+                    picked = Some(preset(p, &now));
+                    ui.close();
+                }
+            }
+            if let Some(day) = &due_day {
+                if ui.button(tr(lang, "reminder_on_due")).clicked() {
+                    picked = Some(format!("{day} 09:00"));
+                    ui.close();
+                }
+            }
+            if ui.button(tr(lang, "reminder_exact")).clicked() {
+                exact = true;
+                ui.close();
+            }
+        });
+        if exact {
+            let mut text: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .hint_text(RichText::new(tr(lang, "reminder_format")).color(pal.text_faint))
+                    .desired_width(f32::INFINITY),
+            );
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !text.trim().is_empty() {
+                picked = Some(text.trim().to_string());
+                text.clear();
+                exact = false;
+            }
+            ui.data_mut(|d| d.insert_temp(id, text));
+        }
+        ui.data_mut(|d| d.insert_temp(open_id, exact));
+        if let Some(when) = picked {
+            if let Err(e) = ws.set_row_reminder(db, rid, &when) {
+                actions.push(DbAction::Error(e.to_string()));
+            }
         }
     }
 
@@ -404,7 +492,7 @@ pub(super) fn is_start(p: &Property) -> bool {
 }
 
 /// The field holding the deadline: one named as such, else the only other date.
-pub(super) fn due_prop(schema: &database::Schema) -> Option<&Property> {
+pub(crate) fn due_prop(schema: &database::Schema) -> Option<&Property> {
     let dates = || schema.properties.iter().filter(|p| p.kind == PropKind::Date && !is_start(p));
     dates().find(|p| DUE.contains(&p.name.as_str())).or_else(|| dates().next())
 }
@@ -484,6 +572,52 @@ fn option_pills(
             let value = super::cells::toggle_option(p, &selected, &name);
             set_row_value(ws, db, rid, p, value, actions);
         }
+    }
+}
+
+/// How often the card comes back once completed.
+fn repeat_ui(
+    ui: &mut Ui,
+    ws: &mut Workspace,
+    db: &str,
+    rid: &str,
+    pal: &Palette,
+    lang: Lang,
+    actions: &mut Vec<DbAction>,
+) {
+    let Some(current) = ws.dbs.get(db).and_then(|d| d.rows.get(rid)).map(|r| r.meta.repeat.clone()) else { return };
+    let choices =
+        [("", "repeat_never"), ("daily", "repeat_daily"), ("weekly", "repeat_weekly"), ("monthly", "repeat_monthly")];
+    let shown = choices.iter().find(|(value, _)| *value == current).map_or("repeat_never", |(_, key)| key);
+    let mut picked = None;
+    let title = RichText::new(format!("{}…", tr(lang, shown))).size(12.5).color(pal.text_secondary);
+    ui.menu_button(title, |ui| {
+        for (value, key) in choices {
+            if ui.selectable_label(current == value, tr(lang, key)).clicked() {
+                picked = Some(value);
+                ui.close();
+            }
+        }
+    });
+    if let Some(value) = picked {
+        if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(rid)) {
+            row.meta.repeat = value.to_string();
+            row.touch();
+        }
+        if let Err(e) = ws.save_row(db, rid) {
+            actions.push(DbAction::Error(e.to_string()));
+        }
+    }
+}
+
+/// Put a card away, or bring it back.
+pub(super) fn set_archived(ws: &mut Workspace, db: &str, rid: &str, archived: bool, actions: &mut Vec<DbAction>) {
+    if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(rid)) {
+        row.meta.archived = archived;
+        row.touch();
+    }
+    if let Err(e) = ws.save_row(db, rid) {
+        actions.push(DbAction::Error(e.to_string()));
     }
 }
 

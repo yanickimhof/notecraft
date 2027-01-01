@@ -43,11 +43,33 @@ impl NcApp {
             Some(ws) => ws.reminders().into_iter().filter(|(_, _, when)| reminder::is_due(when, &now)).collect(),
             None => return,
         };
+        self.ring_cards(&now);
         for (id, title, _) in due {
             // clear first, so a failure to save cannot make it ring every 15 seconds
             if let Some(ws) = self.ws.as_mut() {
                 let _ = ws.set_reminder(&id, "");
             }
+            let name = if title.is_empty() { self.t("untitled").to_string() } else { title };
+            notify_os("NøteCraft", &name);
+            self.notify(format!("⏰ {name}"));
+        }
+    }
+
+    /// The reminders of cards; a repeating one moves on to its next time.
+    fn ring_cards(&mut self, now: &str) {
+        let Some(ws) = self.ws.as_mut() else { return };
+        let today = jiff::ZonedDateTime::now().date();
+        let mut rung = Vec::new();
+        for (db, row, title, when) in ws.row_reminders() {
+            if !reminder::is_due(&when, now) {
+                continue;
+            }
+            let repeat = ws.dbs[&db].rows[&row].meta.repeat.clone();
+            let next = crate::tasks::next_reminder(&when, &repeat, today).unwrap_or_default();
+            let _ = ws.set_row_reminder(&db, &row, &next);
+            rung.push(title);
+        }
+        for title in rung {
             let name = if title.is_empty() { self.t("untitled").to_string() } else { title };
             notify_os("NøteCraft", &name);
             self.notify(format!("⏰ {name}"));
@@ -133,9 +155,15 @@ impl NcApp {
             return;
         }
         let lang = self.prefs.lang;
-        let list = self.ws.as_ref().map(|w| w.reminders()).unwrap_or_default();
+        use notecraft_core::workspace::DocId;
+        let mut list: Vec<(DocId, String, String)> = Vec::new();
+        if let Some(w) = self.ws.as_ref() {
+            list.extend(w.reminders().into_iter().map(|(id, title, when)| (DocId::Page(id), title, when)));
+            list.extend(w.row_reminders().into_iter().map(|(db, row, t, when)| (DocId::Row(db, row), t, when)));
+        }
+        list.sort_by(|a, b| a.2.cmp(&b.2));
         let now = reminder::now_local();
-        let mut open_page: Option<String> = None;
+        let mut open_page: Option<DocId> = None;
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         egui::Window::new(crate::i18n::tr(lang, "reminders"))
             .collapsible(false)
@@ -167,7 +195,7 @@ impl NcApp {
                 }
             });
         if let Some(id) = open_page {
-            self.navigate(crate::app::Target::Doc(notecraft_core::workspace::DocId::Page(id)));
+            self.navigate(crate::app::Target::Doc(id));
             close = true;
         }
         if close {
