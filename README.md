@@ -1,56 +1,54 @@
-<p align="center"><img src="assets/icon-1024.png" width="110" alt="NøteCraft icon"></p>
+<p align="center"><img src="assets/icon-1024.png" width="96" alt="NøteCraft icon"></p>
 
-# NøteCraft
+<h1 align="center">NøteCraft</h1>
 
-**Notes, tables and ideas in one fast Mac app. Your files stay in your folder.**
+<p align="center"><b>Your notes stay yours.</b><br>Pages, databases and meeting notes in one fast Mac app.</p>
 
-No account. No tracking. No subscription. Works offline.
+<p align="center"><a href="../../releases/latest"><img src="docs/brand/download.png" width="230" alt="Download for Mac"></a></p>
 
-<p align="center"><a href="../../releases/latest"><b>Download for Mac</b></a> · Apple silicon, macOS 11 or later</p>
+<p align="center">Apple silicon, macOS 11 or later · No account · No tracking · Works offline · Free for personal use</p>
 
-![A page in NøteCraft](docs/screenshots/page.png)
+![A tour of NøteCraft](docs/brand/tour.gif)
 
-## At a glance
+## Your files, not our database
 
-![NøteCraft at a glance](docs/brand/features.png)
+Every page is a plain Markdown file in a folder you choose. Open it with any editor, back it up as you like, sync it with iCloud Drive, Dropbox or kDrive. Nothing is locked in.
 
-## Why NøteCraft
+![Writing a page](docs/brand/files.png)
 
-| | |
-|---|---|
-| **Yours** | Every page is a plain Markdown file in a folder you choose. Sync it with iCloud Drive, Dropbox or kDrive if you like. Nothing is locked in. |
-| **Private** | No account, no telemetry. Pages, whole page trees and their attachments can be encrypted with your passphrase. |
-| **Fast** | Native app written in Rust. Thousands of pages open in under a second. |
-| **Meetings** | Record a call or a room, with a transcript, a bubble per speaker and notes written from your own template. Recording, transcription and voices run on your Mac, and the notes too with a local model. |
-| **Sovereign, by choice** | Everything can stay on your Mac: your files, local AI with Ollama, meetings. Cloud AI (your own Claude, ChatGPT or Grok key) and the MCP server for assistants are options you turn on yourself. Nothing leaves your Mac until you do, and you can switch them off again. Every AI change can be undone. |
+## From a list to a plan
 
-## See it in action
+Turn any collection into a database and look at it as a table, board, list, calendar or gallery.
 
-| Databases | Meeting notes |
-|---|---|
-| ![Board view](docs/screenshots/board.png) | ![Meeting notes](docs/screenshots/meeting.png) |
-| **AI assistant** | **Dark mode** |
-| ![AI assistant](docs/screenshots/ai.png) | ![Dark mode](docs/screenshots/page-dark.png) |
+![A board](docs/brand/tables.png)
 
-More: [table](docs/screenshots/table.png), [calendar](docs/screenshots/calendar.png), [tabs](docs/screenshots/tabs.png), [demo](docs/screenshots/demo.png), [reminders](docs/screenshots/reminder.png).
+## Leave the meeting with the notes done
 
-## Install
+Record a call or a room and get a transcript, who said what, and notes written from your own template. Recording and transcription run on your Mac, and the notes too with a local model.
+
+![Meeting notes](docs/brand/meetings.png)
+
+## Private by design, AI by choice
+
+Use a local model with Ollama and nothing leaves your Mac. Cloud AI with your own key and the MCP server for assistants stay off until you turn them on. Every AI change can be undone, and pages and their attachments can be encrypted with your passphrase.
+
+![The AI assistant](docs/brand/private.png)
+
+**Also inside:** tabs, dark mode, reminders, backlinks, web publishing, import from other apps, English and French.
+
+## Install in one minute
 
 1. Download the DMG from the [latest release](../../releases/latest).
 2. Drag **NøteCraft** into **Applications**.
-3. First launch: macOS blocks the app once, because it is not yet signed with an Apple developer certificate. Right-click it and choose **Open**, or go to **System Settings, Privacy & Security** and click **Open Anyway**.
+3. The first time, macOS blocks the app because it is not yet signed with an Apple developer certificate. Right-click it and choose **Open**, or go to **System Settings, Privacy & Security** and click **Open Anyway**.
 
 A short assistant then helps you pick your language and folder. Nothing is downloaded without your click.
 
-Windows: a port builds and passes its tests in CI, with no installer yet.
+Windows: a trial package is attached to the [latest release](../../releases/latest). It has no installer and has not been tried on a physical PC yet.
 
 ## Learn more
 
-- [User guide](docs/user-guide.md)
-- [Technical guide](docs/technical.md), [architecture](docs/architecture.md), [MCP server](docs/mcp.md)
-- [Testing meetings with simulations](docs/meeting-simulation.md)
-- [Security](SECURITY.md)
-- [Changelog](CHANGELOG.md)
+[User guide](docs/user-guide.md) · [Technical guide](docs/technical.md) · [Architecture](docs/architecture.md) · [MCP server](docs/mcp.md) · [Meeting simulation](docs/meeting-simulation.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## License
 
