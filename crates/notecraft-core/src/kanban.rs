@@ -324,6 +324,7 @@ pub fn move_card(ws: &mut Workspace, from: &str, row: &str, to: &str) -> crate::
         r.meta.progress = card.meta.progress;
         r.meta.repeat = card.meta.repeat.clone();
         r.meta.repeat_day = card.meta.repeat_day;
+        r.meta.duration = card.meta.duration;
         r.meta.remind_day = card.meta.remind_day;
         r.touch();
     }

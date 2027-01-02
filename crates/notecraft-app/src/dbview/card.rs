@@ -5,7 +5,7 @@ use super::*;
 use crate::icons::Icon;
 use eframe::egui::StrokeKind;
 use notecraft_core::blocks::{Block, BlockKind};
-use notecraft_core::card_time::{Repeat, Unit};
+use notecraft_core::card_time::{DAY_MINUTES, HALF_DAY_MINUTES, Repeat, Unit, format_duration, parse_duration};
 
 /// The card currently open, with the texts being typed.
 pub(super) struct OpenCard {
@@ -147,7 +147,7 @@ impl DbUi {
         let mut close = false;
         let mut go_to = None;
         // Escape closes the menu of a chip first, the card only after
-        let menu_open = ["card-labels", "card_due", "card_start", "card-bell", "card-repeat"]
+        let menu_open = ["card-labels", "card_due", "card_start", "card-bell", "card-repeat", "card-duration"]
             .iter()
             .any(|key| ctx.data(|d| d.get_temp::<bool>(Id::unique((*key, rid.as_str())))).unwrap_or(false));
         let modal = egui::Modal::new(Id::unique("card-dialog")).show(ctx, |ui| {
@@ -408,6 +408,13 @@ impl DbUi {
             let r = chip(ui, pal, Icon::Repeat, &shown, None, pal.text, tr(lang, "card_repeat"));
             crate::widgets::sticky_popup(&r, Id::unique(("card-repeat", rid)), 220.0, |ui| {
                 repeat_ui(ui, ws, db, rid, pal, lang, actions);
+            });
+
+            let minutes = ws.dbs[db].rows[rid].meta.duration;
+            let shown = if minutes == 0 { String::new() } else { format_duration(minutes) };
+            let r = chip(ui, pal, Icon::Clock, &shown, None, pal.text, tr(lang, "card_duration"));
+            crate::widgets::sticky_popup(&r, Id::unique(("card-duration", rid)), 180.0, |ui| {
+                duration_ui(ui, ws, db, rid, pal, lang, actions);
             });
 
             let r = chip(ui, pal, Icon::Link, "", None, pal.text, tr(lang, "card_link"));
@@ -930,6 +937,52 @@ fn repeat_ui(
     }
 }
 
+/// How long the card is expected to take: the usual lengths, or one typed.
+#[allow(clippy::too_many_arguments)]
+fn duration_ui(
+    ui: &mut Ui,
+    ws: &mut Workspace,
+    db: &str,
+    rid: &str,
+    pal: &Palette,
+    lang: Lang,
+    actions: &mut Vec<DbAction>,
+) {
+    let Some(current) = ws.dbs.get(db).and_then(|d| d.rows.get(rid)).map(|r| r.meta.duration) else { return };
+    let mut picked: Option<u32> = None;
+    if ui.selectable_label(current == 0, tr(lang, "duration_none")).clicked() {
+        picked = Some(0);
+    }
+    for minutes in [15, 30, 60, 120, HALF_DAY_MINUTES, DAY_MINUTES] {
+        let text = match minutes {
+            HALF_DAY_MINUTES => tr(lang, "duration_half_day").to_string(),
+            DAY_MINUTES => tr(lang, "duration_day").to_string(),
+            m => format_duration(m),
+        };
+        if ui.selectable_label(current == minutes, text).clicked() {
+            picked = Some(minutes);
+        }
+    }
+    let memory = Id::unique(("duration-typed", rid));
+    let mut text = ui.data(|d| d.get_temp::<String>(memory)).unwrap_or_default();
+    let hint = RichText::new(tr(lang, "duration_other")).color(pal.text_faint);
+    let field = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(140.0));
+    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        // a bare number is minutes here, where nothing else could be meant
+        let typed = text.trim();
+        let read = parse_duration(typed).or_else(|| parse_duration(&format!("{typed}m")));
+        if read.is_some() {
+            picked = read;
+            text.clear();
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(memory, text));
+    if let Some(minutes) = picked {
+        save(ws, db, rid, actions, |row| row.meta.duration = minutes);
+        ui.close();
+    }
+}
+
 /// Put a card away, or bring it back.
 pub(super) fn set_archived(ws: &mut Workspace, db: &str, rid: &str, archived: bool, actions: &mut Vec<DbAction>) {
     if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(rid)) {
@@ -1012,6 +1065,7 @@ fn save_as_template(ws: &mut Workspace, db: &str, rid: &str) -> notecraft_core::
         t.meta.properties = row.meta.properties.clone();
         t.meta.properties.retain(|name, _| !passing.contains(name));
         t.meta.icon = row.meta.icon.clone();
+        t.meta.duration = row.meta.duration;
         t.blocks = row.blocks.clone();
         for b in &mut t.blocks {
             if let BlockKind::Todo { checked } = &mut b.kind {

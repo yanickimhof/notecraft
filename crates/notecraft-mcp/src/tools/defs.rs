@@ -25,6 +25,7 @@ pub fn definitions(policy: &Policy) -> Vec<Value> {
     let card = |mut fields: Value| {
         fields["reminder"] = json!({"type": "string", "description": "YYYY-MM-DD HH:MM, local time; empty removes it"});
         fields["repeat"] = json!({"type": "string", "description": "When completed, the same card goes back to the first list, dated for the next time. daily, weekdays (Monday to Friday), weekly, monthly, or every N days, weeks or months as 3d, 2w, 6m; prefix after: (after:2w) to count from the day of completion; empty removes it"});
+        fields["duration"] = json!({"type": "string", "description": "Expected time: 15m, 30m, 2h, 1h30, 1d (8 hours); empty removes it"});
         fields["progress"] = json!({"type": "integer", "minimum": 0, "maximum": 100, "description": "Percent done, for a card without a checklist"});
         fields["archived"] = json!({"type": "boolean", "description": "Off the board but kept"});
         fields

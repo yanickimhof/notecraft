@@ -3,6 +3,7 @@
 use super::card::{DUE, LABELS, add_label, day_label, new_field, with_time};
 use super::*;
 use crate::capture::{Typed, fold};
+use notecraft_core::card_time::format_duration;
 
 const LEVEL_COLORS: [&str; 3] = ["red", "orange", "blue"];
 use notecraft_core::kanban::level_named;
@@ -97,6 +98,16 @@ pub(super) fn apply(
     if typed.priority.is_some() {
         set_priority(ws, db, rid, typed.priority, lang, actions);
     }
+    if let Some(minutes) = typed.duration
+        && !ws.is_locked(&DocId::Row(db.to_string(), rid.to_string()))
+        && let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(rid))
+    {
+        row.meta.duration = minutes;
+        row.touch();
+        if let Err(e) = ws.save_row(db, rid) {
+            actions.push(DbAction::Error(e.to_string()));
+        }
+    }
 }
 
 /// What was understood beside the title, said back before the card is made.
@@ -112,6 +123,7 @@ pub(super) fn understood(typed: &Typed, today: jiff::civil::Date, pal: &Palette,
         }
         parts.push(text);
     }
+    parts.extend(typed.duration.map(format_duration));
     parts.extend(typed.labels.iter().map(|l| format!("#{l}")));
     if let Some(level) = typed.priority {
         parts.push(format!("{} {}", tr(lang, "card_priority"), level_name(level, lang).to_lowercase()));

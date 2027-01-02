@@ -514,6 +514,14 @@ pub struct RowMeta {
     /// Percent done, set by hand on a card that has no checklist.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub progress: u8,
+    /// How long it is expected to take, in minutes; 0 when not said.
+    #[serde(default, skip_serializing_if = "is_zero_minutes")]
+    pub duration: u32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // the shape serde asks for
+fn is_zero_minutes(n: &u32) -> bool {
+    *n == 0
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // the shape serde asks for

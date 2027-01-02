@@ -881,7 +881,7 @@ fn shift_click_picks_the_cards_in_between_and_clear_lets_them_go() {
 }
 
 #[test]
-fn a_repeat_is_set_in_the_card_window() {
+fn a_repeat_and_a_duration_are_set_in_the_card_window() {
     let (mut h, db, _d) = board_harness(&["First card"]);
     h.get_by_label("First card").click();
     h.run();
@@ -899,4 +899,32 @@ fn a_repeat_is_set_in_the_card_window() {
     h.get_by_label("Weekdays").click();
     h.run();
     assert_eq!(card(&h, &db, "First card").meta.repeat, "after:weekdays");
+    h.get_by_label("Duration").click();
+    h.run();
+    h.get_by_label("Half day").click();
+    h.run();
+    assert_eq!(card(&h, &db, "First card").meta.duration, 240);
+    assert!(h.query_all_by_label("4 h").next().is_some(), "said on the chip and on the card");
+}
+
+#[test]
+fn today_and_the_week_add_up_the_expected_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let mut actions = Vec::new();
+    for line in ["Write ~1h30", "Call ~30m"] {
+        super::today::add_task(&mut ws, line, "", Lang::En, &mut actions);
+    }
+    let pal = Palette::light();
+    let mut h = Harness::builder().allow_missing_glyphs().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut State| {
+            dbui.today_page(ui, ws, &pal, Lang::En, actions);
+        },
+        (DbUi::default(), ws, actions),
+    );
+    h.run();
+    assert!(h.query_by_label("2 h").is_some(), "the sum of the day");
+    h.get_by_label("Week").click();
+    h.run();
+    assert!(h.query_by_label("2 h").is_some());
 }

@@ -4,6 +4,7 @@ use super::board::{card_fill, column_fill, meta, thin_bar};
 use super::card::{corner_mark, day_text, due_prop, in_board_order, time_in, with_time};
 use super::quick::{level_of, titled};
 use super::*;
+use notecraft_core::card_time::format_duration;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HubTab {
@@ -35,6 +36,7 @@ struct Entry {
     due: Option<jiff::civil::Date>,
     time: Option<String>,
     level: Option<u8>,
+    minutes: u32,
 }
 
 /// Every open card of every board, with its due date.
@@ -62,6 +64,7 @@ fn entries(ws: &Workspace) -> Vec<Entry> {
                 due: date,
                 time,
                 level: level_of(&d.schema, row),
+                minutes: row.meta.duration,
             });
         }
     }
@@ -187,7 +190,14 @@ impl DbUi {
                                     if now { pal.accent } else { pal.text_secondary },
                                 ),
                             };
-                            ui.label(RichText::new(name).size(12.0).strong().color(colour));
+                            let total: u32 = found.iter().filter(|e| holds(column, e)).map(|e| e.minutes).sum();
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(name).size(12.0).strong().color(colour));
+                                // what a day holds; the cards without a date are no day's work
+                                if total > 0 && matches!(column, Column::Day(_)) {
+                                    ui.label(small(&format_duration(total), pal));
+                                }
+                            });
                             for e in found.iter().filter(|e| holds(column, e)) {
                                 let id = Id::unique(("planned", &e.db, &e.row));
                                 let title = if e.title.is_empty() { tr(lang, "untitled") } else { &e.title };
@@ -214,6 +224,9 @@ impl DbUi {
                                                 let past = e.due.is_some_and(|d| d < today);
                                                 let colour = if past { pal.danger } else { pal.text_secondary };
                                                 meta(ui, crate::icons::Icon::Clock, t, colour, t, pal);
+                                            }
+                                            if e.minutes > 0 {
+                                                ui.label(small(&format_duration(e.minutes), pal));
                                             }
                                             ui.add(egui::Label::new(small(&e.board, pal)).truncate());
                                         });

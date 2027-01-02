@@ -1073,6 +1073,7 @@ impl Workspace {
         if let Some(t) = template.and_then(|t| d.templates.get(t)) {
             row.meta.properties = t.meta.properties.clone();
             row.meta.icon = t.meta.icon.clone();
+            row.meta.duration = t.meta.duration;
             row.blocks = t.blocks.iter().map(|b| Block { id: blocks::next_block_id(), ..b.clone() }).collect();
             if title.is_empty() {
                 row.meta.title = String::new();
@@ -1101,6 +1102,7 @@ impl Workspace {
         r.meta.icon = src.meta.icon.clone();
         r.meta.cover = src.meta.cover.clone();
         r.meta.progress = src.meta.progress;
+        r.meta.duration = src.meta.duration;
         r.blocks = src.blocks.clone();
         let id = r.meta.id.clone();
         d.rows.insert(id.clone(), r);
