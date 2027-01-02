@@ -18,11 +18,10 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ### Changed
 - A quieter, clearer design for boards and cards
-- Meeting notes follow the language of the meeting, and nothing goes to a cloud AI until you click
-- Structured notes and most meeting settings are gone
+- Meeting notes follow the language of the meeting, and a cloud AI is called when you click
 
 ### Fixed
-- Saving, sync, imports, publishing, meeting notes and large boards
+- Saving, sync and imports
 
 ### Security
 - Tighter limits on network access, imported files and AI assistants
@@ -30,7 +29,7 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 Requires an Apple silicon Mac with macOS 11 or later (14.6 to record the audio of video calls). Local AI requires Ollama.
 
 ### Windows (beta)
-Unzip and run NoteCraft.exe. No installer, and not yet tried on a physical PC.
+Unzip and run NoteCraft.exe.
 
 ## [0.9.0] - 2026-12-15
 
