@@ -341,14 +341,7 @@ impl NcApp {
         if prefs.last_workspace.as_ref().is_some_and(|p| is_too_broad(p)) {
             prefs.last_workspace = None;
         }
-        let tray_labels = [
-            tr(prefs.lang, "tray_open"),
-            tr(prefs.lang, "tray_new_page"),
-            tr(prefs.lang, "tray_quick_note"),
-            tr(prefs.lang, "tray_search"),
-            tr(prefs.lang, "tray_quit"),
-        ];
-        let tray = if args.screenshot.is_some() { None } else { crate::tray::Tray::new(&cc.egui_ctx, tray_labels) };
+        let tray = if args.screenshot.is_some() { None } else { crate::tray::Tray::new(&cc.egui_ctx, prefs.lang) };
         let mut app = NcApp {
             expanded: prefs.expanded.iter().cloned().collect(),
             fav_nav_doc: None,
@@ -1073,6 +1066,15 @@ impl NcApp {
         match action {
             TrayAction::NewPage => self.new_page(None),
             TrayAction::Search => self.finder = Some(Finder::new(FinderMode::Jump)),
+            TrayAction::Settings => {
+                self.close_windows();
+                self.settings_open = true;
+            }
+            TrayAction::ImportFile => self.import_file(),
+            TrayAction::ImportFolder => self.import_folder(),
+            TrayAction::ExportAll => self.export_workspace(),
+            TrayAction::Sidebar => self.prefs.sidebar_open = !self.prefs.sidebar_open,
+            TrayAction::Graph => self.graph_open = true,
             TrayAction::Open | TrayAction::QuickNote | TrayAction::Quit => {}
         }
     }
