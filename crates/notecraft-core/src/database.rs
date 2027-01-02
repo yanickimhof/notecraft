@@ -502,7 +502,7 @@ pub struct RowMeta {
     /// Local date and time to be reminded about this row, `YYYY-MM-DD HH:MM`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reminder: String,
-    /// `daily`, `weekly` or `monthly`: a new copy is made when this one is completed.
+    /// When the card comes back once completed, as read by [`crate::card_time::Repeat`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub repeat: String,
     /// The day of the month a monthly date aims at, kept across shorter months; 0 when not needed.

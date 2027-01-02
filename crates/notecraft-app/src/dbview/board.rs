@@ -378,8 +378,9 @@ impl DbUi {
                                                             meta(ui, Icon::Link, &n, faint, &label, pal);
                                                         }
                                                         if repeats {
-                                                            let label = tr(lang, "card_repeat");
-                                                            meta(ui, Icon::Repeat, "", faint, label, pal);
+                                                            let label =
+                                                                super::card::repeat_label(lang, &row.meta.repeat);
+                                                            meta(ui, Icon::Repeat, "", faint, &label, pal);
                                                         }
                                                         if reminds {
                                                             meta(ui, Icon::Bell, "", faint, &row.meta.reminder, pal);

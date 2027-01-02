@@ -5,6 +5,7 @@ use super::*;
 use crate::icons::Icon;
 use eframe::egui::StrokeKind;
 use notecraft_core::blocks::{Block, BlockKind};
+use notecraft_core::card_time::{Repeat, Unit};
 
 /// The card currently open, with the texts being typed.
 pub(super) struct OpenCard {
@@ -146,7 +147,7 @@ impl DbUi {
         let mut close = false;
         let mut go_to = None;
         // Escape closes the menu of a chip first, the card only after
-        let menu_open = ["card-labels", "card_due", "card_start", "card-bell"]
+        let menu_open = ["card-labels", "card_due", "card_start", "card-bell", "card-repeat"]
             .iter()
             .any(|key| ctx.data(|d| d.get_temp::<bool>(Id::unique((*key, rid.as_str())))).unwrap_or(false));
         let modal = egui::Modal::new(Id::unique("card-dialog")).show(ctx, |ui| {
@@ -403,14 +404,11 @@ impl DbUi {
             });
 
             let repeat = ws.dbs[db].rows[rid].meta.repeat.clone();
-            let shown = match repeat.as_str() {
-                "daily" => tr(lang, "repeat_daily"),
-                "weekly" => tr(lang, "repeat_weekly"),
-                "monthly" => tr(lang, "repeat_monthly"),
-                _ => "",
-            };
-            let r = chip(ui, pal, Icon::Repeat, shown, None, pal.text, tr(lang, "card_repeat"));
-            egui::Popup::menu(&r).show(|ui| repeat_ui(ui, ws, db, rid, lang, actions));
+            let shown = repeat_label(lang, &repeat);
+            let r = chip(ui, pal, Icon::Repeat, &shown, None, pal.text, tr(lang, "card_repeat"));
+            crate::widgets::sticky_popup(&r, Id::unique(("card-repeat", rid)), 220.0, |ui| {
+                repeat_ui(ui, ws, db, rid, pal, lang, actions);
+            });
 
             let r = chip(ui, pal, Icon::Link, "", None, pal.text, tr(lang, "card_link"));
             egui::Popup::menu(&r).show(|ui| link_menu(ui, ws, db, rid, lang, actions));
@@ -845,16 +843,90 @@ fn progress_ui(
     }
 }
 
+/// A repeat said in words; empty when the card does not repeat.
+pub(super) fn repeat_label(lang: Lang, stored: &str) -> String {
+    let Some(rule) = Repeat::parse(stored) else { return String::new() };
+    let every = |one: &str, many: &str| {
+        if rule.every == 1 { tr(lang, one).to_string() } else { tr(lang, many).replace("{n}", &rule.every.to_string()) }
+    };
+    let text = match rule.unit {
+        Unit::Day => every("repeat_daily", "repeat_every_days"),
+        Unit::Weekday => tr(lang, "repeat_weekdays").to_string(),
+        Unit::Week => every("repeat_weekly", "repeat_every_weeks"),
+        Unit::Month => every("repeat_monthly", "repeat_every_months"),
+    };
+    if rule.after { format!("{text} · {}", tr(lang, "repeat_after").to_lowercase()) } else { text }
+}
+
 /// How often the card comes back once completed.
-fn repeat_ui(ui: &mut Ui, ws: &mut Workspace, db: &str, rid: &str, lang: Lang, actions: &mut Vec<DbAction>) {
+#[allow(clippy::too_many_arguments)]
+fn repeat_ui(
+    ui: &mut Ui,
+    ws: &mut Workspace,
+    db: &str,
+    rid: &str,
+    pal: &Palette,
+    lang: Lang,
+    actions: &mut Vec<DbAction>,
+) {
     let Some(current) = ws.dbs.get(db).and_then(|d| d.rows.get(rid)).map(|r| r.meta.repeat.clone()) else { return };
-    for (value, key) in
-        [("", "repeat_never"), ("daily", "repeat_daily"), ("weekly", "repeat_weekly"), ("monthly", "repeat_monthly")]
-    {
-        if ui.selectable_label(current == value, tr(lang, key)).clicked() {
-            save(ws, db, rid, actions, |row| row.meta.repeat = value.to_string());
-            ui.close();
+    let rule = Repeat::parse(&current);
+    let after = rule.is_some_and(|r| r.after);
+    let mut picked: Option<String> = None;
+    let mut done = false;
+    if ui.selectable_label(current.is_empty(), tr(lang, "repeat_never")).clicked() {
+        picked = Some(String::new());
+        done = true;
+    }
+    for (unit, key) in [
+        (Unit::Day, "repeat_daily"),
+        (Unit::Weekday, "repeat_weekdays"),
+        (Unit::Week, "repeat_weekly"),
+        (Unit::Month, "repeat_monthly"),
+    ] {
+        let on = rule.is_some_and(|r| r.unit == unit && r.every == 1);
+        if ui.selectable_label(on, tr(lang, key)).clicked() {
+            picked = Some(Repeat { every: 1, unit, after }.stored());
+            done = true;
         }
+    }
+    ui.separator();
+    let memory = Id::unique(("repeat-every", rid));
+    let own = rule.filter(|r| r.every > 1).map(|r| r.every);
+    let mut every = own.or_else(|| ui.data(|d| d.get_temp::<u16>(memory))).unwrap_or(2);
+    ui.horizontal(|ui| {
+        let label = ui.label(small(tr(lang, "repeat_every"), pal)).id;
+        let number = egui::DragValue::new(&mut every).range(2..=999).speed(0.1);
+        let changed = ui.add(number).labelled_by(label).changed();
+        ui.data_mut(|d| d.insert_temp(memory, every));
+        if changed && let Some(r) = rule.filter(|r| r.every > 1) {
+            picked = Some(Repeat { every, ..r }.stored());
+        }
+    });
+    ui.horizontal(|ui| {
+        for (unit, key) in [(Unit::Day, "repeat_days"), (Unit::Week, "repeat_weeks"), (Unit::Month, "repeat_months")] {
+            let on = rule.is_some_and(|r| r.unit == unit && r.every > 1);
+            if ui.selectable_label(on, tr(lang, key)).clicked() {
+                picked = Some(Repeat { every, unit, after }.stored());
+                done = true;
+            }
+        }
+    });
+    if let Some(rule) = rule {
+        ui.separator();
+        let mut counted = rule.after;
+        if ui.checkbox(&mut counted, tr(lang, "repeat_after")).changed() {
+            picked = Some(Repeat { after: counted, ..rule }.stored());
+        }
+    }
+    if let Some(value) = picked {
+        save(ws, db, rid, actions, |row| {
+            row.meta.repeat = value;
+            row.meta.repeat_day = 0;
+        });
+    }
+    if done {
+        ui.close();
     }
 }
 

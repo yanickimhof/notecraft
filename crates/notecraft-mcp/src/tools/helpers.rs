@@ -689,8 +689,14 @@ pub(super) fn card_args(args: &Value) -> Result<CardArgs, ToolError> {
     };
     let repeat = match args.get("repeat") {
         None => None,
-        Some(Value::String(s)) if matches!(s.as_str(), "" | "daily" | "weekly" | "monthly") => Some(s.clone()),
-        Some(v) => return fail(format!("repeat: {v} is not daily, weekly, monthly or empty")),
+        Some(Value::String(s)) if s.is_empty() => Some(String::new()),
+        Some(v) => {
+            Some(v.as_str().and_then(card_time::Repeat::parse).map(card_time::Repeat::stored).ok_or_else(|| {
+                ToolError::Failed(format!(
+                    "repeat: {v} is not daily, weekdays, weekly, monthly, 3d, 2w, 6m (with or without after:) or empty"
+                ))
+            })?)
+        }
     };
     let progress = match args.get("progress") {
         None => None,

@@ -879,3 +879,24 @@ fn shift_click_picks_the_cards_in_between_and_clear_lets_them_go() {
     h.run();
     assert!(h.query_by_label("3 selected").is_none());
 }
+
+#[test]
+fn a_repeat_is_set_in_the_card_window() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    h.get_by_label("First card").click();
+    h.run();
+    h.get_by_label("Repeat").click();
+    h.run();
+    h.get_by_label("weeks").click();
+    h.run();
+    assert_eq!(card(&h, &db, "First card").meta.repeat, "2w");
+    // the chip keeps its name whatever it shows
+    h.get_by_label("Repeat").click();
+    h.run();
+    h.get_by_label("After completion").click();
+    h.run();
+    assert_eq!(card(&h, &db, "First card").meta.repeat, "after:2w");
+    h.get_by_label("Weekdays").click();
+    h.run();
+    assert_eq!(card(&h, &db, "First card").meta.repeat, "after:weekdays");
+}
