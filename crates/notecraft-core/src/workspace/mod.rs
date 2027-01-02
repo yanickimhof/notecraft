@@ -89,6 +89,11 @@ pub struct SearchResult {
     pub path: String,
 }
 
+/// Longest path of a page file: macOS stops at 1024 bytes.
+const MAX_PATH: usize = 1000;
+/// Room for the extension, a number and the temporary name of an atomic write.
+const PATH_SPARE: usize = 40;
+
 pub struct Workspace {
     pub root: PathBuf,
     pub pages: BTreeMap<String, Page>,
@@ -650,8 +655,11 @@ impl Workspace {
     /// Where the file of a page goes: named after its title, with a number only
     /// when another file or folder already has that name.
     fn page_path(&self, p: &Page) -> PathBuf {
-        let dir = self.page_dir(p);
+        let mut dir = self.page_dir(p);
         let stem = layout::file_stem(&p.meta.title);
+        if dir.as_os_str().len() + stem.len() + PATH_SPARE > MAX_PATH {
+            dir = self.root.join(PAGES_DIR);
+        }
         let current = p.path.as_deref();
         // keep a name that still fits, so that saving never renames for nothing
         if let Some(c) = current.filter(|c| c.parent() == Some(dir.as_path())) {
@@ -707,7 +715,10 @@ impl Workspace {
         }
         fs::rename(old, new)?;
         let (from, to) = (old.with_extension(""), new.with_extension(""));
-        if from != to && from.is_dir() {
+        // folders that would end up too deep stay where they are: the header says who their parent is
+        let grown = to.as_os_str().len().saturating_sub(from.as_os_str().len());
+        let fits = grown == 0 || md_tree(&from).iter().all(|f| f.as_os_str().len() + grown + PATH_SPARE <= MAX_PATH);
+        if from != to && from.is_dir() && fits {
             if let Err(e) = fs::rename(&from, &to) {
                 fs::rename(new, old)?;
                 return Err(e.into());
@@ -854,13 +865,11 @@ impl Workspace {
         } else {
             self.note_written(&target.join("schema.json"));
         }
-        self.reindex_doc(&DocId::Database(id.into()));
         // row titles in the index include nothing of the schema, but
         // property names may have changed the indexed text
-        let rows: Vec<String> = self.dbs[id].rows.keys().cloned().collect();
-        for r in rows {
-            self.reindex_doc(&DocId::Row(id.into(), r));
-        }
+        let mut docs = vec![self.index_doc(&DocId::Database(id.into()))];
+        docs.extend(self.dbs[id].rows.keys().map(|r| self.index_doc(&DocId::Row(id.into(), r.clone()))));
+        let _ = self.index.upsert_all(&docs);
         crate::formula::recompute(&mut self.dbs);
         Ok(())
     }

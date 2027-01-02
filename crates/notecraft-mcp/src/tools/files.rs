@@ -30,6 +30,13 @@ pub(super) fn add_attachment(ws: &mut Workspace, args: &Value, policy: &Policy, 
 
 pub(super) fn import_markdown(ws: &mut Workspace, args: &Value, policy: &Policy, _scope: &Scope) -> R {
     let path = policy.check_local_path(&PathBuf::from(need(args, "path")?), &ws.root)?;
+    // a whole home folder or disk would bring in what the rules above keep out, folder by folder
+    if policy.files_roots.is_empty() && path.is_dir() && holds_a_home(&path) {
+        return fail(format!(
+            "{}: a whole home folder or disk is not imported; name a folder inside it",
+            path.display()
+        ));
+    }
     let parent = match str_arg(args, "parent") {
         Some(p) => Some(find_page_id(ws, p)?),
         None => None,
@@ -40,6 +47,14 @@ pub(super) fn import_markdown(ws: &mut Workspace, args: &Value, policy: &Policy,
         notecraft_core::import_any::summary(source, &r),
         if r.skipped.is_empty() { String::new() } else { format!("; skipped: {}", r.skipped.join("; ")) }
     ))
+}
+
+fn holds_a_home(path: &std::path::Path) -> bool {
+    let home = std::env::home_dir().and_then(|h| h.canonicalize().ok());
+    let parts: Vec<_> = path.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+    // `/Volumes/Disk`, `/Volumes/Disk/Users` and a home kept there
+    let on_disk = path.starts_with("/Volumes") && (parts.len() <= 3 || (parts.len() <= 5 && parts[3] == "Users"));
+    on_disk || home.is_some_and(|h| h.starts_with(path))
 }
 
 pub(super) fn export_markdown(ws: &mut Workspace, args: &Value, policy: &Policy, _scope: &Scope) -> R {

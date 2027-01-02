@@ -173,7 +173,7 @@ impl NcApp {
         // the first time, the page goes to the favourites so it is one click away
         let doc = DocId::Page(id);
         if pin || created {
-            let _ = ws.set_favorite(&doc, true);
+            crate::disk::kept(ws.set_favorite(&doc, true));
             self.prefs.quick_note_pinned = true;
         }
         self.notify(format!("{} {title}", tr(lang, "qn_saved")));

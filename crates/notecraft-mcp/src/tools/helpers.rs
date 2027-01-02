@@ -441,6 +441,10 @@ pub(super) fn schema_json(ws: &Workspace, db: &str) -> Value {
 }
 
 pub(super) fn tree_text(ws: &Workspace, parent: Option<&str>, depth: usize, out: &mut String) {
+    // two files naming each other as parent would go round for ever
+    if depth > 64 {
+        return;
+    }
     for item in ws.children(parent) {
         let kind = if matches!(item.doc, DocId::Database(_)) { " [database]" } else { "" };
         let title = if item.title.is_empty() { "Untitled" } else { &item.title };
@@ -516,6 +520,25 @@ pub(super) fn guard_scope(ws: &Workspace, name: &str, args: &Value, scope: &Scop
         }
         "empty_trash" => return Err(ToolError::Denied("empty_trash cannot be limited to a scope".into())),
         _ => {}
+    }
+    let outside = |id: &str| !scope.contains(ws, &DocId::Database(id.to_string()));
+    if let Some(db) = str_arg(args, "relation_database").and_then(|k| find_db(ws, k).ok()) {
+        if outside(&db) {
+            return Err(denied(&ws.title(&DocId::Database(db))));
+        }
+    }
+    // a relation made in the app may point outside: it is not changed, nor rolled up, from here
+    if let Some(d) = str_arg(args, "database").and_then(|k| find_db(ws, k).ok()).and_then(|id| ws.dbs.get(&id)) {
+        let leaves = |name: &str| {
+            d.schema.properties.iter().any(|p| {
+                (p.id == name || p.name.eq_ignore_ascii_case(name)) && p.relation_db.as_deref().is_some_and(outside)
+            })
+        };
+        let written = args.get("properties").and_then(Value::as_object);
+        let rolled = str_arg(args, "rollup_relation").is_some_and(leaves);
+        if rolled || written.is_some_and(|m| m.keys().any(|k| leaves(k))) {
+            return Err(denied("the database this relation points to"));
+        }
     }
     if let Some(db) = str_arg(args, "to_database").and_then(|k| find_db(ws, k).ok()) {
         let doc = DocId::Database(db);

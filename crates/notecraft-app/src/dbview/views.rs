@@ -327,7 +327,7 @@ impl DbUi {
                 r.meta.title = title;
                 r.touch();
             }
-            let _ = ws.save_row(db, rid);
+            crate::disk::kept(ws.save_row(db, rid));
         }
         // quiet at rest: the button shows while the pointer is over this cell
         if ui.rect_contains_pointer(ui.max_rect()) {
@@ -462,6 +462,7 @@ impl DbUi {
                 ui.close();
             }
             if ui.button(RichText::new(tr(lang, "delete_property")).color(pal.danger)).clicked() {
+                super::undo::keep_board(ws, db, "done_removed");
                 if let Err(e) = ws.delete_property(db, &p.id) {
                     actions.push(DbAction::Error(e.to_string()));
                 }

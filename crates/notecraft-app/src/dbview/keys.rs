@@ -215,7 +215,7 @@ pub(super) fn toggle_done(ws: &mut Workspace, db: &str, rid: &str, actions: &mut
 }
 
 /// Due `days` from today, keeping the hour the card had.
-fn due_in(ws: &mut Workspace, db: &str, rid: &str, days: i64, lang: Lang, actions: &mut Vec<DbAction>) {
+pub(super) fn due_in(ws: &mut Workspace, db: &str, rid: &str, days: i64, lang: Lang, actions: &mut Vec<DbAction>) {
     let Some(d) = ws.dbs.get(db) else { return };
     let old = due_prop(&d.schema).and_then(|p| d.rows.get(rid).map(|r| r.value(p).display()));
     let time = old.as_deref().and_then(time_in).map(str::to_string);

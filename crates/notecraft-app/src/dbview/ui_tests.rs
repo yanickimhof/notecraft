@@ -565,11 +565,54 @@ fn board_harness(cards: &[&str]) -> (Harness<'static, State>, String, tempfile::
     let pal = Palette::light();
     let id = db.clone();
     let mut h = Harness::builder().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
-        move |ui, (dbui, ws, actions): &mut State| dbui.board(ui, ws, &id, &view, &pal, Lang::En, actions),
+        move |ui, (dbui, ws, actions): &mut State| {
+            dbui.board(ui, ws, &id, &view, &pal, Lang::En, actions);
+            // `show` draws the note under whatever view it shows
+            dbui.undo_ui(ui.ctx(), ws, &pal, Lang::En, actions);
+        },
         (DbUi::default(), ws, Vec::new()),
     );
     h.run();
     (h, db, dir)
+}
+
+#[test]
+fn a_right_click_on_a_card_completes_it_and_can_be_undone() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    h.get_by_label("First card").click_secondary();
+    h.run();
+    h.get_by_label("Mark complete").click();
+    h.run();
+    assert_eq!(shown(&h, &db, "First card", "Status"), "Done");
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(shown(&h, &db, "First card", "Status"), "");
+}
+
+#[test]
+fn a_removed_list_comes_back_with_its_cards() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    let (_, ws, actions) = h.state_mut();
+    let status = ws.dbs[&db].schema.properties.iter().find(|p| p.name == "Status").unwrap().clone();
+    let row = ws.dbs.get_mut(&db).unwrap().rows.values_mut().next().unwrap();
+    row.set_value(&status, PropValue::Select("Not started".into()));
+    crate::dbview::cells::remove_option(ws, &db, &status, "Not started", actions);
+    h.run();
+    assert_eq!(shown(&h, &db, "First card", "Status"), "");
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(shown(&h, &db, "First card", "Status"), "Not started");
+    let names: Vec<_> = h.state().1.dbs[&db]
+        .schema
+        .properties
+        .iter()
+        .find(|p| p.name == "Status")
+        .unwrap()
+        .options
+        .iter()
+        .map(|o| o.name.clone())
+        .collect();
+    assert_eq!(names, ["Not started", "In progress", "Done"]);
 }
 
 fn card(h: &Harness<'_, State>, db: &str, title: &str) -> database::Row {

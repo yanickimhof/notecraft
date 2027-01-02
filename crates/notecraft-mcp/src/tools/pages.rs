@@ -29,7 +29,7 @@ pub(super) fn list_pages(ws: &mut Workspace, args: &Value, _policy: &Policy, sco
     Ok(page)
 }
 
-pub(super) fn get_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
+pub(super) fn get_page(ws: &mut Workspace, args: &Value, _policy: &Policy, scope: &Scope) -> R {
     let doc = find_doc(ws, need(args, "page")?)?;
     let mut out = format!("# {} {}\n\n", ws.icon(&doc), ws.title(&doc));
     let (created, updated, fav, parent) = match &doc {
@@ -76,7 +76,7 @@ pub(super) fn get_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _scop
             out.push_str(&format!("{}: {}\n", p.name, ws.plain_value(db, r, p)));
         }
     }
-    let links: Vec<String> = ws.backlinks(&doc).iter().map(|d| ws.title(d)).collect();
+    let links: Vec<String> = ws.backlinks(&doc).iter().filter(|d| scope.contains(ws, d)).map(|d| ws.title(d)).collect();
     if !links.is_empty() {
         out.push_str(&format!("Backlinks: {}\n", links.join(", ")));
     }
@@ -348,12 +348,14 @@ pub(super) fn trash_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _sc
     Ok(format!("Moved \"{title}\" to the trash."))
 }
 
-pub(super) fn restore_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
+pub(super) fn restore_page(ws: &mut Workspace, args: &Value, _policy: &Policy, scope: &Scope) -> R {
     let key = need(args, "page")?;
     let doc = ws
         .trash()
         .into_iter()
         .map(|(d, _)| d)
+        // a title is shared by chance: only what this server may see answers to it
+        .filter(|d| scope.contains(ws, d))
         .find(|d| d.id() == key || ws.title(d).eq_ignore_ascii_case(key))
         .ok_or_else(|| ToolError::Failed(format!("not in the trash: {key}")))?;
     ws.restore(&doc)?;

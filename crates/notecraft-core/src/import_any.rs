@@ -725,6 +725,7 @@ fn import_html_tree(ws: &mut Workspace, dir: &Path, parent: Option<&str>) -> Res
 
 /// Import whatever `path` is. Returns what it was taken for and a report of the result.
 pub fn import_any(ws: &mut Workspace, path: &Path, parent: Option<&str>) -> Result<(Source, ImportReport)> {
+    crate::import_export::apart_from_notes(ws, path)?;
     let name = display_name(path);
     if path.is_file() && looks_like_zip(path) && !looks_like_docx(path) {
         let scratch = Scratch::new()?;

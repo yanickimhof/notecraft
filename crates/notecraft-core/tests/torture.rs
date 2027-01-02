@@ -206,3 +206,23 @@ fn two_writers_on_one_folder_never_lose_a_saved_line() {
         assert!(lost.is_empty(), "seed {seed}: {} of {} saved lines lost: {lost:?}", lost.len(), saved.len());
     }
 }
+
+#[test]
+fn very_long_titles_nested_deep_are_still_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, index) = (dir.path().join("notes"), dir.path().join("index/i.db"));
+    let mut w = Workspace::open_at(&root, &index).unwrap();
+    let mut parent: Option<String> = None;
+    for _ in 0..30 {
+        parent = Some(w.create_page(parent.as_deref(), &"é".repeat(90)).unwrap());
+    }
+    // a deep branch taken under another deep page
+    let top = w.create_page(None, &"🎿".repeat(60)).unwrap();
+    let mut other = top.clone();
+    for _ in 0..4 {
+        other = w.create_page(Some(&other), &"ü".repeat(90)).unwrap();
+    }
+    w.move_to(&DocId::Page(top), parent.as_deref(), 0).unwrap();
+    let again = Workspace::open_at(&root, dir.path().join("index/again.db")).unwrap();
+    assert_eq!(state(&w), state(&again));
+}

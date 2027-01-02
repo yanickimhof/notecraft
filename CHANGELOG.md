@@ -5,6 +5,7 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 ## [Unreleased]
 
 ### Added
+- A right click on a card: open, complete, priority, due today or tomorrow, duplicate, archive, trash
 - Boards that work as task boards: cards typed in the column, opened over the board, moved and ordered by hand
 - Card dependencies, reminders, repetition, archive and search
 - Today page with a week planner and the list of boards
@@ -23,12 +24,21 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - MCP: card reminders, repetition, progress and archiving; duplicating a card and moving it to another board; adding, renaming, moving and removing lists
 
 ### Changed
+- Stronger contrast for small and coloured text, a visible ring on what the keyboard is on, and larger targets for the small buttons
+- In a narrow window the tools of a board take their own line; the week planner opens on today
 - Lists are renamed with a click on their title; a card shows its labels as dots of colour
 - One scale of corners and text sizes across the app; board columns share one height
 - Today, Week and My boards keep their place; dates read the same everywhere ("Today 14:00", "Mon 11 Jan")
 - Clearer cards and columns in light and dark; the chips of a card say what they are
 
 ### Fixed
+- Removing a list, a view, a field or a card template can be undone, and ⌘Z works on a board
+- The menu of a view opens with a click or a right click
+- A file name with an accent after a percent sign no longer stops the app
+- A save that fails is now said instead of being lost in silence; a very deeply nested page with a long title is still saved
+- A board with a thousand cards is saved without a pause
+- MCP: a server limited to some pages no longer reaches others through relations, backlinks, the trash or a repeating card
+- Import and export refuse the notes folder itself, and an assistant cannot import a whole home folder
 - A repeating card you complete is no longer copied among the completed ones: it stays a single card, dated for the next time, and a note says when, with Undo
 - A locked board or card is left unchanged by the task views and keys
 - An open card no longer overwrites changes made outside, and what was typed is kept on quitting

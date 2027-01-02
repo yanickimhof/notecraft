@@ -296,7 +296,7 @@ impl NcApp {
             });
             ui.data_mut(|d| d.insert_temp(gallery_id, gallery.is_some()));
             if let (Some(c), Target::Doc(d), Some(ws)) = (new_cover, target, self.ws.as_mut()) {
-                let _ = ws.set_cover(d, &c);
+                crate::disk::kept(ws.set_cover(d, &c));
             }
         }
     }
@@ -322,9 +322,7 @@ impl NcApp {
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("📋  {}", tr(lang, "editing_template"))).size(13.0).color(pal.text),
-                        );
+                        ui.label(RichText::new(tr(lang, "editing_template")).size(13.0).color(pal.text));
                     });
             });
             ui.add_space(8.0);
@@ -401,13 +399,13 @@ impl NcApp {
         });
         if let (Some(i), Some(d)) = (&set_icon, &doc) {
             if let Some(ws) = self.ws.as_mut() {
-                let _ = ws.set_icon(d, i);
+                crate::disk::kept(ws.set_icon(d, i));
             }
         }
         if add_cover {
             if let (Some(d), Some(ws)) = (&doc, self.ws.as_mut()) {
                 let n = (title.chars().count() * 3 + 1) % COVERS.len();
-                let _ = ws.set_cover(d, &format!("gradient:{n}"));
+                crate::disk::kept(ws.set_cover(d, &format!("gradient:{n}")));
             }
         }
         // title

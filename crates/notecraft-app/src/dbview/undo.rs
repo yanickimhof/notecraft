@@ -6,10 +6,32 @@ use notecraft_core::{Block, BlockKind};
 use std::time::{Duration, Instant};
 
 const KEPT: Duration = Duration::from_secs(8);
+/// A removed list, view, field or template is rarely noticed at once.
+const KEPT_BOARD: Duration = Duration::from_secs(20);
+
+thread_local! {
+    static REMOVED: std::cell::RefCell<Option<Undo>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Keep a board as it stands, just before something is removed from it. Callable from the menus,
+/// which have no hand on the view.
+pub(super) fn keep_board(ws: &Workspace, db: &str, said: &'static str) {
+    if ws.is_locked(&DocId::Database(db.to_string())) {
+        return;
+    }
+    let Some(d) = ws.dbs.get(db) else { return };
+    let what = Kept::Board(Box::new(d.clone()));
+    REMOVED.with(|r| *r.borrow_mut() = Some(Undo { db: db.to_string(), what, said, at: Instant::now() }));
+}
+
+enum Kept {
+    Card(Box<database::Row>),
+    Board(Box<database::Database>),
+}
 
 pub(super) struct Undo {
     db: String,
-    before: database::Row,
+    what: Kept,
     /// What was done, as a translation key.
     said: &'static str,
     at: Instant,
@@ -25,15 +47,12 @@ impl DbUi {
         let Some(before) = d.rows.get(rid).cloned() else { return };
         // ticking a card that is done opens it again
         let status = d.schema.properties.iter().find(|p| p.kind == PropKind::Status);
-        let reopened = status.is_some_and(|p| {
-            let value = before.value(p).display();
-            p.option(&value).is_some_and(|o| o.group == Some(StatusGroup::Complete))
-        });
+        let reopened = status.is_some_and(|p| database::is_complete(p, &before));
         let said = match said {
             "done_completed" if reopened => "done_reopened",
             other => other,
         };
-        self.undo = Some(Undo { db: db.to_string(), before, said, at: Instant::now() });
+        self.undo = Some(Undo { db: db.to_string(), what: Kept::Card(Box::new(before)), said, at: Instant::now() });
     }
 
     /// The note saying what was just done, with the way back.
@@ -45,15 +64,22 @@ impl DbUi {
         lang: Lang,
         actions: &mut Vec<DbAction>,
     ) {
+        if let Some(removed) = REMOVED.with(|r| r.borrow_mut().take()) {
+            self.undo = Some(removed);
+        }
         let Some(undo) = &self.undo else { return };
         let age = undo.at.elapsed();
-        if age > KEPT {
+        let kept = match undo.what {
+            Kept::Card(_) => KEPT,
+            Kept::Board(_) => KEPT_BOARD,
+        };
+        if age > kept {
             self.undo = None;
             return;
         }
-        ctx.request_repaint_after(KEPT.saturating_sub(age));
+        ctx.request_repaint_after(kept.saturating_sub(age));
         // a repeating card is dated for the next time as soon as it is completed, and says so
-        if !undo.before.meta.repeat.is_empty() {
+        if matches!(&undo.what, Kept::Card(before) if !before.meta.repeat.is_empty()) {
             if let Err(e) = crate::tasks::renew(ws, &undo.db) {
                 actions.push(DbAction::Error(e.to_string()));
             }
@@ -91,19 +117,24 @@ impl DbUi {
 
 /// The day a repeating card was dated for when it was just completed.
 fn next_time(ws: &Workspace, undo: &Undo) -> Option<jiff::civil::Date> {
-    if undo.said != "done_completed" || undo.before.meta.repeat.is_empty() {
+    let Kept::Card(before) = &undo.what else { return None };
+    if undo.said != "done_completed" || before.meta.repeat.is_empty() {
         return None;
     }
     let d = ws.dbs.get(&undo.db)?;
     let p = notecraft_core::kanban::due_prop(&d.schema)?;
     let day = |r: &database::Row| r.value(p).display().get(..10).and_then(|s| s.parse::<jiff::civil::Date>().ok());
-    let now = day(d.rows.get(&undo.before.meta.id)?)?;
-    (day(&undo.before) != Some(now)).then_some(now)
+    let now = day(d.rows.get(&before.meta.id)?)?;
+    (day(before) != Some(now)).then_some(now)
 }
 
 /// Give the card back its list, dates, fields and place; its title and page are left as they are now.
 fn take_back(ws: &mut Workspace, undo: Undo, actions: &mut Vec<DbAction>) {
-    let Undo { db, before, .. } = undo;
+    let Undo { db, what, .. } = undo;
+    let before = match what {
+        Kept::Card(before) => *before,
+        Kept::Board(before) => return restore_board(ws, &db, *before, actions),
+    };
     let rid = before.meta.id.clone();
     let doc = DocId::Row(db.clone(), rid.clone());
     if ws.dbs.get(&db).and_then(|d| d.rows.get(&rid)).is_some_and(|r| r.meta.trashed.is_some()) {
@@ -133,6 +164,36 @@ fn take_back(ws: &mut Workspace, undo: Undo, actions: &mut Vec<DbAction>) {
     row.meta.reminder = before.meta.reminder;
     row.touch();
     if let Err(e) = ws.save_row(&db, &rid) {
+        actions.push(DbAction::Error(e.to_string()));
+    }
+}
+
+/// Put back the lists, views, fields and templates of a board, and what its cards held in them.
+fn restore_board(ws: &mut Workspace, db: &str, before: database::Database, actions: &mut Vec<DbAction>) {
+    let Some(d) = ws.dbs.get_mut(db) else { return };
+    d.schema = before.schema;
+    let mut cards = Vec::new();
+    for (id, was) in before.rows {
+        if let Some(row) = d.rows.get_mut(&id) {
+            if row.meta.properties != was.meta.properties {
+                row.meta.properties = was.meta.properties;
+                row.touch();
+                cards.push(id);
+            }
+        }
+    }
+    let mut templates = Vec::new();
+    for (id, mut was) in before.templates {
+        if !d.templates.contains_key(&id) {
+            was.path = None;
+            d.templates.insert(id.clone(), was);
+            templates.push(id);
+        }
+    }
+    let saved = ws.save_schema(db);
+    let saved = templates.iter().fold(saved, |r, t| r.and(ws.save_template(db, t)));
+    let saved = cards.iter().fold(saved, |r, c| r.and(ws.save_row(db, c)));
+    if let Err(e) = saved {
         actions.push(DbAction::Error(e.to_string()));
     }
 }

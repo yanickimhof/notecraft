@@ -144,6 +144,17 @@ impl Index {
         Ok(())
     }
 
+    /// Insert or update many documents at once: a transaction each would take seconds on a large board.
+    pub fn upsert_all(&mut self, docs: &[IndexDoc]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for d in docs {
+            remove(&tx, &d.key)?;
+            insert(&tx, d)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Insert or update one document.
     pub fn upsert(&mut self, d: &IndexDoc) -> Result<()> {
         let tx = self.conn.transaction()?;

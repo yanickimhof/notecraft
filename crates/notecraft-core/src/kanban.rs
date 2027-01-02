@@ -201,6 +201,11 @@ fn shifted(when: &str, was: jiff::civil::Date, day: jiff::civil::Date) -> Option
 /// A completed card that repeats is the same card again: back in the first open list, dated for the
 /// next time, its boxes empty. No copy stays among the completed ones.
 pub fn renew(ws: &mut Workspace, db: &str) -> crate::Result<()> {
+    renew_where(ws, db, &|_, _| true)
+}
+
+/// [`renew`], for the cards `reach` accepts (workspace, card).
+pub fn renew_where(ws: &mut Workspace, db: &str, reach: &dyn Fn(&Workspace, &str) -> bool) -> crate::Result<()> {
     if ws.is_locked(&DocId::Database(db.to_string())) {
         return Ok(());
     }
@@ -221,12 +226,15 @@ pub fn renew(ws: &mut Workspace, db: &str) -> crate::Result<()> {
     let finished: Vec<String> = d
         .live_rows()
         .filter(|r| !r.meta.repeat.is_empty() && !r.meta.locked)
-        .filter(|r| status.option(&r.value(&status).display()).and_then(|o| o.group) == Some(StatusGroup::Complete))
+        .filter(|r| database::is_complete(&status, r))
         .map(|r| r.meta.id.clone())
         .collect();
     let due = due_prop(&d.schema).cloned();
     let today = jiff::ZonedDateTime::now().date();
     for rid in finished {
+        if !reach(ws, &rid) {
+            continue;
+        }
         let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(&rid)) else { continue };
         let (repeat, reminder) = (row.meta.repeat.clone(), row.meta.reminder.clone());
         if !matches!(repeat.as_str(), "daily" | "weekly" | "monthly") {

@@ -752,7 +752,19 @@ pub(super) fn option_menu(
     ui.separator();
     ui.label(small(tr(lang, "combo_color"), pal));
     for c in COLORS {
-        if ui.selectable_label(o.color == c, c).clicked() {
+        // each colour is shown next to its name, in the words of the text menu
+        let word = match c {
+            "default" => (if lang == Lang::Fr { "défaut" } else { "default" }).to_string(),
+            _ => tr(lang, &format!("color_{c}")).to_string(),
+        };
+        let clicked = ui
+            .horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 18.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 5.0, pal.option_tokens(c).2);
+                ui.selectable_label(o.color == c, word).clicked()
+            })
+            .inner;
+        if clicked {
             color_option(ws, db, p, name, c, actions);
             ui.close();
         }
@@ -826,6 +838,7 @@ pub(super) fn color_option(
 }
 
 pub(super) fn remove_option(ws: &mut Workspace, db: &str, p: &Property, name: &str, actions: &mut Vec<DbAction>) {
+    super::undo::keep_board(ws, db, "done_removed");
     if let Some(pp) = ws.dbs.get_mut(db).and_then(|d| d.schema.properties.iter_mut().find(|x| x.id == p.id)) {
         pp.options.retain(|x| x.name != name);
     }

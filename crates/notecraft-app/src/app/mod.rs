@@ -817,7 +817,7 @@ impl NcApp {
                         .to_string();
                     }
                 }
-                let _ = ws.save_schema(&id);
+                crate::disk::kept(ws.save_schema(&id));
                 // three empty rows, as a starting point
                 for _ in 0..3 {
                     let _ = ws.add_row(&id, None, "");
@@ -1082,6 +1082,9 @@ impl NcApp {
 impl eframe::App for NcApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let _timer = FrameTimer::start();
+        if let Some(e) = crate::disk::not_saved() {
+            self.notify_error("save", &e);
+        }
         if self.egui_ctx.is_none() {
             self.egui_ctx = Some(ui.ctx().clone());
         }

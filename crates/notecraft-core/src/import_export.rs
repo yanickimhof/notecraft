@@ -37,23 +37,7 @@ pub fn clean_title(name: &str) -> String {
     name.to_string()
 }
 
-pub(crate) fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
-}
+pub(crate) use crate::fsutil::percent_decode;
 
 fn percent_encode_path(s: &str) -> String {
     s.replace('%', "%25").replace(' ', "%20")
@@ -66,6 +50,20 @@ fn percent_encode_path(s: &str) -> String {
 /// to other imported `.md` files become `[[mentions]]`.
 pub fn import_markdown_folder(ws: &mut Workspace, src: &Path, parent: Option<&str>) -> Result<ImportReport> {
     import_markdown_folder_with(ws, src, parent, &|text, _| text.to_string())
+}
+
+/// Whether `a` is `b` or below it, whatever the case of the names (macOS and Windows ignore it).
+fn within(a: &Path, b: &Path) -> bool {
+    let fold = |p: &Path| PathBuf::from(canonical(p).to_string_lossy().to_lowercase());
+    fold(a).starts_with(fold(b))
+}
+
+/// Refuse a folder that holds the notes or is held by them: it would be imported into itself.
+pub(crate) fn apart_from_notes(ws: &Workspace, src: &Path) -> Result<()> {
+    if within(src, &ws.root) || (src.is_dir() && within(&ws.root, src)) {
+        return Err(Error::Invalid(format!("{} holds or is part of the notes folder", src.display())));
+    }
+    Ok(())
 }
 
 /// Hook that rewrites a file's text (given its path) before it is read as Markdown.
@@ -81,6 +79,7 @@ pub fn import_markdown_folder_with(
     if !src.is_dir() {
         return Err(Error::Invalid(format!("{} is not a folder", src.display())));
     }
+    apart_from_notes(ws, src)?;
     let mut report = ImportReport::default();
     let folder_title = clean_title(&src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
     let root = ws.create_page(parent, &folder_title)?;
@@ -629,6 +628,10 @@ struct Plan {
 fn plan(ws: &Workspace, roots: &[DocId], recursive: bool) -> Plan {
     let mut p = Plan { paths: BTreeMap::new(), by_title: BTreeMap::new() };
     fn add(ws: &Workspace, plan: &mut Plan, doc: &DocId, folder: PathBuf, recursive: bool) {
+        // two files naming each other as parent would go round for ever
+        if plan.paths.contains_key(doc) {
+            return;
+        }
         let name = safe_file_name(&ws.title(doc));
         let mut file = folder.join(format!("{name}.md"));
         let mut n = 2;
@@ -776,6 +779,14 @@ fn is_safe_relative(p: &str) -> bool {
 
 fn write_plan(ws: &Workspace, plan: &Plan, dest: &Path) -> Result<Vec<PathBuf>> {
     fs::create_dir_all(dest)?;
+    // nothing is written over the notes, even when the chosen folder is above them
+    let root = canonical(dest);
+    let into_notes = within(&root, &ws.root)
+        || within(&root.join("assets"), &ws.root)
+        || plan.paths.values().any(|rel| within(&root.join(rel), &ws.root));
+    if into_notes {
+        return Err(Error::Invalid("the export would write inside the notes folder; choose another place".into()));
+    }
     let mut written = Vec::new();
     let mut assets = Vec::new();
     for (doc, rel) in &plan.paths {

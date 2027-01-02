@@ -72,7 +72,7 @@ pub fn pill(ui: &mut Ui, pal: &Palette, name: &str, color: &str, status: bool) -
 
 /// A small glyph button with a tooltip and a spoken name.
 pub fn icon_button(ui: &mut Ui, glyph: &str, label: &str) -> egui::Response {
-    let r = ui.small_button(glyph).on_hover_text(label);
+    let r = ui.add(egui::Button::new(glyph).small().min_size(egui::vec2(20.0, 20.0))).on_hover_text(label);
     a11y(&r, label);
     r
 }

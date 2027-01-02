@@ -58,7 +58,8 @@ fn push_checks_within(
     for (at, (db, rid, checked)) in lines.iter().enumerate() {
         let (db, rid, checked) = (db.clone(), rid.clone(), *checked);
         let nth = lines[..at].iter().filter(|(_, r, _)| *r == rid).count();
-        if !reach(&db, &rid) || ticked(before, &rid, nth).is_none_or(|was| was == checked) {
+        let locked = ws.is_locked(&DocId::Row(db.clone(), rid.clone()));
+        if locked || !reach(&db, &rid) || ticked(before, &rid, nth).is_none_or(|was| was == checked) {
             continue;
         }
         let Some((status, done)) = state_of(ws, &db, &rid) else { continue };

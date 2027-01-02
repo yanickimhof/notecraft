@@ -73,7 +73,7 @@ pub struct Policy {
     pub scope: Vec<String>,
     /// Folders the file tools (`add_attachment`, `import_markdown`, `export_markdown`) may touch.
     /// Empty means the default: the home folder without hidden folders and `Library`, the
-    /// temporary folders, external volumes and the workspace itself.
+    /// temporary folders and external volumes. Never the notes folder itself.
     pub files_roots: Vec<std::path::PathBuf>,
 }
 
@@ -142,8 +142,10 @@ impl Policy {
             c
         };
         let canon_ws = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
-        if canon.starts_with(&canon_ws) {
-            return Ok(canon);
+        // reading or writing there would walk around the scope, the locks and the file formats
+        let fold = |p: &Path| p.to_string_lossy().to_lowercase();
+        if Path::new(&fold(&canon)).starts_with(fold(&canon_ws)) {
+            return Err(deny("inside the notes folder; use the page tools instead"));
         }
         if !self.files_roots.is_empty() {
             let ok = self.files_roots.iter().any(|r| canon.starts_with(r.canonicalize().unwrap_or_else(|_| r.clone())));

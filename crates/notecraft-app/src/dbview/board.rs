@@ -30,6 +30,47 @@ pub(super) fn card_fill(pal: &Palette) -> Color32 {
 /// A column held by its title.
 struct ColumnDrag(String);
 
+/// What the right click on a card offers.
+#[derive(Clone, Copy)]
+enum CardPick {
+    Open,
+    Done,
+    Priority(Option<u8>),
+    Due(i64),
+    Duplicate,
+    Archive,
+    Trash,
+}
+
+fn card_menu(ui: &mut Ui, pal: &Palette, lang: Lang, done: bool, locked: bool) -> Option<CardPick> {
+    let mut pick = None;
+    let mut item = |ui: &mut Ui, text: RichText, what: CardPick| {
+        if ui.button(text).clicked() {
+            pick = Some(what);
+            ui.close();
+        }
+    };
+    let word = |key: &str| RichText::new(tr(lang, key));
+    item(ui, word("open"), CardPick::Open);
+    if locked {
+        return pick;
+    }
+    item(ui, word(if done { "card_reopen" } else { "card_complete" }), CardPick::Done);
+    ui.menu_button(word("card_priority"), |ui| {
+        for level in 0..3u8 {
+            item(ui, RichText::new(super::quick::level_name(level, lang)), CardPick::Priority(Some(level)));
+        }
+        item(ui, word("keys_no_priority"), CardPick::Priority(None));
+    });
+    item(ui, word("card_today"), CardPick::Due(0));
+    item(ui, word("card_tomorrow"), CardPick::Due(1));
+    ui.separator();
+    item(ui, word("card_duplicate"), CardPick::Duplicate);
+    item(ui, word("card_archive"), CardPick::Archive);
+    item(ui, word("card_trash").color(pal.danger), CardPick::Trash);
+    pick
+}
+
 struct Drop {
     row: String,
     /// Group value of the column.
@@ -67,10 +108,7 @@ fn due_label(date: &str, today: jiff::civil::Date, done: bool, lang: Lang) -> Op
 }
 
 fn is_done(ws: &Workspace, db: &str, rid: &str, status: Option<&Property>) -> bool {
-    status.is_some_and(|p| match ws.dbs[db].rows[rid].value(p) {
-        PropValue::Select(s) => p.option(&s).is_some_and(|o| o.group == Some(StatusGroup::Complete)),
-        _ => false,
-    })
+    status.is_some_and(|p| database::is_complete(p, &ws.dbs[db].rows[rid]))
 }
 
 fn progress_bar(ui: &mut Ui, pal: &Palette, done: usize, total: usize, width: f32) {
@@ -139,6 +177,8 @@ impl DbUi {
         }
         let mut dropped_card: Option<Drop> = None;
         let mut ticked: Option<String> = None;
+        let mut menu_pick: Option<(String, CardPick)> = None;
+        let board_locked = ws.is_locked(&DocId::Database(db.to_string()));
         let mut to_archive: Vec<String> = Vec::new();
         let mut moved_column: Option<(String, Option<String>)> = None;
         let keys: Vec<String> = groups.iter().filter_map(|g| g.key.clone()).collect();
@@ -395,6 +435,13 @@ impl DbUi {
                                 if card.clicked() {
                                     self.open_card(ws, db, rid);
                                 }
+                                let locked = board_locked || ws.is_locked(&DocId::Row(db.to_string(), rid.clone()));
+                                let done = is_done(ws, db, rid, status.as_ref());
+                                card.context_menu(|ui| {
+                                    if let Some(pick) = card_menu(ui, pal, lang, done, locked) {
+                                        menu_pick = Some((rid.clone(), pick));
+                                    }
+                                });
                                 // the card under a moving pointer is the one the keys act on
                                 if card.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
                                     self.cursor = Some((db.to_string(), rid.clone()));
@@ -531,11 +578,13 @@ impl DbUi {
             self.remember(ws, db, &rid, "done_completed");
             super::keys::toggle_done(ws, db, &rid, actions);
         }
+        if let Some((rid, pick)) = menu_pick {
+            self.card_pick(ws, db, &rid, pick, lang, actions);
+        }
         let ordered = super::card::in_board_order(&gprop, Some(view));
         self.board_keys(ui, ws, db, view, &groups, &gprop, lang, actions);
         self.keys_help(ui.ctx(), pal, lang);
         self.card_dialog(ui.ctx(), ws, db, &ordered, pal, lang, actions);
-        self.undo_ui(ui.ctx(), ws, pal, lang, actions);
         for rid in to_archive {
             super::card::set_archived(ws, db, &rid, true, actions);
         }
@@ -611,7 +660,11 @@ impl DbUi {
             if !text.is_empty() && ui.link(tr(lang, "clear")).clicked() {
                 text.clear();
             }
-            let keys = ui.add(egui::Button::new(RichText::new("?").size(13.0).color(pal.text_faint)).frame(false));
+            let keys = ui.add(
+                egui::Button::new(RichText::new("?").size(13.0).color(pal.text_faint))
+                    .frame(false)
+                    .min_size(egui::vec2(22.0, 22.0)),
+            );
             crate::widgets::a11y(&keys, tr(lang, "keys_title"));
             if keys.on_hover_text(tr(lang, "keys_title")).clicked() {
                 self.keys_shown = true;
@@ -792,7 +845,8 @@ impl DbUi {
             .rect;
         self.template_area = Some(area);
         if let Some(id) = removed {
-            let _ = ws.delete_template(db, &id);
+            super::undo::keep_board(ws, db, "done_removed");
+            crate::disk::kept(ws.delete_template(db, &id));
         }
         picked
     }
@@ -919,6 +973,46 @@ fn label_dots(ui: &mut Ui, labels: &Property, value: &PropValue, pal: &Palette) 
         let (rect, r) = ui.allocate_exact_size(egui::vec2(9.0, 18.0), Sense::hover());
         ui.painter().circle_filled(rect.center(), 4.0, pal.option_tokens(&o.color).2);
         r.on_hover_text(&o.name);
+    }
+}
+
+impl DbUi {
+    fn card_pick(
+        &mut self,
+        ws: &mut Workspace,
+        db: &str,
+        rid: &str,
+        pick: CardPick,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        match pick {
+            CardPick::Open => self.open_card(ws, db, rid),
+            CardPick::Done => {
+                self.remember(ws, db, rid, "done_completed");
+                super::keys::toggle_done(ws, db, rid, actions);
+            }
+            CardPick::Priority(level) => super::quick::set_priority(ws, db, rid, level, lang, actions),
+            CardPick::Due(days) => {
+                self.remember(ws, db, rid, "done_dated");
+                super::keys::due_in(ws, db, rid, days, lang, actions);
+            }
+            CardPick::Duplicate => {
+                if let Err(e) = ws.duplicate_row(db, rid) {
+                    actions.push(DbAction::Error(e.to_string()));
+                }
+            }
+            CardPick::Archive => {
+                self.remember(ws, db, rid, "done_archived");
+                super::card::set_archived(ws, db, rid, true, actions);
+            }
+            CardPick::Trash => {
+                self.remember(ws, db, rid, "done_trashed");
+                if let Err(e) = ws.trash_doc(&DocId::Row(db.to_string(), rid.to_string())) {
+                    actions.push(DbAction::Error(e.to_string()));
+                }
+            }
+        }
     }
 }
 

@@ -108,11 +108,12 @@ fn call_inner(ws: &mut Workspace, name: &str, args: &Value, policy: &Policy, sco
         return dispatch(ws, name, args, policy, scope);
     }
     let before = follow::Before::take(ws);
-    let answer = dispatch(ws, name, args, policy, scope);
-    if answer.is_ok() {
-        before.follow(ws, scope).map_err(|e| ToolError::Failed(e.to_string()))?;
-    }
-    answer
+    let answer = dispatch(ws, name, args, policy, scope)?;
+    // the change is made: saying it failed would have it made twice
+    Ok(match before.follow(ws, scope) {
+        Ok(()) => answer,
+        Err(e) => format!("{answer}\nWarning: a linked card or line could not be updated: {e}"),
+    })
 }
 
 fn dispatch(ws: &mut Workspace, name: &str, args: &Value, policy: &Policy, scope: &Scope) -> R {

@@ -83,7 +83,9 @@ impl NcApp {
         // out of sight
         let hidden = self.today_open || self.tag_view.is_some() || self.dbui.editing();
         let redo = !hidden && (consume(cmd_shift, Key::Z) || consume(cmd, Key::Y));
-        let undo = !hidden && !redo && consume(cmd, Key::Z);
+        // on a board that can take something back, the key is for the board
+        let board = matches!(self.current, Some(Target::Doc(DocId::Database(_)))) && self.dbui.can_undo();
+        let undo = !hidden && !redo && !board && consume(cmd, Key::Z);
         if undo || redo {
             if let Some(t) = self.current.clone() {
                 let key = t.key();
@@ -514,7 +516,7 @@ impl NcApp {
                     widgets::a11y(&r, if fav { self.t("remove_from_favorites") } else { self.t("add_to_favorites") });
                     if r.clicked() {
                         if let Some(ws) = self.ws.as_mut() {
-                            let _ = ws.set_favorite(&doc, !fav);
+                            crate::disk::kept(ws.set_favorite(&doc, !fav));
                         }
                     }
                 }

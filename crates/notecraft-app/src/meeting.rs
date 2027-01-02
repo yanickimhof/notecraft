@@ -735,7 +735,7 @@ impl NcApp {
         if self.current.as_ref() == Some(target) {
             self.mark_dirty();
         } else if let (Some(ws), Target::Doc(d)) = (self.ws.as_mut(), target) {
-            let _ = ws.save(d);
+            crate::disk::kept(ws.save(d));
         }
         ok
     }

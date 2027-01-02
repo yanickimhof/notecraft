@@ -719,7 +719,7 @@ impl NcApp {
             if self.current.as_ref() == Some(&d.ctx.target) {
                 self.mark_dirty();
             } else if let Target::Doc(doc) = &d.ctx.target {
-                let _ = ws.save(doc);
+                crate::disk::kept(ws.save(doc));
             }
             self.ai.open = false;
             return;
@@ -766,7 +766,7 @@ impl NcApp {
         if self.current.as_ref() == Some(&d.ctx.target) {
             self.mark_dirty();
         } else if let Target::Doc(doc) = &d.ctx.target {
-            let _ = ws.save(doc);
+            crate::disk::kept(ws.save(doc));
         }
         self.ai.open = false;
     }

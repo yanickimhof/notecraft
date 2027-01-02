@@ -161,6 +161,11 @@ impl DbUi {
         // every day is as tall as the fullest one
         let fullest = columns.iter().map(|c| found.iter().filter(|e| holds(*c, e)).count()).max().unwrap_or(0);
         let tall = (fullest as f32 * 66.0 + 32.0).max(320.0);
+        // on a narrow window the planner opens with today in sight
+        let seen = Id::unique("week-seen");
+        let frame_nr = ui.ctx().cumulative_frame_nr();
+        let opening = ui.data(|d| d.get_temp::<u64>(seen)).is_none_or(|last| last + 2 < frame_nr);
+        ui.data_mut(|d| d.insert_temp(seen, frame_nr));
         egui::ScrollArea::horizontal().id_salt("week").show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -231,6 +236,9 @@ impl DbUi {
                         });
                     });
                     if now {
+                        if opening {
+                            zone.response.scroll_to_me(Some(egui::Align::Center));
+                        }
                         let r = zone.response.rect;
                         ui.painter().hline(r.x_range().shrink(8.0), r.top() + 1.0, Stroke::new(2.0, pal.accent));
                     }

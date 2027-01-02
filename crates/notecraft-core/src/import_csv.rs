@@ -521,10 +521,14 @@ pub fn link_relations(ws: &mut Workspace, dbs: &[String]) -> usize {
             changed = true;
         }
         if changed {
-            let _ = ws.save_schema(db);
+            if let Err(e) = ws.save_schema(db) {
+                crate::log::error(&format!("import: relations not saved: {e}"));
+            }
             let rows: Vec<String> = ws.dbs[db].rows.keys().cloned().collect();
             for id in rows {
-                let _ = ws.save_row(db, &id);
+                if let Err(e) = ws.save_row(db, &id) {
+                    crate::log::error(&format!("import: row not saved: {e}"));
+                }
             }
         }
     }

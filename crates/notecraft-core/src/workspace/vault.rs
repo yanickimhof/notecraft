@@ -1,6 +1,7 @@
 //! Encrypted pages: passphrase, lock and unlock (split out of mod.rs, unchanged).
 
 use super::*;
+use crate::fsutil::percent_decode;
 use crate::vault::{VaultKey, FILE_SUFFIX};
 use std::collections::HashSet;
 
@@ -59,25 +60,6 @@ fn strings(v: &serde_json::Value, out: &mut Vec<String>) {
 
 fn unlock_first() -> Error {
     Error::Invalid("unlock the encrypted page first: what goes into it is encrypted".into())
-}
-
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |c: u8| char::from(c).to_digit(16);
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push((h * 16 + l) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
 /// Is `rel` linked in `text` (and not merely the start of a longer name)?

@@ -46,7 +46,7 @@ impl Before {
         }
         let completed: BTreeSet<&String> = changed.iter().filter(|(_, done)| **done).map(|((db, _), _)| db).collect();
         for db in completed {
-            kanban::renew(ws, db)?;
+            kanban::renew_where(ws, db, &|ws, rid| reach(ws, db, rid))?;
         }
         // the lines tied to those cards show it at once, without waiting for their page to be opened
         let tied: Vec<DocId> = cards::snapshot(ws)

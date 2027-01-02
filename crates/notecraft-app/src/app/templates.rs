@@ -235,7 +235,7 @@ impl NcApp {
                 p.blocks = vec![Block::paragraph(intro)];
             }
         }
-        let _ = ws.save_page(&g);
+        crate::disk::kept(ws.save_page(&g));
     }
 
     /// Makes sure the templates page exists. The very first time it also writes one example of each kind, in a

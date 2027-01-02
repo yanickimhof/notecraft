@@ -916,6 +916,11 @@ pub fn sorted_rows(db: &Database, view: &View) -> Vec<String> {
     rows.into_iter().map(|r| r.meta.id.clone()).collect()
 }
 
+/// Whether `row` is in a completed list of `status`.
+pub fn is_complete(status: &Property, row: &Row) -> bool {
+    status.option(&row.value(status).display()).is_some_and(|o| o.group == Some(StatusGroup::Complete))
+}
+
 /// The card order after `moved` was dropped in a column, before the card `before`, or after the last
 /// card of `column` when `before` is `None`. `shown` is the current order of the view.
 pub fn move_card(shown: &[String], column: &[String], moved: &str, before: Option<&str>) -> Vec<String> {
@@ -943,8 +948,7 @@ pub fn checklist(blocks: &[Block]) -> Option<(usize, usize)> {
 /// How far a card is, in percent: a completed card is done, else its checklist speaks, else the
 /// figure set by hand.
 pub fn card_progress(row: &Row, status: Option<&Property>) -> usize {
-    let complete =
-        status.and_then(|p| p.option(&row.value(p).display())).is_some_and(|o| o.group == Some(StatusGroup::Complete));
+    let complete = status.is_some_and(|p| is_complete(p, row));
     match checklist(&row.blocks) {
         _ if complete => 100,
         Some((done, total)) => done * 100 / total,
@@ -961,9 +965,7 @@ pub fn board_progress<'a>(
     let (mut sum, mut done, mut total) = (0, 0, 0);
     for row in rows {
         let value = card_progress(row, status);
-        let complete = status
-            .and_then(|p| p.option(&row.value(p).display()))
-            .is_some_and(|o| o.group == Some(StatusGroup::Complete));
+        let complete = status.is_some_and(|p| is_complete(p, row));
         if row.meta.archived && !complete {
             continue;
         }

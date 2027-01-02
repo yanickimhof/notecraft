@@ -48,23 +48,23 @@ impl Palette {
     pub fn light() -> Self {
         Palette {
             dark: false,
-            bg: rgba(255, 255, 255, 1.0),             // background.light.primary
-            sidebar: rgba(249, 248, 247, 1.0),        // background.light.secondary (tab bar / sidebar)
-            text: rgba(44, 44, 43, 1.0),              // text.light.primary
-            text_secondary: rgba(125, 122, 117, 1.0), // text.light.secondary
-            text_faint: rgba(161, 158, 153, 1.0),     // text.light.tertiary
-            hover: rgba(33, 27, 23, 0.05),            // background.light.interactiveTranslucent
-            active: rgba(42, 28, 0, 0.07),            // background.light.tertiaryTranslucent
-            border: rgba(230, 229, 227, 1.0),         // border.light.primary
-            accent: rgba(39, 131, 222, 1.0),          // blue.light.background.accentPrimary
-            accent_soft: rgba(206, 227, 247, 1.0),    // blue.light.background.tertiary
-            code_bg: rgba(244, 243, 243, 1.0),        // background.light.interactive
-            callout_bg: rgba(240, 239, 237, 1.0),     // gray.light.background.secondary
-            popup_bg: rgba(255, 255, 255, 1.0),       // background.light.elevated
-            danger: rgba(229, 100, 88, 1.0),          // red.light.background.accentPrimary
-            mention: rgba(95, 94, 89, 1.0),           // text.light.accentPrimary
-            drop: rgba(35, 131, 226, 0.43),           // electronColors.dropIndicator
-            overlay: rgba(15, 15, 15, 0.6),           // electronColors.overlayBackground.light
+            bg: rgba(255, 255, 255, 1.0),           // background.light.primary
+            sidebar: rgba(249, 248, 247, 1.0),      // background.light.secondary (tab bar / sidebar)
+            text: rgba(44, 44, 43, 1.0),            // text.light.primary
+            text_secondary: rgba(100, 97, 92, 1.0), // text.light.secondary, AA on white
+            text_faint: rgba(118, 115, 110, 1.0),   // text.light.tertiary, AA on white
+            hover: rgba(33, 27, 23, 0.05),          // background.light.interactiveTranslucent
+            active: rgba(42, 28, 0, 0.07),          // background.light.tertiaryTranslucent
+            border: rgba(230, 229, 227, 1.0),       // border.light.primary
+            accent: rgba(31, 115, 201, 1.0),        // blue, AA with white text
+            accent_soft: rgba(206, 227, 247, 1.0),  // blue.light.background.tertiary
+            code_bg: rgba(244, 243, 243, 1.0),      // background.light.interactive
+            callout_bg: rgba(240, 239, 237, 1.0),   // gray.light.background.secondary
+            popup_bg: rgba(255, 255, 255, 1.0),     // background.light.elevated
+            danger: rgba(196, 64, 52, 1.0),         // red, AA on white
+            mention: rgba(95, 94, 89, 1.0),         // text.light.accentPrimary
+            drop: rgba(35, 131, 226, 0.43),         // electronColors.dropIndicator
+            overlay: rgba(15, 15, 15, 0.6),         // electronColors.overlayBackground.light
         }
     }
 
@@ -100,7 +100,7 @@ impl Palette {
             "gray" => [(230, 229, 227), (73, 72, 70), (95, 94, 89), (240, 239, 237), (142, 139, 134)],
             "brown" => [(235, 223, 215), (88, 68, 55), (109, 83, 64), (245, 237, 233), (182, 137, 101)],
             "orange" => [(243, 221, 203), (106, 66, 34), (136, 82, 47), (251, 235, 222), (213, 128, 59)],
-            "yellow" => [(242, 227, 183), (101, 81, 33), (131, 100, 38), (249, 243, 220), (216, 163, 47)],
+            "yellow" => [(242, 227, 183), (101, 81, 33), (131, 100, 38), (249, 243, 220), (176, 128, 20)],
             "green" => [(215, 230, 221), (42, 83, 60), (55, 103, 76), (232, 241, 236), (70, 161, 113)],
             "blue" => [(206, 227, 247), (38, 74, 114), (53, 95, 139), (229, 242, 252), (39, 131, 222)],
             "purple" => [(232, 219, 242), (85, 59, 105), (103, 77, 123), (243, 235, 249), (181, 119, 214)],
@@ -224,7 +224,9 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     v.widgets.hovered.bg_stroke = Stroke::NONE;
     v.widgets.active.weak_bg_fill = p.active;
     v.widgets.active.bg_fill = p.active;
-    v.widgets.active.bg_stroke = Stroke::NONE;
+    // egui draws the focused widget as the active one: the ring shows where
+    // the keyboard is
+    v.widgets.active.bg_stroke = Stroke::new(2.0, p.accent);
     v.widgets.open.weak_bg_fill = p.active;
     v.text_cursor.stroke = Stroke::new(1.6, p.accent);
     ctx.set_visuals(v);

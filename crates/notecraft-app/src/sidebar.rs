@@ -259,7 +259,7 @@ impl NcApp {
         );
         // bottom: trash
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            if nav_item(ui, &pal, Icon::Trash, tr(lang, "trash"), None).clicked() {
+            if nav_item_tinted(ui, &pal, Icon::Trash, pal.danger, tr(lang, "trash"), None).clicked() {
                 self.close_windows();
                 self.trash_open = true;
             }
@@ -328,6 +328,9 @@ impl NcApp {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, ROW_H), Sense::click_and_drag());
         let id_key = format!("{salt}:{}", item.doc.key());
         let current = self.current.as_ref() == Some(&Target::Doc(item.doc.clone()))
+            // Today and the tag lists cover the page: nothing in the tree is shown then
+            && !self.today_open
+            && self.tag_view.is_none()
             && !(salt == "tree" && self.fav_nav_doc.as_ref() == Some(&item.doc));
         let hovered = resp.hovered() || ui.rect_contains_pointer(rect);
         if current {
@@ -497,7 +500,7 @@ impl NcApp {
             Some("fav") => {
                 if let Some(ws) = self.ws.as_mut() {
                     let f = ws.is_favorite(&item.doc);
-                    let _ = ws.set_favorite(&item.doc, !f);
+                    crate::disk::kept(ws.set_favorite(&item.doc, !f));
                 }
             }
             Some("dup") => {

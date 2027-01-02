@@ -325,6 +325,11 @@ impl DbUi {
         }
     }
 
+    /// Whether a change to the board can still be taken back: ⌘Z is then for it.
+    pub fn can_undo(&self) -> bool {
+        self.undo.is_some()
+    }
+
     /// The body of a database page (below its title).
     pub fn show(&mut self, ui: &mut Ui, ws: &mut Workspace, db: &str, pal: &Palette, lang: Lang) -> Vec<DbAction> {
         let mut actions = Vec::new();
@@ -358,6 +363,7 @@ impl DbUi {
             ViewKind::Timeline => self.timeline(ui, ws, db, &view, pal, lang, &mut actions),
             ViewKind::Dashboard => dashboard::dashboard(ui, ws, db, &view, pal, lang),
         }
+        self.undo_ui(ui.ctx(), ws, pal, lang, &mut actions);
         actions
     }
 
@@ -372,6 +378,9 @@ impl DbUi {
         actions: &mut Vec<DbAction>,
     ) {
         let views = ws.dbs[db].schema.views.clone();
+        // room the tabs need, plus the tools on their right
+        let tabs: f32 = views.iter().map(|v| 56.0 + 7.5 * v.name.chars().count() as f32).sum();
+        let beside = ui.available_width() >= tabs + 460.0;
         ui.horizontal(|ui| {
             for v in &views {
                 let active = v.id == view_id;
@@ -386,8 +395,16 @@ impl DbUi {
                 if r.clicked() {
                     self.active.insert(db.to_string(), v.id.clone());
                 }
-                if active {
-                    egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                // one menu, opened by a second click on the shown view or by a right click on any
+                let open = if r.secondary_clicked() {
+                    self.active.insert(db.to_string(), v.id.clone());
+                    Some(egui::SetOpenCommand::Bool(true))
+                } else {
+                    (r.clicked() && active).then_some(egui::SetOpenCommand::Toggle)
+                };
+                if active || r.secondary_clicked() {
+                    let menu = egui::Popup::menu(&r).open_memory(open);
+                    menu.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                         ui.label(small(tr(lang, "rename_view"), pal));
                         let buf = self.rename_buf.entry(format!("view:{}", v.id)).or_insert_with(|| v.name.clone());
                         let resp = ui.text_edit_singleline(buf);
@@ -410,6 +427,7 @@ impl DbUi {
                         if views.len() > 1 {
                             ui.separator();
                             if ui.button(RichText::new(tr(lang, "delete_view")).color(pal.danger)).clicked() {
+                                undo::keep_board(ws, db, "done_removed");
                                 if let Some(d) = ws.dbs.get_mut(db) {
                                     d.schema.views.retain(|x| x.id != v.id);
                                 }
@@ -419,35 +437,6 @@ impl DbUi {
                         }
                     });
                 }
-                r.context_menu(|ui| {
-                    ui.label(small(tr(lang, "rename_view"), pal));
-                    let buf = self.rename_buf.entry(format!("view:{}", v.id)).or_insert_with(|| v.name.clone());
-                    let resp = ui.text_edit_singleline(buf);
-                    if resp.changed() {
-                        let name = buf.trim().to_string();
-                        if !name.is_empty() {
-                            edit_view(ws, db, &v.id, actions, |vv| vv.name = name);
-                        }
-                    }
-                    ui.separator();
-                    for (k, label) in VIEW_KINDS {
-                        if ui.selectable_label(v.kind == k, format!("{}  {}", view_glyph(k), tr(lang, label))).clicked()
-                        {
-                            edit_view(ws, db, &v.id, actions, |vv| vv.kind = k);
-                            ui.close();
-                        }
-                    }
-                    if views.len() > 1 {
-                        ui.separator();
-                        if ui.button(RichText::new(tr(lang, "delete_view")).color(pal.danger)).clicked() {
-                            if let Some(d) = ws.dbs.get_mut(db) {
-                                d.schema.views.retain(|x| x.id != v.id);
-                            }
-                            save_schema(ws, db, actions);
-                            ui.close();
-                        }
-                    }
-                });
             }
             ui.menu_button(RichText::new("+").size(16.0).color(pal.text_secondary), |ui| {
                 ui.label(small(tr(lang, "new_view"), pal));
@@ -465,14 +454,34 @@ impl DbUi {
                 }
             });
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.new_button(ui, ws, db, view_id, pal, lang, actions);
-                let Some(view) = ws.dbs[db].view(view_id).cloned() else { return };
-                self.props_menu(ui, ws, db, &view, pal, lang, actions);
-                self.group_menu(ui, ws, db, &view, pal, lang, actions);
-                self.sort_menu(ui, ws, db, &view, pal, lang, actions);
-                self.filter_menu(ui, ws, db, &view, pal, lang, actions);
-            });
+            if beside {
+                self.toolbar(ui, ws, db, view_id, pal, lang, actions);
+            }
+        });
+        // a narrow window: the tools take their own line instead of covering the tabs
+        if !beside {
+            ui.horizontal(|ui| self.toolbar(ui, ws, db, view_id, pal, lang, actions));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn toolbar(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        db: &str,
+        view_id: &str,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            self.new_button(ui, ws, db, view_id, pal, lang, actions);
+            let Some(view) = ws.dbs[db].view(view_id).cloned() else { return };
+            self.props_menu(ui, ws, db, &view, pal, lang, actions);
+            self.group_menu(ui, ws, db, &view, pal, lang, actions);
+            self.sort_menu(ui, ws, db, &view, pal, lang, actions);
+            self.filter_menu(ui, ws, db, &view, pal, lang, actions);
         });
     }
 
@@ -507,7 +516,7 @@ impl DbUi {
                 for (id, name) in &templates {
                     ui.horizontal(|ui| {
                         let label = if name.is_empty() { tr(lang, "untitled").to_string() } else { name.clone() };
-                        if ui.button(format!("📋  {label}")).clicked() {
+                        if ui.button(label).clicked() {
                             self.add_row(ws, db, view_id, Some(id.as_str()), None, actions);
                             ui.close();
                         }
@@ -516,7 +525,8 @@ impl DbUi {
                             ui.close();
                         }
                         if crate::widgets::icon_button(ui, "×", tr(lang, "remove")).clicked() {
-                            let _ = ws.delete_template(db, id);
+                            undo::keep_board(ws, db, "done_removed");
+                            crate::disk::kept(ws.delete_template(db, id));
                         }
                     });
                 }
@@ -578,7 +588,7 @@ impl DbUi {
                 }
             }
         }
-        let _ = ws.save_row(db, &rid);
+        crate::disk::kept(ws.save_row(db, &rid));
         if view.as_ref().is_some_and(|v| v.kind == ViewKind::Table) {
             // in a table the new row appears in place, with the caret in its first cell
             self.focus_row = Some(rid.clone());

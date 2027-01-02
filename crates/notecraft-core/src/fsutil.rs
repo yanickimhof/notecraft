@@ -191,6 +191,26 @@ pub fn rel_string(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
+/// `%20` and the like turned back into text; anything malformed is kept as written.
+pub(crate) fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| char::from(c).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,5 +390,12 @@ mod confined_tests {
             assert!(confined(dir.path(), "linked/new.png").is_none(), "even for a file still to write");
             assert!(confined(dir.path(), "assets/inner.png").is_none(), "a link inside is refused too");
         }
+    }
+
+    #[test]
+    fn a_percent_sign_before_an_accent_is_kept_as_written() {
+        assert_eq!(percent_decode("img%a\u{e9}.png"), "img%a\u{e9}.png");
+        assert_eq!(percent_decode("a%20b%"), "a b%");
+        assert_eq!(percent_decode("fin%41"), "finA");
     }
 }

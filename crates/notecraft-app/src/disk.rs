@@ -150,3 +150,19 @@ impl NcApp {
         }
     }
 }
+
+thread_local! {
+    static NOT_SAVED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A write whose failure nothing else reports: kept for the next frame to say it.
+pub(crate) fn kept<T, E: std::fmt::Display>(result: Result<T, E>) {
+    if let Err(e) = result {
+        NOT_SAVED.with(|n| *n.borrow_mut() = Some(e.to_string()));
+    }
+}
+
+/// The failure kept since the last call, if any.
+pub(crate) fn not_saved() -> Option<String> {
+    NOT_SAVED.with(|n| n.borrow_mut().take())
+}
