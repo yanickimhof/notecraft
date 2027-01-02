@@ -73,6 +73,8 @@ pub struct DbUi {
     card: Option<card::OpenCard>,
     /// Name of the list being added to a board.
     new_list: Option<String>,
+    /// The events of the system calendar shown beside the tasks.
+    pub calendar: crate::calendar::Calendar,
     today_text: String,
     /// Said under the Today field after a task went to another day.
     today_note: Option<String>,

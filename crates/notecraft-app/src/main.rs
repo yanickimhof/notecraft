@@ -14,6 +14,7 @@ mod app;
 mod app_icon;
 mod background;
 mod backups;
+mod calendar;
 mod capture;
 mod dbview;
 mod demo;

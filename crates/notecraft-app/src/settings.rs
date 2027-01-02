@@ -298,6 +298,10 @@ impl NcApp {
                 }
             });
             note(ui, &pal, tr(lang, "remind_closed_sub"));
+            srow(ui, &pal, tr(lang, "calendar_option"), "", None, |ui| {
+                toggle(ui, &pal, &mut self.prefs.calendar);
+            });
+            note(ui, &pal, tr(lang, "calendar_option_sub"));
         }
         if let Some(root) = self.ws.as_ref().map(|w| w.root.clone()) {
             srow(ui, &pal, tr(lang, "files_notes"), &tilde(&root), None, |ui| {
