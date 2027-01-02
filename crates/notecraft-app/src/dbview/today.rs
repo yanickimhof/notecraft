@@ -1,7 +1,9 @@
 //! "Today": what is due today or overdue, across every board, and one place to type new tasks.
 
 use super::card::{due_prop, paint_round_mark, time_in};
+use super::quick::{level_of, titled, understood};
 use super::*;
+use crate::capture::{self, Typed};
 
 /// Names under which a board is taken as the inbox when none was chosen; the first two name a new one.
 const TASKS: [&str; 4] = ["Tâches", "Tasks", "To-do", "To do"];
@@ -20,6 +22,7 @@ struct Task {
     row: String,
     title: String,
     board: String,
+    level: Option<u8>,
 }
 
 /// The status property of a database, which is what makes its rows tasks.
@@ -59,11 +62,15 @@ fn tasks(ws: &Workspace, today: jiff::civil::Date) -> Vec<Task> {
                 row: row.meta.id.clone(),
                 title: row.meta.title.clone(),
                 board: d.schema.title.clone(),
+                level: level_of(&d.schema, row),
             });
         }
     }
-    // by day, then by hour, the cards without one last
-    found.sort_by_key(|t| (t.when, t.due, t.time.is_none(), t.time.clone(), t.title.to_lowercase(), t.row.clone()));
+    // by day, then by hour, the cards without one last, then by priority
+    found.sort_by_key(|t| {
+        let level = t.level.unwrap_or(3);
+        (t.when, t.due, t.time.is_none(), t.time.clone(), level, t.title.to_lowercase(), t.row.clone())
+    });
     found
 }
 
@@ -88,25 +95,64 @@ fn tasks_board(ws: &mut Workspace, chosen: &str, lang: Lang) -> notecraft_core::
     Ok(id)
 }
 
-/// A new task, due today.
-pub(crate) fn add_task(ws: &mut Workspace, title: &str, chosen: &str, lang: Lang, actions: &mut Vec<DbAction>) {
-    let db = match tasks_board(ws, chosen, lang) {
+/// Where a typed task went.
+pub(crate) struct Added {
+    pub board: String,
+    pub day: jiff::civil::Date,
+}
+
+/// What a typed line says, `@` naming one of the boards.
+fn typed(ws: &Workspace, line: &str, today: jiff::civil::Date) -> Typed {
+    let names: Vec<String> = crate::tasks::boards(ws).into_iter().map(|(_, title)| title).collect();
+    capture::read(line, today, &names)
+}
+
+/// A new task from a typed line: due the day it names, else on `day`.
+pub(super) fn add_on(
+    ws: &mut Workspace,
+    line: &str,
+    day: jiff::civil::Date,
+    chosen: &str,
+    lang: Lang,
+    actions: &mut Vec<DbAction>,
+) -> Option<Added> {
+    let typed = typed(ws, line, jiff::ZonedDateTime::now().date());
+    let boards = crate::tasks::boards(ws);
+    let named = typed.board.as_ref().and_then(|n| boards.iter().find(|(_, title)| title == n));
+    let db = match named.map(|(id, _)| Ok(id.clone())).unwrap_or_else(|| tasks_board(ws, chosen, lang)) {
         Ok(db) => db,
-        Err(e) => return actions.push(DbAction::Error(e.to_string())),
+        Err(e) => {
+            actions.push(DbAction::Error(e.to_string()));
+            return None;
+        }
     };
-    let rid = match ws.add_row(&db, None, title) {
+    let rid = match ws.add_row(&db, None, &typed.title) {
         Ok(rid) => rid,
-        Err(e) => return actions.push(DbAction::Error(e.to_string())),
+        Err(e) => {
+            actions.push(DbAction::Error(e.to_string()));
+            return None;
+        }
     };
-    if let Some(p) = due_prop(&ws.dbs[&db].schema).cloned() {
-        let today = jiff::ZonedDateTime::now().date().to_string();
-        set_row_value(ws, &db, &rid, &p, PropValue::Date(today), actions);
-    }
     if let Some(p) = status_of(&ws.dbs[&db].schema).cloned() {
         if let Some(first) = p.options.first() {
             set_row_value(ws, &db, &rid, &p, PropValue::Select(first.name.clone()), actions);
         }
     }
+    let day = typed.day.unwrap_or(day);
+    super::quick::apply(ws, &db, &rid, &typed, Some(day), lang, actions);
+    let board = ws.dbs[&db].schema.title.clone();
+    Some(Added { board, day })
+}
+
+/// A new task, due today unless the line says otherwise.
+pub(crate) fn add_task(
+    ws: &mut Workspace,
+    line: &str,
+    chosen: &str,
+    lang: Lang,
+    actions: &mut Vec<DbAction>,
+) -> Option<Added> {
+    add_on(ws, line, jiff::ZonedDateTime::now().date(), chosen, lang, actions)
 }
 
 impl DbUi {
@@ -149,22 +195,46 @@ impl DbUi {
                     }
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut self.today_text)
+                            .id_salt("today-add")
                             .hint_text(RichText::new(tr(lang, "today_add")).color(pal.text_faint))
                             .margin(egui::Margin::same(10))
                             .desired_width(f32::INFINITY),
                     );
+                    // N goes to the field when nothing else is being typed
+                    if self.card.is_none()
+                        && ui.memory(|m| m.focused()).is_none()
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::N))
+                    {
+                        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+                        field.request_focus();
+                    }
+                    if field.changed() {
+                        self.today_note = None;
+                    }
                     if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        let title = self.today_text.trim().to_string();
-                        if !title.is_empty() {
-                            add_task(ws, &title, &self.task_inbox, lang, actions);
+                        let line = self.today_text.trim().to_string();
+                        if !line.is_empty() {
+                            if let Some(added) = add_task(ws, &line, &self.task_inbox, lang, actions) {
+                                // a task for another day does not show here: say where it went
+                                self.today_note = (added.day > today).then(|| {
+                                    let day = format!("{:02}.{:02}", added.day.day(), added.day.month());
+                                    format!("{} {} · {day}", tr(lang, "task_added"), added.board)
+                                });
+                            }
                             self.today_text.clear();
                             field.request_focus();
                         }
                     }
-                    if let Some(current) = inbox_of(ws, &self.task_inbox) {
+                    ui.add_space(4.0);
+                    let read = typed(ws, &self.today_text, today);
+                    let said = understood(&read, today, pal, lang);
+                    if !said.is_empty() {
+                        ui.label(RichText::new(said.join("  ·  ")).size(13.0).color(pal.accent));
+                    } else if let Some(note) = &self.today_note {
+                        ui.label(RichText::new(note).size(13.0).color(pal.text_secondary));
+                    } else if let Some(current) = inbox_of(ws, &self.task_inbox) {
                         let boards = crate::tasks::boards(ws);
                         let name = boards.iter().find(|(id, _)| *id == current).map_or("", |(_, t)| t.as_str());
-                        ui.add_space(4.0);
                         let label = format!("{} {name}  ▾", tr(lang, "today_into"));
                         ui.menu_button(RichText::new(label).size(13.0).color(pal.text_secondary), |ui| {
                             for (id, title) in &boards {
@@ -201,7 +271,7 @@ impl DbUi {
                             if let Some(time) = &t.time {
                                 date = format!("{date}  {time}");
                             }
-                            let line = egui::Button::new(RichText::new(name).color(pal.text))
+                            let line = egui::Button::new(titled(t.level, name, 14.0, pal))
                                 .frame_when_inactive(false)
                                 .min_size(egui::vec2(ui.available_width(), 28.0))
                                 .right_text(

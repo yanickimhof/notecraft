@@ -15,10 +15,12 @@ use std::collections::HashMap;
 mod board;
 mod card;
 mod hub;
+mod keys;
 pub(crate) use card::due_prop;
 mod cells;
 mod dashboard;
 mod links;
+mod quick;
 mod today;
 pub(crate) use today::add_task;
 #[cfg(test)]
@@ -50,11 +52,23 @@ pub struct DbUi {
     composer_text: String,
     /// The card title field takes the caret on its next frame.
     composer_focus: bool,
+    /// Where the card templates were drawn under the new card field, last frame.
+    template_area: Option<egui::Rect>,
+    /// The card the keys act on: database and row.
+    cursor: Option<(String, String)>,
+    /// The current card was reached by a key: scroll to it.
+    cursor_reveal: bool,
+    /// The list of keys is open.
+    keys_shown: bool,
     /// The card open over its board.
     card: Option<card::OpenCard>,
     /// Name of the list being added to a board.
     new_list: Option<String>,
     today_text: String,
+    /// Said under the Today field after a task went to another day.
+    today_note: Option<String>,
+    /// Day of the planner where a card is being typed.
+    week_composer: Option<jiff::civil::Date>,
     hub_tab: hub::HubTab,
     /// Weeks away from the present one in the planner.
     week_offset: i64,
@@ -75,6 +89,8 @@ pub enum DbAction {
     Open(DocId),
     EditTemplate(String, String),
     Error(String),
+    /// Something done, said in passing.
+    Note(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]

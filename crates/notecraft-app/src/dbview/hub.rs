@@ -2,6 +2,7 @@
 
 use super::board::{meta, thin_bar};
 use super::card::{due_prop, in_board_order, time_in, with_time};
+use super::quick::{level_of, titled};
 use super::*;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -22,6 +23,7 @@ struct Entry {
     board: String,
     due: Option<jiff::civil::Date>,
     time: Option<String>,
+    level: Option<u8>,
 }
 
 /// Every open card of every board, with its due date.
@@ -48,11 +50,13 @@ fn entries(ws: &Workspace) -> Vec<Entry> {
                 board: board.clone(),
                 due: date,
                 time,
+                level: level_of(&d.schema, row),
             });
         }
     }
-    // by hour, the cards without one last
-    let order = |e: &Entry| (e.time.is_none(), e.time.clone(), e.title.to_lowercase(), e.row.clone());
+    // by hour, the cards without one last, then by priority
+    let order =
+        |e: &Entry| (e.time.is_none(), e.time.clone(), e.level.unwrap_or(3), e.title.to_lowercase(), e.row.clone());
     found.sort_by_key(order);
     found
 }
@@ -146,9 +150,7 @@ impl DbUi {
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.style_mut().interaction.selectable_labels = false;
-                                        ui.add(
-                                            egui::Label::new(RichText::new(title).size(13.0).color(pal.text)).wrap(),
-                                        );
+                                        ui.add(egui::Label::new(titled(e.level, title, 13.0, pal)).wrap());
                                         ui.horizontal(|ui| {
                                             if let Some(t) = &e.time {
                                                 meta(ui, crate::icons::Icon::Clock, t, pal.text_secondary, t, pal);
@@ -165,6 +167,7 @@ impl DbUi {
                                     open = Some((e.db.clone(), e.row.clone()));
                                 }
                             }
+                            self.day_composer(ui, ws, day, pal, lang, actions);
                         });
                     });
                     if let Some(p) = dropped {
@@ -177,6 +180,59 @@ impl DbUi {
             reschedule(ws, &db, &rid, day, actions);
         }
         open
+    }
+
+    /// A card typed straight into a day of the planner; the field only shows where the pointer is.
+    fn day_composer(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        day: Option<jiff::civil::Date>,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        let Some(day) = day else { return };
+        if self.week_composer != Some(day) {
+            let column = ui.max_rect();
+            let over = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| column.x_range().contains(p.x));
+            let add =
+                egui::Button::new(RichText::new(format!("+  {}", tr(lang, "new_row"))).size(13.0).color(if over {
+                    pal.text_faint
+                } else {
+                    Color32::TRANSPARENT
+                }))
+                .frame(false);
+            let r = ui.add(add);
+            crate::widgets::a11y(&r, &format!("{} {:02}.{:02}", tr(lang, "new_row"), day.day(), day.month()));
+            if r.clicked() {
+                self.week_composer = Some(day);
+                self.composer_text.clear();
+                self.composer_focus = true;
+            }
+            return;
+        }
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut self.composer_text)
+                .hint_text(RichText::new(tr(lang, "card_title")).color(pal.text_faint))
+                .desired_width(f32::INFINITY),
+        );
+        if std::mem::take(&mut self.composer_focus) {
+            r.request_focus();
+        }
+        if !r.lost_focus() {
+            return;
+        }
+        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+        let line = std::mem::take(&mut self.composer_text).trim().to_string();
+        if !escape && !line.is_empty() {
+            super::today::add_on(ws, &line, day, &self.task_inbox, lang, actions);
+        }
+        if enter && !line.is_empty() {
+            self.composer_focus = true;
+        } else {
+            self.week_composer = None;
+        }
     }
 
     /// Every board with what is left to do on it, and a field for a new one.

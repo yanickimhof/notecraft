@@ -39,6 +39,8 @@ pub enum Icon {
     Move,
     Archive,
     Check,
+    Flag,
+    Stamp,
 }
 
 /// Draw `icon` in one colour inside `rect`; `hole` is the colour behind it (for cut-outs).
@@ -294,6 +296,22 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, w: Color32, hole: Color3
         Icon::Check => {
             painter.circle_stroke(at(0.5, 0.5), s * 0.38, stroke);
             painter.add(PathShape::line(vec![at(0.32, 0.51), at(0.45, 0.64), at(0.69, 0.38)], stroke));
+        }
+        Icon::Flag => {
+            painter.line_segment([at(0.26, 0.16), at(0.26, 0.86)], stroke);
+            let cloth = [at(0.26, 0.2), at(0.76, 0.2), at(0.64, 0.38), at(0.76, 0.56), at(0.26, 0.56)];
+            painter.add(PathShape::line(cloth.to_vec(), stroke));
+        }
+        Icon::Stamp => {
+            // a card with a plus: a new one made from this
+            painter.rect_stroke(
+                Rect::from_min_max(at(0.14, 0.18), at(0.86, 0.82)),
+                s * 0.12,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            painter.line_segment([at(0.5, 0.34), at(0.5, 0.66)], stroke);
+            painter.line_segment([at(0.34, 0.5), at(0.66, 0.5)], stroke);
         }
         Icon::About => {
             // a letter i

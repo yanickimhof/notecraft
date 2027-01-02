@@ -166,6 +166,13 @@ impl DbUi {
                     }
                     close = true;
                 }
+                if tool(ui, Icon::Stamp, "card_save_template", !locked).clicked() {
+                    Self::keep_card_texts(ws, &card, actions);
+                    match save_as_template(ws, db, &rid) {
+                        Ok(name) => actions.push(DbAction::Note(format!("{} {name}", tr(lang, "template_saved")))),
+                        Err(e) => actions.push(DbAction::Error(e.to_string())),
+                    }
+                }
                 let others: Vec<(String, String)> =
                     crate::tasks::boards(ws).into_iter().filter(|(id, _)| id != db).collect();
                 if !others.is_empty() && !locked {
@@ -300,6 +307,20 @@ impl DbUi {
                 self.labels_menu(ui, ws, db, rid, labels, pal, lang, actions);
             });
 
+            let level = super::quick::level_of(&schema, &ws.dbs[db].rows[rid]);
+            let (shown, color) = level
+                .map_or(("", pal.text), |l| (super::quick::level_name(l, lang), super::quick::level_color(l, pal)));
+            let r = chip(ui, pal, Icon::Flag, shown, None, color, tr(lang, "card_priority"));
+            egui::Popup::menu(&r).show(|ui| {
+                for choice in [Some(0), Some(1), Some(2), None] {
+                    let name = choice.map_or(tr(lang, "priority_none"), |l| super::quick::level_name(l, lang));
+                    if ui.selectable_label(level == choice, name).clicked() {
+                        super::quick::set_priority(ws, db, rid, choice, lang, actions);
+                        ui.close();
+                    }
+                }
+            });
+
             for (key, prop, names, icon) in
                 [("card_due", due, DUE, Icon::Calendar), ("card_start", start, START, Icon::Clock)]
             {
@@ -404,7 +425,7 @@ impl DbUi {
         let schema = ws.dbs[db].schema.clone();
         let labels = schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id);
         let start = schema.properties.iter().find(|p| p.kind == PropKind::Date && is_start(p));
-        let shown = [labels, due_prop(&schema), start];
+        let shown = [labels, due_prop(&schema), start, super::quick::priority_prop(&schema)];
         let depends = depends_prop(&schema, db).map(|p| p.id.clone());
         for p in schema.properties.iter().filter(|p| {
             !matches!(p.kind, PropKind::Title | PropKind::Files)
@@ -570,8 +591,8 @@ impl DbUi {
     }
 }
 
-const LABELS: [&str; 2] = ["Étiquettes", "Labels"];
-const DUE: [&str; 3] = ["Échéance", "Due date", "Due"];
+pub(super) const LABELS: [&str; 2] = ["Étiquettes", "Labels"];
+pub(super) const DUE: [&str; 3] = ["Échéance", "Due date", "Due"];
 const START: [&str; 3] = ["Début", "Start date", "Start"];
 const FILES: [&str; 2] = ["Pièces jointes", "Attachments"];
 
@@ -660,7 +681,7 @@ pub(crate) fn due_prop(schema: &database::Schema) -> Option<&Property> {
 }
 
 /// Add a standard field to the board, the first time it is used.
-fn new_field(
+pub(super) fn new_field(
     ws: &mut Workspace,
     db: &str,
     kind: PropKind,
@@ -679,7 +700,7 @@ fn new_field(
     }
 }
 
-fn values_of(ws: &Workspace, db: &str, rid: &str, p: &Property) -> Vec<String> {
+pub(super) fn values_of(ws: &Workspace, db: &str, rid: &str, p: &Property) -> Vec<String> {
     match ws.dbs[db].rows.get(rid).map(|r| r.value(p)) {
         Some(PropValue::Select(s)) if !s.is_empty() => vec![s],
         Some(PropValue::Multi(v)) => v,
@@ -856,6 +877,40 @@ fn manage_labels(
     ui.add_space(8.0);
 }
 
+/// Keep a card as a starting point: its title, text, unticked steps, labels and priority, but neither
+/// its dates nor its list. A template of the same name is replaced.
+fn save_as_template(ws: &mut Workspace, db: &str, rid: &str) -> notecraft_core::Result<String> {
+    let missing = || notecraft_core::Error::NotFound(rid.to_string());
+    let d = ws.dbs.get(db).ok_or_else(missing)?;
+    let row = d.rows.get(rid).ok_or_else(missing)?.clone();
+    let passing: Vec<String> = d
+        .schema
+        .properties
+        .iter()
+        .filter(|p| matches!(p.kind, PropKind::Date | PropKind::Status | PropKind::UniqueId))
+        .map(|p| p.name.clone())
+        .collect();
+    let older: Vec<String> =
+        d.templates.iter().filter(|(_, t)| t.meta.title == row.meta.title).map(|(id, _)| id.clone()).collect();
+    for id in older {
+        ws.delete_template(db, &id)?;
+    }
+    let id = ws.add_template(db, &row.meta.title)?;
+    if let Some(t) = ws.dbs.get_mut(db).and_then(|d| d.templates.get_mut(&id)) {
+        t.meta.properties = row.meta.properties.clone();
+        t.meta.properties.retain(|name, _| !passing.contains(name));
+        t.meta.icon = row.meta.icon.clone();
+        t.blocks = row.blocks.clone();
+        for b in &mut t.blocks {
+            if let BlockKind::Todo { checked } = &mut b.kind {
+                *checked = false;
+            }
+        }
+    }
+    ws.save_template(db, &id)?;
+    Ok(row.meta.title)
+}
+
 /// The lists in the order the board shows them.
 pub(super) fn in_board_order(p: &Property, view: Option<&View>) -> Property {
     let mut p = p.clone();
@@ -869,7 +924,7 @@ pub(super) fn in_board_order(p: &Property, view: Option<&View>) -> Property {
 }
 
 /// Put a label on the card, creating it when the board does not have it yet.
-fn add_label(ws: &mut Workspace, db: &str, rid: &str, pid: &str, name: &str, actions: &mut Vec<DbAction>) {
+pub(super) fn add_label(ws: &mut Workspace, db: &str, rid: &str, pid: &str, name: &str, actions: &mut Vec<DbAction>) {
     if let Some(p) = ws.dbs.get_mut(db).and_then(|d| d.schema.properties.iter_mut().find(|p| p.id == pid)) {
         if p.option(name).is_none() {
             let color = COLORS[(p.options.len() + 1) % COLORS.len()].to_string();
@@ -1104,7 +1159,12 @@ fn date_of(ws: &Workspace, db: &str, rid: &str, prop: Option<&Property>) -> Opti
 }
 
 /// A date as people say it, and the colour that tells how urgent it is.
-fn day_label(day: jiff::civil::Date, today: jiff::civil::Date, pal: &Palette, lang: Lang) -> (String, Color32) {
+pub(super) fn day_label(
+    day: jiff::civil::Date,
+    today: jiff::civil::Date,
+    pal: &Palette,
+    lang: Lang,
+) -> (String, Color32) {
     if day == today {
         (tr(lang, "card_today").to_string(), pal.accent)
     } else if Some(day) == today.tomorrow().ok() {

@@ -550,3 +550,185 @@ fn the_week_and_the_boards_are_shown_beside_today() {
     h.run();
     assert!(h.query_by_label_contains("1 to do").is_some() || h.query_by_label_contains("Home").is_some());
 }
+
+type State = (DbUi, Workspace, Vec<DbAction>);
+
+/// A board of its own, driven like in the app.
+fn board_harness(cards: &[&str]) -> (Harness<'static, State>, String, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    for title in cards {
+        ws.add_row(&db, None, title).unwrap();
+    }
+    let view = View::new("B", ViewKind::Board);
+    let pal = Palette::light();
+    let id = db.clone();
+    let mut h = Harness::builder().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut State| dbui.board(ui, ws, &id, &view, &pal, Lang::En, actions),
+        (DbUi::default(), ws, Vec::new()),
+    );
+    h.run();
+    (h, db, dir)
+}
+
+fn card(h: &Harness<'_, State>, db: &str, title: &str) -> database::Row {
+    h.state().1.dbs[db].rows.values().find(|r| r.meta.title == title).unwrap().clone()
+}
+
+fn shown(h: &Harness<'_, State>, db: &str, title: &str, prop: &str) -> String {
+    let d = &h.state().1.dbs[db];
+    let p = d.schema.properties.iter().find(|p| p.name == prop).unwrap();
+    card(h, db, title).value(p).display()
+}
+
+fn type_and_enter(h: &mut Harness<'_, State>, text: &str) {
+    h.get_all_by_role(egui::accesskit::Role::TextInput).last().unwrap().focus();
+    h.run();
+    h.get_all_by_role(egui::accesskit::Role::TextInput).last().unwrap().type_text(text);
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+}
+
+#[test]
+fn a_new_card_takes_its_day_label_and_priority_from_the_line() {
+    let (mut h, db, _d) = board_harness(&[]);
+    h.get_all_by_label("+  New").next().unwrap().click();
+    h.run();
+    type_and_enter(&mut h, "Ring the bank tomorrow 14h #urgent !1");
+    let tomorrow = jiff::ZonedDateTime::now().date().tomorrow().unwrap();
+    let due = h.state().1.dbs[&db].schema.properties.iter().find(|p| p.kind == PropKind::Date).unwrap().name.clone();
+    assert_eq!(shown(&h, &db, "Ring the bank", &due), format!("{tomorrow}T14:00"));
+    assert_eq!(shown(&h, &db, "Ring the bank", "Priority"), "High");
+    let d = &h.state().1.dbs[&db];
+    let labels = d.schema.properties.iter().filter(|p| p.kind == PropKind::MultiSelect);
+    assert!(labels.flat_map(|p| &p.options).any(|o| o.name == "urgent"));
+    assert!(h.state().2.is_empty());
+}
+
+#[test]
+fn a_card_is_worked_from_the_keyboard() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    let press = |h: &mut Harness<'static, State>, key| {
+        h.key_press(key);
+        h.run();
+    };
+    // the first arrow only picks the card, without changing it
+    press(&mut h, egui::Key::ArrowDown);
+    press(&mut h, egui::Key::Num2);
+    assert_eq!(shown(&h, &db, "First card", "Priority"), "Medium");
+    press(&mut h, egui::Key::M);
+    let tomorrow = jiff::ZonedDateTime::now().date().tomorrow().unwrap().to_string();
+    let due = h.state().1.dbs[&db].schema.properties.iter().find(|p| p.kind == PropKind::Date).unwrap().name.clone();
+    assert_eq!(shown(&h, &db, "First card", &due), tomorrow);
+    let list = |h: &Harness<'static, State>| {
+        let d = &h.state().1.dbs[&db];
+        let p = d.schema.properties.iter().find(|p| p.kind == PropKind::Status).unwrap();
+        card(h, &db, "First card").value(p).display()
+    };
+    let before = list(&h);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    h.run();
+    assert_ne!(list(&h), before, "the card went to the next list");
+    press(&mut h, egui::Key::Space);
+    assert_eq!(list(&h), "Done");
+    press(&mut h, egui::Key::Space);
+    assert_ne!(list(&h), "Done");
+    press(&mut h, egui::Key::Num0);
+    assert_eq!(shown(&h, &db, "First card", "Priority"), "");
+    press(&mut h, egui::Key::Enter);
+    assert!(h.query_by_label("Open the page").is_some(), "Enter opens the card");
+    assert!(h.state().2.is_empty());
+}
+
+#[test]
+fn a_card_is_kept_as_a_template_and_used_again() {
+    let (mut h, db, _d) = board_harness(&["Trip"]);
+    let rid = card(&h, &db, "Trip").meta.id;
+    let ws = &mut h.state_mut().1;
+    ws.dbs.get_mut(&db).unwrap().rows.get_mut(&rid).unwrap().blocks.push(notecraft_core::blocks::Block::new(
+        notecraft_core::blocks::BlockKind::Todo { checked: true },
+        "Passport",
+    ));
+    h.run();
+    h.get_by_label("Trip").click();
+    h.run();
+    h.get_by_label("Save as template").click();
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(h.state().1.dbs[&db].templates.len(), 1);
+    assert!(h.state().2.iter().any(|a| matches!(a, DbAction::Note(_))), "said in passing");
+
+    h.get_all_by_label("+  New").next().unwrap().click();
+    h.run();
+    h.get_by_label("Templates: Trip").click();
+    h.run();
+    let d = &h.state().1.dbs[&db];
+    let trips: Vec<_> = d.rows.values().filter(|r| r.meta.title == "Trip").collect();
+    assert_eq!(trips.len(), 2);
+    let copy = trips.iter().find(|r| r.meta.id != rid).unwrap();
+    assert_eq!(database::checklist(&copy.blocks), Some((0, 1)), "its steps are to do again");
+}
+
+#[test]
+fn progress_is_set_by_a_click_on_the_bar() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    h.get_by_label("First card").click();
+    h.run();
+    let bar = h.get_by_label("Progress").rect();
+    let at = egui::pos2(bar.left() + bar.width() * 0.5, bar.center().y);
+    h.drag_at(at);
+    h.run();
+    h.drop_at(at);
+    h.run();
+    assert_eq!(card(&h, &db, "First card").meta.progress, 50);
+}
+
+#[test]
+fn a_day_is_picked_in_the_small_month_and_a_priority_in_its_menu() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    h.get_by_label("First card").click();
+    h.run();
+    h.get_by_label("Priority").click();
+    h.run();
+    h.get_by_label("Low").click();
+    h.run();
+    assert_eq!(shown(&h, &db, "First card", "Priority"), "Low");
+    h.get_by_label("Labels").click();
+    h.run();
+    // the field of the menu is the one right under its chip
+    let chip = h.get_by_label("Labels").rect();
+    let field = h
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .filter(|n| n.rect().top() > chip.bottom())
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap();
+    field.focus();
+    h.run();
+    h.event(egui::Event::Text("Errand".into()));
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let d = &h.state().1.dbs[&db];
+    assert!(d.schema.properties.iter().any(|p| p.option("Errand").is_some()));
+}
+
+#[test]
+fn a_task_typed_for_another_day_says_where_it_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(dir.path().join("w")).unwrap();
+    let pal = Palette::light();
+    let mut h = Harness::builder().with_size(Vec2::new(1400.0, 900.0)).allow_missing_glyphs().build_ui_state(
+        move |ui, (dbui, ws, actions): &mut State| dbui.today_page(ui, ws, &pal, Lang::En, actions),
+        (DbUi::default(), ws, Vec::new()),
+    );
+    h.run();
+    type_and_enter(&mut h, "Pay the rent in 3 days");
+    assert!(h.query_by_label_contains("Task added to Tasks").is_some());
+    type_and_enter(&mut h, "Water the plants !1");
+    assert!(h.query_all_by_label_contains("Water the plants").next().is_some());
+    let d = h.state().1.dbs.values().next().unwrap();
+    assert_eq!(d.rows.len(), 2);
+}

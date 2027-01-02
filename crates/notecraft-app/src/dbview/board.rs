@@ -122,6 +122,7 @@ impl DbUi {
             .into_iter()
             .filter(|p| depends_prop(&schema, db).is_none_or(|d| d.id != p.id))
             .filter(|p| p.kind != PropKind::Title && p.id != gprop.id && project.as_ref().is_none_or(|d| d.id != p.id))
+            .filter(|p| super::quick::priority_prop(&schema).is_none_or(|q| q.id != p.id))
             .cloned()
             .collect();
         let today = jiff::ZonedDateTime::now().date();
@@ -242,9 +243,9 @@ impl DbUi {
                                                     if let Some(p) = labels {
                                                         label_dots(ui, p, &row.value(p), pal);
                                                     }
-                                                    let text = RichText::new(format!("{icon}{title}"))
-                                                        .size(14.0)
-                                                        .color(pal.text);
+                                                    let level = super::quick::level_of(&schema, row);
+                                                    let text = format!("{icon}{title}");
+                                                    let text = super::quick::titled(level, &text, 14.0, pal);
                                                     ui.add(egui::Label::new(text).wrap());
                                                 });
                                                 // the due date of a card: its first date that is filled in
@@ -365,18 +366,22 @@ impl DbUi {
                                 if card.clicked() {
                                     self.open_card(ws, db, rid);
                                 }
-                                // shortcuts on the card under the pointer, when nothing is being typed
-                                let idle = self.card.is_none() && ui.memory(|m| m.focused()).is_none();
-                                if idle && ui.rect_contains_pointer(rect) {
-                                    let pressed = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-                                    if pressed(egui::Key::Enter) || pressed(egui::Key::E) || pressed(egui::Key::T) {
-                                        self.open_card(ws, db, rid);
-                                    } else if pressed(egui::Key::N) {
-                                        // the letter itself must not end up in the new card
-                                        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
-                                        self.composer = Some((view.id.clone(), g.key.clone()));
-                                        self.composer_text.clear();
-                                        self.composer_focus = true;
+                                // the card under a moving pointer is the one the keys act on
+                                if card.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
+                                    self.cursor = Some((db.to_string(), rid.clone()));
+                                }
+                                if self.cursor.as_ref().is_some_and(|(d, r)| d == db && r == rid) {
+                                    if self.cursor_reveal {
+                                        self.cursor_reveal = false;
+                                        ui.scroll_to_rect(rect, None);
+                                    }
+                                    if !card.hovered() {
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            CornerRadius::same(crate::theme::RADIUS_BOX),
+                                            Stroke::new(2.0, pal.accent),
+                                            StrokeKind::Outside,
+                                        );
                                     }
                                 }
                                 ui.add_space(4.0);
@@ -392,10 +397,19 @@ impl DbUi {
                                 to_archive = g.rows.clone();
                             }
                             if self.composer.as_ref() == Some(&column) {
-                                if let Some(title) = self.composer_field(ui, pal, lang) {
+                                let mut wanted = self.composer_field(ui, pal, lang).map(|title| (title, None));
+                                if self.composer.is_some() {
+                                    if let Some(picked) = self.composer_extras(ui, ws, db, pal, lang) {
+                                        let title = std::mem::take(&mut self.composer_text).trim().to_string();
+                                        wanted = Some((title, Some(picked)));
+                                        self.composer = None;
+                                    }
+                                }
+                                if let Some((title, template)) = wanted {
                                     let group = Some((gprop.id.clone(), g.key.clone()));
                                     let project = project.as_ref().zip(picked.as_ref());
-                                    self.add_card(ws, db, &view.id, group, &title, project, actions);
+                                    let template = template.as_deref();
+                                    self.add_card(ws, db, &view.id, group, &title, template, project, lang, actions);
                                 }
                             } else {
                                 let add = ui.add(egui::Button::new(
@@ -457,6 +471,8 @@ impl DbUi {
             ui.ctx().request_repaint();
         }
         let ordered = super::card::in_board_order(&gprop, Some(view));
+        self.board_keys(ui, ws, db, view, &groups, &gprop, lang, actions);
+        self.keys_help(ui.ctx(), pal, lang);
         self.card_dialog(ui.ctx(), ws, db, &ordered, pal, lang, actions);
         for rid in to_archive {
             super::card::set_archived(ws, db, &rid, true, actions);
@@ -531,6 +547,11 @@ impl DbUi {
             );
             if !text.is_empty() && ui.link(tr(lang, "clear")).clicked() {
                 text.clear();
+            }
+            let keys = ui.add(egui::Button::new(RichText::new("?").size(13.0).color(pal.text_faint)).frame(false));
+            crate::widgets::a11y(&keys, tr(lang, "keys_title"));
+            if keys.on_hover_text(tr(lang, "keys_title")).clicked() {
+                self.keys_shown = true;
             }
             if put_away > 0 {
                 let label = if showing {
@@ -622,6 +643,16 @@ impl DbUi {
         if !r.lost_focus() {
             return None;
         }
+        // a click on a template right under the field must not close it first
+        let to_template = self.template_area.is_some_and(|area| {
+            ui.input(|i| {
+                (i.pointer.any_down() || i.pointer.any_released())
+                    && i.pointer.interact_pos().is_some_and(|p| area.contains(p))
+            })
+        });
+        if to_template {
+            return None;
+        }
         let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
         let title = std::mem::take(&mut self.composer_text).trim().to_string();
         if enter && !title.is_empty() {
@@ -632,6 +663,58 @@ impl DbUi {
         (!escape && !title.is_empty()).then_some(title)
     }
 
+    /// Under the new card field: what was understood, and the templates of the board.
+    /// Returns the template that was clicked.
+    fn composer_extras(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        db: &str,
+        pal: &Palette,
+        lang: Lang,
+    ) -> Option<String> {
+        let today = jiff::ZonedDateTime::now().date();
+        let typed = crate::capture::read(&self.composer_text, today, &[]);
+        let said = super::quick::understood(&typed, today, pal, lang);
+        if !said.is_empty() {
+            ui.label(RichText::new(said.join("  ·  ")).size(12.0).color(pal.accent));
+        }
+        let templates: Vec<(String, String)> =
+            ws.dbs.get(db)?.templates.iter().map(|(id, t)| (id.clone(), t.meta.title.clone())).collect();
+        if templates.is_empty() {
+            self.template_area = None;
+            return None;
+        }
+        let mut picked = None;
+        let mut removed = None;
+        let area = ui
+            .horizontal_wrapped(|ui| {
+                ui.set_max_width(CARD_WIDTH + 24.0);
+                ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                for (id, name) in &templates {
+                    let name = if name.is_empty() { tr(lang, "untitled") } else { name };
+                    let r = ui.add(egui::Button::new(RichText::new(name).size(12.0).color(pal.text_secondary)));
+                    crate::widgets::a11y(&r, &format!("{}: {name}", tr(lang, "templates")));
+                    r.context_menu(|ui| {
+                        if ui.button(tr(lang, "remove")).clicked() {
+                            removed = Some(id.clone());
+                            ui.close();
+                        }
+                    });
+                    if r.on_hover_text(tr(lang, "templates")).clicked() {
+                        picked = Some(id.clone());
+                    }
+                }
+            })
+            .response
+            .rect;
+        self.template_area = Some(area);
+        if let Some(id) = removed {
+            let _ = ws.delete_template(db, &id);
+        }
+        picked
+    }
+
     /// Add a titled card to a column without leaving the board.
     #[allow(clippy::too_many_arguments)]
     fn add_card(
@@ -640,12 +723,17 @@ impl DbUi {
         db: &str,
         view_id: &str,
         group: Option<(String, Option<String>)>,
-        title: &str,
+        line: &str,
+        template: Option<&str>,
         project: Option<(&Property, &String)>,
+        lang: Lang,
         actions: &mut Vec<DbAction>,
     ) {
         let before = actions.len();
-        let Some(rid) = self.add_row(ws, db, view_id, None, group, actions) else { return };
+        let typed = crate::capture::read(line, jiff::ZonedDateTime::now().date(), &[]);
+        let named = template.and_then(|t| ws.dbs.get(db)?.templates.get(t)).map(|t| t.meta.title.clone());
+        let title = if typed.title.is_empty() { named.unwrap_or_default() } else { typed.title.clone() };
+        let Some(rid) = self.add_row(ws, db, view_id, template, group, actions) else { return };
         // a new row normally opens as a page: a card stays on its board
         let mut at = 0;
         actions.retain(|a| {
@@ -653,7 +741,7 @@ impl DbUi {
             at <= before || !matches!(a, DbAction::Open(_))
         });
         if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(&rid)) {
-            row.meta.title = title.to_string();
+            row.meta.title = title;
             // a card added under a project belongs to it
             if let Some((p, id)) = project {
                 row.set_value(p, PropValue::Multi(vec![id.clone()]));
@@ -663,6 +751,7 @@ impl DbUi {
         if let Err(e) = ws.save_row(db, &rid) {
             actions.push(DbAction::Error(e.to_string()));
         }
+        super::quick::apply(ws, db, &rid, &typed, typed.day, lang, actions);
     }
 
     /// The project chips above a board, with the progress of the picked one. Returns the picked row id.
