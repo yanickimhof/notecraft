@@ -38,8 +38,8 @@ impl DbUi {
 
     /// A card that left the board (filtered, archived, trashed) is no longer picked.
     pub(super) fn keep_selected(&mut self, db: &str, columns: &[database::Group]) {
+        // a page may show several boards: each one minds its own cards only
         if self.selected.0 != db {
-            self.selected.1.clear();
             return;
         }
         self.selected.1.retain(|rid| columns.iter().any(|g| g.rows.contains(rid)));

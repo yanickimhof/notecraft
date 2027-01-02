@@ -922,6 +922,18 @@ fn picked_cards_are_completed_together_and_undone_in_one_step() {
 }
 
 #[test]
+fn another_board_on_the_same_page_leaves_the_picked_cards_alone() {
+    let (mut h, db, _d) = board_harness(&["One"]);
+    h.get_by_label("One").click_modifiers(egui::Modifiers::COMMAND);
+    h.run();
+    h.state_mut().0.keep_selected("another board", &[]);
+    h.run();
+    h.get_by_label("1 selected");
+    let id = card(&h, &db, "One").meta.id;
+    assert!(h.state().0.is_selected(&db, &id));
+}
+
+#[test]
 fn shift_click_picks_the_cards_in_between_and_clear_lets_them_go() {
     let (mut h, _db, _d) = board_harness(&["One", "Two", "Three"]);
     h.get_by_label("One").click_modifiers(egui::Modifiers::COMMAND);
