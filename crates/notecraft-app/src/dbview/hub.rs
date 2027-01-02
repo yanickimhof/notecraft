@@ -143,6 +143,16 @@ impl DbUi {
                     self.week_offset = 0;
                 }
             }
+            ui.add_space(6.0);
+            if ui.button(tr(lang, "ics_export_short")).clicked() {
+                // what the planner shows: the days of the week, and what is overdue in this one
+                let shown = found.iter().filter(|e| {
+                    e.due.is_some_and(|d| (start..=end).contains(&d) || (self.week_offset == 0 && d < today))
+                });
+                let cards = shown.map(|e| (e.db.clone(), e.row.clone())).collect();
+                let name = format!("{} {start}", tr(lang, "hub_week"));
+                actions.push(DbAction::ExportCalendar(cards, name));
+            }
         });
         let answer = self.calendar.week(ui.ctx(), start);
         if let Some(Err(problem)) = &answer {

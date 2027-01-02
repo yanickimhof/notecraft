@@ -216,6 +216,7 @@ impl NcApp {
                 let mut remind = false;
                 let mut export_as: Option<notecraft_core::render::Format> = None;
                 let mut email = false;
+                let mut calendar = false;
                 let mut trash = false;
                 let mut duplicate = false;
                 let mut toggle_lock = false;
@@ -322,6 +323,10 @@ impl NcApp {
                                 email = true;
                                 ui.close();
                             }
+                        }
+                        if matches!(doc, DocId::Database(_)) && ui.button(self.t("ics_export")).clicked() {
+                            calendar = true;
+                            ui.close();
                         }
                         if has_subpages {
                             ui.separator();
@@ -445,6 +450,9 @@ impl NcApp {
                 }
                 if let Some(f) = export_as {
                     self.export_page_format(&doc, f, subpages);
+                }
+                if calendar {
+                    self.export_board_calendar(&doc);
                 }
                 if email {
                     self.email_page(&doc, subpages);

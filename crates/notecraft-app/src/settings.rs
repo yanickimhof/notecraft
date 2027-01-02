@@ -303,6 +303,7 @@ impl NcApp {
             });
             note(ui, &pal, tr(lang, "calendar_option_sub"));
         }
+        self.capture_row(ui);
         if let Some(root) = self.ws.as_ref().map(|w| w.root.clone()) {
             srow(ui, &pal, tr(lang, "files_notes"), &tilde(&root), None, |ui| {
                 if text_link(ui, &pal, tr(lang, "show_short")).clicked() {

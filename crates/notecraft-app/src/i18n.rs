@@ -2076,6 +2076,27 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("ai_on_selection", "On the selected text", "Sur le texte sélectionné"),
     ("ai_on_page", "On the whole page", "Sur toute la page"),
     ("copy", "Copy", "Copier"),
+    // calendar file
+    ("ics_export", "Calendar file (.ics)", "Fichier calendrier (.ics)"),
+    ("ics_export_short", "Export calendar", "Exporter le calendrier"),
+    ("ics_nothing", "No dated card to export.", "Aucune carte datée à exporter."),
+    ("ics_locked", "Locked cards left out:", "Cartes verrouillées écartées :"),
+    // capture from a phone
+    ("capture_title", "Capture from a phone", "Saisie depuis un téléphone"),
+    (
+        "capture_sub",
+        "Text files saved in a folder become tasks",
+        "Les fichiers texte enregistrés dans un dossier deviennent des tâches",
+    ),
+    ("capture_pick", "Folder the phone saves into", "Dossier où le téléphone enregistre"),
+    ("capture_change", "Change folder", "Changer de dossier"),
+    (
+        "capture_in_notes",
+        "Choose a folder outside your notes folder.",
+        "Choisissez un dossier hors du dossier de vos notes.",
+    ),
+    ("capture_made", "Tasks captured:", "Tâches reçues :"),
+    ("capture_refused", "Not taken, too large or not text:", "Non repris, trop volumineux ou pas du texte :"),
 ];
 
 pub fn tr(lang: Lang, key: &str) -> &'static str {

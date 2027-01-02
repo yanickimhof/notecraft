@@ -99,6 +99,9 @@ fn tasks_board(ws: &mut Workspace, chosen: &str, lang: Lang) -> notecraft_core::
 pub(crate) struct Added {
     pub board: String,
     pub day: jiff::civil::Date,
+    /// The database and the card made.
+    pub db: String,
+    pub row: String,
 }
 
 /// What a typed line says, `@` naming one of the boards.
@@ -141,7 +144,7 @@ pub(super) fn add_on(
     let day = typed.day.unwrap_or(day);
     super::quick::apply(ws, &db, &rid, &typed, Some(day), lang, actions);
     let board = ws.dbs[&db].schema.title.clone();
-    Some(Added { board, day })
+    Some(Added { board, day, db, row: rid })
 }
 
 /// A new task, due today unless the line says otherwise.
@@ -257,6 +260,13 @@ impl DbUi {
                     if found.is_empty() {
                         ui.add_space(20.0);
                         ui.label(RichText::new(tr(lang, "today_empty")).color(pal.text_secondary));
+                    } else {
+                        ui.add_space(20.0);
+                        let text = RichText::new(tr(lang, "ics_export_short")).size(13.0).color(pal.text_secondary);
+                        if ui.add(egui::Button::new(text).frame_when_inactive(false)).clicked() {
+                            let cards = found.iter().map(|t| (t.db.clone(), t.row.clone())).collect();
+                            actions.push(DbAction::ExportCalendar(cards, tr(lang, "nav_today").to_string()));
+                        }
                     }
                 });
             });

@@ -580,7 +580,8 @@ fn the_calendar_shows_the_events_of_the_day_beside_the_tasks() {
     assert!(h.query_by_label_contains("No access to the calendar").is_some());
     h.state_mut().0.calendar.set_enabled(false);
     h.run();
-    assert!(h.query_by_label_contains("calendar").is_none());
+    assert!(h.query_by_label("Lunch").is_none());
+    assert!(h.query_by_label_contains("No access to the calendar").is_none());
 }
 
 type State = (DbUi, Workspace, Vec<DbAction>);

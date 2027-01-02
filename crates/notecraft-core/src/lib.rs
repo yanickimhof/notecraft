@@ -24,10 +24,12 @@
 
 pub mod backup;
 pub mod blocks;
+pub mod capture_folder;
 pub mod cards;
 pub mod conflict;
 pub mod database;
 mod docx_parts;
+pub mod export_ics;
 pub mod formula;
 pub mod frontmatter;
 pub mod fsutil;
@@ -35,6 +37,7 @@ pub mod graph;
 pub mod history;
 pub mod ids;
 pub mod import_any;
+pub mod import_board;
 pub mod import_check;
 pub mod import_csv;
 pub mod import_docx;

@@ -72,6 +72,10 @@ pub struct Prefs {
     pub text_percent: u32,
     /// Id of the database receiving the tasks typed on the Today page.
     pub task_inbox: String,
+    /// Where a phone saves the text files that become tasks; `None` turns capture off.
+    pub capture_folder: Option<PathBuf>,
+    /// When that folder was chosen (seconds since 1970): older files are left alone.
+    pub capture_since: u64,
     /// AI engine choices (the API key is never here: it lives in the Keychain).
     pub ai: crate::ai_panel::AiPrefs,
     /// Meeting notes: speech model, language and note template.
@@ -141,6 +145,8 @@ impl Default for Prefs {
             zoom: theme::ZOOM_DEFAULT,
             text_percent: 100,
             task_inbox: String::new(),
+            capture_folder: None,
+            capture_since: 0,
             ai: crate::ai_panel::AiPrefs::default(),
             meeting: crate::meeting::MeetingPrefs::default(),
             semantic: Default::default(),
@@ -231,6 +237,7 @@ pub struct NcApp {
     pub reminder_edit: Option<crate::remind::ReminderEdit>,
     /// What the background reminders were last told to look at.
     pub reminder_watch: Option<crate::background::Watch>,
+    pub(crate) phone: crate::phone_capture::PhoneCapture,
     pub reminders_open: bool,
     pub graph_open: bool,
     pub graph: Option<crate::graph_view::GraphState>,
@@ -369,6 +376,7 @@ impl NcApp {
             shot_scroll: args.scroll,
             reminder_edit: None,
             reminder_watch: None,
+            phone: Default::default(),
             reminders_open: false,
             graph_open: false,
             tag_view: None,
@@ -968,6 +976,7 @@ impl NcApp {
                 DbAction::EditTemplate(db, t) => self.navigate(Target::Template(db, t)),
                 DbAction::Error(e) => self.notify(e),
                 DbAction::Note(text) => self.notify(text),
+                DbAction::ExportCalendar(cards, name) => self.export_calendar(&cards, &name),
             }
         }
     }
@@ -1149,6 +1158,7 @@ impl eframe::App for NcApp {
         }
         self.poll_reminders(&ctx);
         self.poll_import(&ctx);
+        self.poll_phone_capture(&ctx);
         self.poll_publish(&ctx);
         self.poll_update(&ctx);
         self.poll_mcp_check(&ctx);
