@@ -56,6 +56,7 @@ pub mod platform;
 pub mod publications;
 pub mod publish_html;
 pub mod reminder;
+pub mod reminder_watch;
 pub mod render;
 pub mod sample;
 pub mod search;
