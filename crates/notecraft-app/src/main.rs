@@ -30,6 +30,7 @@ mod meeting;
 mod mermaid;
 mod mermaid_more;
 mod pageview;
+mod phone_capture;
 mod platform;
 mod present;
 mod publish;
