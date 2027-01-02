@@ -54,6 +54,23 @@ A task is a card, and a card is a page. **Today** (in the side bar) shows what i
 - **Undo** from the note at the bottom, or with ⌘Z, for a few seconds after a card was completed, dated, archived or trashed.
 - **Open a card** to set its status, labels, priority, date, reminder, repetition, steps and files. **More** holds Duplicate, Save as template, Move to and Archive.
 - **Templates**: a card saved as a template is offered under the field of a new card.
+- **Several cards at once**: ⌘ click or X picks cards, ⇧ click picks a run in a column, then one choice applies to all of them.
+- **Repeat**: choose a rhythm, or an interval under "Every". With "After completion", the next date is counted from the day you finish the card. A repeating card stays a single card: once completed it returns to the first list with its next date.
+- **Duration**: pick one in the card, or put `~` in front in quick entry (`Write summary ~30m`). Today and Week add them up per day.
+- **Board rules** (menu of the board view): tick all steps when a card is completed, and archive completed cards after a number of days. Both are off by default. Turning on archiving applies at once to cards completed before that delay.
+
+### Reminders and calendar (macOS)
+
+Both are off by default, in Settings.
+
+- **Reminders when closed** installs a small background task that checks the last opened folder every minute; switching it off removes it. macOS may say that a background item was added.
+- **Calendar in Today and Week** shows your events, read only, never saved. If access was refused, allow it in System Settings, Privacy & Security, Calendars.
+
+### In and out
+
+- **Capture from a phone**: turn it on in Settings and choose a folder in iCloud Drive or OneDrive. While NøteCraft is running, each new .txt or .md file saved there becomes a task and moves to a `done` subfolder. The first line is read like a task typed on Today, the following lines become the notes of the card.
+- **Export calendar** (.ics), from a board, Today or Week: a copy taken at that moment. Locked cards are never included.
+- **Import a board** from its JSON export, from the Import menu. The "Import report" page lists what was left out.
 
 ### Keys on a board
 
@@ -87,7 +104,7 @@ All of these are in the page menu (•••).
 
 ### Import
 
-From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV and Markdown (a zip, a file or a folder). Skipped items are listed in an "Import report" page.
+From Evernote, Obsidian, Bear, Joplin, Word, HTML, CSV, Markdown (a zip, a file or a folder) and a board in JSON. Skipped items are listed in an "Import report" page.
 
 ### Publish on the web (optional)
 

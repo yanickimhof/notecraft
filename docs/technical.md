@@ -4,7 +4,7 @@ For developers and anyone who wants to know how it works. The everyday descripti
 
 ## Build and run
 
-Requirements: Rust (stable) and the Xcode command line tools on macOS.
+Requirements: Rust 1.101 (pinned in `rust-toolchain.toml`) and the Xcode command line tools on macOS.
 
 ```sh
 cargo build --release            # core, CLI, app, MCP server, AI client

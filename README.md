@@ -18,7 +18,7 @@ Every page is a plain Markdown file in a folder you choose. Open it with any edi
 
 Turn any collection into a database and look at it as a table, board, list, calendar, gallery, chart, timeline or dashboard.
 
-Any database with a status is also a task board: type "call tomorrow 2pm #urgent !1" and the card gets its day, hour, label and priority. Today and the week gather what is due across boards, and a board can be worked from the keyboard.
+Any database with a status is also a task board: type "call tomorrow 2pm #urgent !1" and the card gets its day, hour, label and priority. Today and the week gather what is due across boards, and a board can be worked from the keyboard. Cards repeat, carry durations, depend on one another and can be captured from your phone.
 
 ![A board](docs/brand/tables.png)
 
@@ -34,7 +34,7 @@ Use a local model with Ollama and nothing leaves your Mac. Cloud AI with your ow
 
 ![The AI assistant](docs/brand/private.png)
 
-**Also inside:** tabs, dark mode, reminders, backlinks, web publishing, import from other apps, English and French.
+**Also inside:** tabs, dark mode, reminders (even when the app is closed), your calendar next to your tasks, backlinks, web publishing, import from other apps, English and French.
 
 ## Install in one minute
 

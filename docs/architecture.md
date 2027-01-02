@@ -31,6 +31,10 @@ Dependencies point one way: `app`, `cli` and `mcp` depend on `core`; `app` also 
 
 The search index is a rebuildable cache stored outside the workspace, in `~/Library/Application Support/NoteCraft/indexes/<hash of the workspace path>/index.db`, so that a synced folder never carries it. Every write goes to a temporary file in the same folder, is flushed, then renamed over the target.
 
+## Reminders and calendar (macOS)
+
+Both are off by default. Reminders while the app is closed use a LaunchAgent that runs the app with `--check-reminders` every minute (`core/src/reminder_watch.rs` records what was sent). Calendar events are read by a small Swift EventKit helper, `notecraft-app/macos/calendar.swift`, compiled into the bundle by `scripts/bundle-macos.sh`; they are shown and never written to the notes folder.
+
 ## Publishing on the web
 
 Optional, on the person's own Cloudflare account: one Worker (`notecraft-pub`) serves the files kept in one KV namespace, under a random secret in the address. `notecraft-ai/src/publish.rs` talks to Cloudflare, `notecraft-app/src/publish.rs` prepares what is sent and keeps the record.

@@ -55,8 +55,8 @@ The workspace can also be given with the `NOTECRAFT_WORKSPACE` environment varia
 | `delete_template` | Delete a row template (needs `--allow-delete`). |
 | `rename_property` | Rename a property (row files follow). |
 | `delete_property` | Delete a property and its values. |
-| `add_row` | Add a row (a card) with properties and an optional Markdown body; also `reminder`, `repeat`, `progress`, `archived`. Without a status it goes to the first list. |
-| `update_row` | Change a row's title, properties, or append Markdown to its body; also `reminder`, `repeat` (daily, weekly, monthly), `progress` (cards without a checklist) and `archived`. |
+| `add_row` | Add a row (a card) with properties and an optional Markdown body; also `reminder`, `repeat`, `duration`, `progress`, `archived`. Without a status it goes to the first list. |
+| `update_row` | Change a row's title, properties, or append Markdown to its body; also `reminder`, `repeat` (daily, weekdays, weekly, monthly, or an interval such as `3d`, `2w`, `6m`; prefix `after:` to count from completion), `duration` (`30m`, `1h30`, `1d` of 8 hours), `progress` (cards without a checklist) and `archived`. |
 | `move_card` | Take a card to another board; lines tied to it follow. |
 | `add_list` | Add a list (column) to a board. |
 | `rename_list` | Rename a list; its cards follow. |
