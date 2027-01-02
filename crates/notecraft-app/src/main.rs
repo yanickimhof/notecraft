@@ -12,7 +12,9 @@ mod ai_panel;
 mod ai_review;
 mod app;
 mod app_icon;
+mod background;
 mod backups;
+mod calendar;
 mod capture;
 mod dbview;
 mod demo;
@@ -88,6 +90,11 @@ fn parse_args() -> Result<(Args, Option<PathBuf>), String> {
 
 fn main() -> eframe::Result {
     notecraft_core::log::install_panic_hook();
+    // the background run of the reminders: no window, no Dock icon
+    if std::env::args().nth(1).as_deref() == Some(background::ARG) {
+        background::check();
+        return Ok(());
+    }
     let (args, icns) = match parse_args() {
         Ok(a) => a,
         Err(e) => {

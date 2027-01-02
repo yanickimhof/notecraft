@@ -551,6 +551,38 @@ fn the_week_and_the_boards_are_shown_beside_today() {
     assert!(h.query_by_label_contains("1 to do").is_some() || h.query_by_label_contains("Home").is_some());
 }
 
+#[test]
+fn the_calendar_shows_the_events_of_the_day_beside_the_tasks() {
+    use crate::calendar::{Event, Problem};
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "Home").unwrap();
+    ws.add_row(&db, None, "Paint").unwrap();
+    let today = jiff::ZonedDateTime::now().date();
+    let week = super::hub::monday(today, 0);
+    let noon = today.at(12, 0, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::system()).unwrap();
+    let start = noon.timestamp().as_second();
+    let mut dbui = DbUi::default();
+    dbui.calendar.put(week, Ok(vec![Event { title: "Lunch".into(), start, end: start + 3600, all_day: false }]));
+    let pal = Palette::light();
+    let mut h = Harness::builder().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut State| dbui.today_page(ui, ws, &pal, Lang::En, actions),
+        (dbui, ws, Vec::new()),
+    );
+    h.run();
+    assert!(h.query_by_label("Lunch").is_some());
+    assert!(h.query_by_label("12:00–13:00").is_some());
+    h.get_by_label("Week").click();
+    h.run();
+    assert!(h.query_by_label("12:00  Lunch").is_some());
+    h.state_mut().0.calendar.put(week, Err(Problem::Denied));
+    h.run();
+    assert!(h.query_by_label_contains("No access to the calendar").is_some());
+    h.state_mut().0.calendar.set_enabled(false);
+    h.run();
+    assert!(h.query_by_label_contains("calendar").is_none());
+}
+
 type State = (DbUi, Workspace, Vec<DbAction>);
 
 /// A board of its own, driven like in the app.

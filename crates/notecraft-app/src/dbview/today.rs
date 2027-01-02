@@ -204,6 +204,7 @@ impl DbUi {
                         super::hub::HubTab::Today => {}
                     }
                     self.today_field(ui, ws, today, pal, lang, actions);
+                    self.today_events(ui, today, pal, lang);
                     let mut section = None;
                     for t in &found {
                         if section != Some(t.when) {
@@ -275,6 +276,42 @@ impl DbUi {
         }
         self.hub_card(ui, ws, pal, lang, actions);
         self.undo_ui(ui.ctx(), ws, pal, lang, actions);
+    }
+
+    /// The day's events of the system calendar, above the tasks; nothing there can be changed.
+    fn today_events(&mut self, ui: &mut Ui, today: jiff::civil::Date, pal: &Palette, lang: Lang) {
+        let Some(answer) = self.calendar.week(ui.ctx(), super::hub::monday(today, 0)) else { return };
+        let lines = match &answer {
+            Ok(events) => crate::calendar::on_day(events, today, &jiff::tz::TimeZone::system()),
+            Err(_) => Vec::new(),
+        };
+        if answer.is_ok() && lines.is_empty() {
+            return;
+        }
+        ui.add_space(20.0);
+        ui.label(RichText::new(tr(lang, "calendar")).size(13.0).strong().color(pal.text_secondary));
+        ui.add_space(4.0);
+        if let Err(problem) = answer {
+            ui.label(RichText::new(tr(lang, problem.key())).size(13.0).color(pal.text_secondary));
+        }
+        for line in lines {
+            ui.horizontal_top(|ui| {
+                let time = match (&line.from, &line.to) {
+                    (None, None) => tr(lang, "calendar_all_day").to_string(),
+                    (from, to) => format!("{}–{}", from.as_deref().unwrap_or(""), to.as_deref().unwrap_or("")),
+                };
+                ui.allocate_ui_with_layout(
+                    egui::vec2(100.0, 20.0),
+                    egui::Layout::left_to_right(egui::Align::Min),
+                    |ui| {
+                        ui.set_min_width(100.0);
+                        ui.label(RichText::new(time).size(12.0).color(pal.text_secondary));
+                    },
+                );
+                let title = if line.title.is_empty() { tr(lang, "untitled") } else { &line.title };
+                ui.add(egui::Label::new(RichText::new(title).size(13.0).color(pal.text)).wrap());
+            });
+        }
     }
 
     /// The one field where tasks are typed, and under it where the task goes and what was understood.

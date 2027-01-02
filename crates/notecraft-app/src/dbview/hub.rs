@@ -73,7 +73,7 @@ fn entries(ws: &Workspace) -> Vec<Entry> {
 }
 
 /// Monday of the week `offset` weeks from the one of `today`.
-fn monday(today: jiff::civil::Date, offset: i64) -> jiff::civil::Date {
+pub(super) fn monday(today: jiff::civil::Date, offset: i64) -> jiff::civil::Date {
     let back = i64::from(today.weekday().to_monday_zero_offset());
     today.checked_add(jiff::Span::new().days(offset * 7 - back)).unwrap_or(today)
 }
@@ -144,6 +144,17 @@ impl DbUi {
                 }
             }
         });
+        let answer = self.calendar.week(ui.ctx(), start);
+        if let Some(Err(problem)) = &answer {
+            ui.add_space(4.0);
+            ui.label(RichText::new(tr(lang, problem.key())).size(13.0).color(pal.text_secondary));
+        }
+        let events = answer.and_then(Result::ok).unwrap_or_default();
+        let zone = jiff::tz::TimeZone::system();
+        let on = |column: Column| match column {
+            Column::Day(d) => crate::calendar::on_day(&events, d, &zone),
+            Column::Late | Column::NoDate => Vec::new(),
+        };
         ui.add_space(8.0);
         // what was due before this week and is still open has a column of its own
         let overdue = |e: &Entry| e.due.is_some_and(|d| d < start && d < today);
@@ -160,7 +171,8 @@ impl DbUi {
         let width = ((ui.available_width() - (count - 1.0) * 6.0) / count).clamp(112.0, 200.0);
         // every day is as tall as the fullest one
         let fullest = columns.iter().map(|c| found.iter().filter(|e| holds(*c, e)).count()).max().unwrap_or(0);
-        let tall = (fullest as f32 * 66.0 + 32.0).max(320.0);
+        let busiest = columns.iter().map(|c| on(*c).len()).max().unwrap_or(0);
+        let tall = (fullest as f32 * 66.0 + busiest as f32 * 34.0 + 32.0).max(320.0);
         // on a narrow window the planner opens with today in sight
         let seen = Id::unique("week-seen");
         let frame_nr = ui.ctx().cumulative_frame_nr();
@@ -188,6 +200,18 @@ impl DbUi {
                                 ),
                             };
                             ui.label(RichText::new(name).size(12.0).strong().color(colour));
+                            // the calendar of the system, above the cards: read only
+                            for line in on(column) {
+                                let time = match (&line.from, &line.to) {
+                                    (Some(from), _) => from.clone(),
+                                    (None, Some(to)) => format!("–{to}"),
+                                    (None, None) => tr(lang, "calendar_all_day").to_string(),
+                                };
+                                let title = if line.title.is_empty() { tr(lang, "untitled") } else { &line.title };
+                                let text = format!("{time}  {title}");
+                                let text = RichText::new(text).size(12.0).color(pal.text_secondary);
+                                ui.add(egui::Label::new(text).truncate()).on_hover_text(title);
+                            }
                             for e in found.iter().filter(|e| holds(column, e)) {
                                 let id = Id::unique(("planned", &e.db, &e.row));
                                 let title = if e.title.is_empty() { tr(lang, "untitled") } else { &e.title };

@@ -12,6 +12,9 @@ cp target/release/notecraft-app "$APP/Contents/MacOS/NoteCraft"
 cp target/release/notecraft-mcp "$APP/Contents/MacOS/notecraft-mcp"
 # macOS is case-insensitive: the CLI cannot be called "notecraft" next to the "NoteCraft" executable
 cp target/release/notecraft "$APP/Contents/MacOS/notecraft-cli"
+# reads the macOS calendar for Today and Week (an option, off by default)
+swiftc -O -target "$(uname -m)-apple-macos11.0" -o "$APP/Contents/MacOS/notecraft-calendar" \
+  crates/notecraft-app/macos/calendar.swift
 # the .icns is rendered from assets/icon.svg at build time and embedded in the binary
 "$APP/Contents/MacOS/NoteCraft" --export-icns "$APP/Contents/Resources/NoteCraft.icns"
 cp LICENSE THIRD_PARTY_MODELS.md THIRD_PARTY_FONTS.md "$APP/Contents/Resources/"
@@ -32,6 +35,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSMicrophoneUsageDescription</key><string>NoteCraft records the microphone only when you start a meeting. The audio is transcribed on this Mac and kept on it for 30 days, unless you switch that off in the settings.</string>
   <key>NSAudioCaptureUsageDescription</key><string>NoteCraft records what this Mac plays, for example the other people in a video call, only when you choose it in a meeting block. The audio is transcribed on this Mac and kept on it for 30 days, unless you switch that off in the settings.</string>
+  <key>NSCalendarsUsageDescription</key><string>NoteCraft reads your calendar to show the events of the day beside your tasks, only if you switch this on. It never changes it.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>NoteCraft reads your calendar to show the events of the day beside your tasks, only if you switch this on. It never changes it.</string>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Yanick Imhof. Free for non-commercial use (PolyForm Noncommercial 1.0.0).</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleDevelopmentRegion</key><string>en</string>

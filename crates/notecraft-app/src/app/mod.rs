@@ -86,6 +86,10 @@ pub struct Prefs {
     pub demo_seen: bool,
     /// Asks GitHub once at start whether a newer version exists.
     pub check_updates: bool,
+    /// Reminders while the application is closed (macOS): registers a LaunchAgent. Off by default.
+    pub remind_closed: bool,
+    /// The events of the macOS calendar in Today and Week, read only. Off by default.
+    pub calendar: bool,
     /// Title of the page the quick note is added to.
     pub quick_note_page: String,
     /// The quick note page was pinned to the favourites once (never again, so unpinning sticks).
@@ -144,6 +148,8 @@ impl Default for Prefs {
             onboarded: false,
             demo_seen: false,
             check_updates: true,
+            remind_closed: false,
+            calendar: false,
             quick_note_page: "Inbox".to_string(),
             quick_note_pinned: false,
             tabs: Vec::new(),
@@ -223,6 +229,8 @@ pub struct NcApp {
     /// Fixed scroll offset of the page view (screenshots only).
     pub shot_scroll: Option<f32>,
     pub reminder_edit: Option<crate::remind::ReminderEdit>,
+    /// What the background reminders were last told to look at.
+    pub reminder_watch: Option<crate::background::Watch>,
     pub reminders_open: bool,
     pub graph_open: bool,
     pub graph: Option<crate::graph_view::GraphState>,
@@ -360,6 +368,7 @@ impl NcApp {
             present_at: 0,
             shot_scroll: args.scroll,
             reminder_edit: None,
+            reminder_watch: None,
             reminders_open: false,
             graph_open: false,
             tag_view: None,

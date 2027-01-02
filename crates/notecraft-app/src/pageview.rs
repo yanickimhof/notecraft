@@ -18,6 +18,7 @@ impl NcApp {
         let mut actions = Vec::new();
         if let Some(ws) = self.ws.as_mut() {
             self.dbui.task_inbox.clone_from(&self.prefs.task_inbox);
+            self.dbui.calendar.set_enabled(self.prefs.calendar && cfg!(target_os = "macos"));
             self.dbui.today_page(ui, ws, &pal, lang, &mut actions);
             self.prefs.task_inbox.clone_from(&self.dbui.task_inbox);
         }

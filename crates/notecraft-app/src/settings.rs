@@ -46,6 +46,13 @@ fn page_title(ui: &mut Ui, pal: &crate::theme::Palette, _title: &str, subtitle: 
     }
 }
 
+/// A whole sentence under a line of the main page, wrapped.
+fn note(ui: &mut Ui, pal: &crate::theme::Palette, text: &str) {
+    egui::Frame::NONE.inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 6 }).show(ui, |ui| {
+        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal.text_secondary)).wrap());
+    });
+}
+
 /// A path with the home folder shortened to `~`.
 /// The five icons side by side; the chosen one wears a ring.
 fn icon_row(ui: &mut Ui, pal: &crate::theme::Palette, lang: Lang, value: &mut IconStyle) {
@@ -283,6 +290,19 @@ impl NcApp {
         srow(ui, &pal, tr(lang, "qn_page"), tr(lang, "qn_page_sub"), None, |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.prefs.quick_note_page).hint_text("Inbox").desired_width(150.0));
         });
+        if cfg!(target_os = "macos") {
+            let mut closed = self.prefs.remind_closed;
+            srow(ui, &pal, tr(lang, "remind_closed"), "", None, |ui| {
+                if toggle(ui, &pal, &mut closed).changed() {
+                    self.set_remind_closed(closed);
+                }
+            });
+            note(ui, &pal, tr(lang, "remind_closed_sub"));
+            srow(ui, &pal, tr(lang, "calendar_option"), "", None, |ui| {
+                toggle(ui, &pal, &mut self.prefs.calendar);
+            });
+            note(ui, &pal, tr(lang, "calendar_option_sub"));
+        }
         if let Some(root) = self.ws.as_ref().map(|w| w.root.clone()) {
             srow(ui, &pal, tr(lang, "files_notes"), &tilde(&root), None, |ui| {
                 if text_link(ui, &pal, tr(lang, "show_short")).clicked() {

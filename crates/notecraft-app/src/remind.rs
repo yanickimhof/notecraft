@@ -4,6 +4,8 @@
 use crate::app::NcApp;
 use eframe::egui::{self, RichText};
 use notecraft_core::reminder::{self, Preset};
+use notecraft_core::reminder_watch::{self, Ledger};
+use notecraft_core::workspace::{DocId, Workspace};
 use std::time::{Duration, Instant};
 
 pub struct ReminderEdit {
@@ -11,15 +13,24 @@ pub struct ReminderEdit {
     pub text: String,
 }
 
-#[cfg(target_os = "macos")]
-fn notify_os(title: &str, body: &str) {
-    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let script = format!("display notification \"{}\" with title \"{}\"", esc(body), esc(title));
-    let _ = std::process::Command::new("/usr/bin/osascript").arg("-e").arg(script).spawn();
+fn notify_os(text: &str) {
+    if cfg!(target_os = "macos") {
+        let _ = crate::background::notification(text).spawn();
+    }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn notify_os(_title: &str, _body: &str) {}
+/// Locked or encrypted, itself or through what holds it: its title stays out of the notifications.
+fn private(ws: &Workspace, doc: &DocId) -> bool {
+    let mut at = Some(doc.clone());
+    for _ in 0..64 {
+        let Some(d) = at else { break };
+        if matches!(&d, DocId::Page(id) if ws.pages.get(id).is_some_and(|p| p.meta.encrypted)) {
+            return true;
+        }
+        at = ws.parent(&d);
+    }
+    ws.is_locked(doc)
+}
 
 impl NcApp {
     /// Open the reminder window for the current page.
@@ -38,20 +49,73 @@ impl NcApp {
             return;
         }
         self.last_reminder_check = Instant::now();
+        self.tell_background();
         let now = reminder::now_local();
         let due: Vec<(String, String, String)> = match self.ws.as_ref() {
             Some(ws) => ws.reminders().into_iter().filter(|(_, _, when)| reminder::is_due(when, &now)).collect(),
             None => return,
         };
         self.ring_cards(&now);
-        for (id, title, _) in due {
+        for (id, title, when) in due {
+            let private = self.ws.as_ref().is_some_and(|w| private(w, &DocId::Page(id.clone())));
+            let key = reminder_watch::key(&id, &when);
             // clear first, so a failure to save cannot make it ring every 15 seconds
             if let Some(ws) = self.ws.as_mut() {
                 let _ = ws.set_reminder(&id, "");
             }
-            let name = if title.is_empty() { self.t("untitled").to_string() } else { title };
-            notify_os("NøteCraft", &name);
-            self.notify(format!("⏰ {name}"));
+            self.ring(&key, &title, private);
+        }
+    }
+
+    /// The system notification and the message in the application. With the background reminders
+    /// on, the notification may already have been shown while the application was closed.
+    fn ring(&mut self, key: &str, title: &str, private: bool) {
+        let unsaid = !self.prefs.remind_closed
+            || Ledger::in_dir(&notecraft_net::dirs::data_dir())
+                .claim(key, jiff::ZonedDateTime::now().date())
+                .unwrap_or(true);
+        if unsaid {
+            notify_os(&crate::background::body(self.prefs.lang, title, private));
+        }
+        let name = if title.is_empty() { self.t("untitled") } else { title };
+        let message = format!("⏰ {name}");
+        self.notify(message);
+    }
+
+    /// Keep the background reminders looking at the open folder, in the language of the application.
+    fn tell_background(&mut self) {
+        if !self.prefs.remind_closed || self.shot.is_some() {
+            return;
+        }
+        let Some(root) = self.ws.as_ref().map(|w| w.root.clone()) else { return };
+        let watch = crate::background::Watch { workspace: root, lang: self.prefs.lang };
+        if self.reminder_watch.as_ref() == Some(&watch) {
+            return;
+        }
+        if self.reminder_watch.is_none() {
+            crate::background::repair();
+        }
+        if let Err(e) = crate::background::save_watch(&notecraft_net::dirs::data_dir(), &watch) {
+            notecraft_core::log::warn(&format!("background reminders: {e}"));
+        }
+        self.reminder_watch = Some(watch);
+    }
+
+    /// The switch of the settings: register or remove the LaunchAgent. It stays as it was on failure.
+    pub fn set_remind_closed(&mut self, on: bool) {
+        let done = if on {
+            let Some(root) = self.ws.as_ref().map(|w| w.root.clone()) else { return };
+            let watch = crate::background::Watch { workspace: root, lang: self.prefs.lang };
+            crate::background::install(&watch).map(|()| self.reminder_watch = Some(watch))
+        } else {
+            crate::background::remove().map(|()| self.reminder_watch = None)
+        };
+        match done {
+            Ok(()) => self.prefs.remind_closed = on,
+            Err(key) => {
+                let message = self.t(key);
+                self.notify(message);
+            }
         }
     }
 
@@ -71,12 +135,11 @@ impl NcApp {
                 r.meta.remind_day = day;
             }
             let _ = ws.set_row_reminder(&db, &row, &next);
-            rung.push(title);
+            let private = private(ws, &DocId::Row(db.clone(), row.clone()));
+            rung.push((reminder_watch::key(&format!("{db}/{row}"), &when), title, private));
         }
-        for title in rung {
-            let name = if title.is_empty() { self.t("untitled").to_string() } else { title };
-            notify_os("NøteCraft", &name);
-            self.notify(format!("⏰ {name}"));
+        for (key, title, private) in rung {
+            self.ring(&key, &title, private);
         }
     }
 
@@ -159,7 +222,6 @@ impl NcApp {
             return;
         }
         let lang = self.prefs.lang;
-        use notecraft_core::workspace::DocId;
         let mut list: Vec<(DocId, String, String)> = Vec::new();
         if let Some(w) = self.ws.as_ref() {
             list.extend(w.reminders().into_iter().map(|(id, title, when)| (DocId::Page(id), title, when)));
