@@ -388,7 +388,8 @@ impl DbUi {
         // room the tabs need, plus the tools on their right
         let tabs: f32 = views.iter().map(|v| 56.0 + 7.5 * v.name.chars().count() as f32).sum();
         let beside = ui.available_width() >= tabs + 460.0;
-        ui.horizontal(|ui| {
+        // many views wrap to a second line, so the "+" never leaves the window
+        ui.horizontal_wrapped(|ui| {
             for v in &views {
                 let active = v.id == view_id;
                 let caret = if active { "  ▾" } else { "" };

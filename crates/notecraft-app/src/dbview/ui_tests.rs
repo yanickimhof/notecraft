@@ -24,6 +24,27 @@ fn rule(p: &Property) -> database::Filter {
 }
 
 #[test]
+fn the_button_for_a_new_view_stays_in_a_narrow_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    for name in ["North house", "South house", "East house", "West house", "Old house", "New house"] {
+        ws.dbs.get_mut(&db).unwrap().schema.views.push(View::new(name, ViewKind::Board));
+    }
+    let pal = Palette::light();
+    let mut h = Harness::builder().with_size(Vec2::new(640.0, 700.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut State| {
+            ui.ctx().set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+            actions.extend(dbui.show(ui, ws, &db, &pal, Lang::En))
+        },
+        (DbUi::default(), ws, Vec::new()),
+    );
+    h.run();
+    let plus = h.get_by_label("+").rect();
+    assert!(plus.right() <= 640.0, "{plus:?}");
+}
+
+#[test]
 fn filter_groups_can_be_added_nested_two_deep_and_no_deeper() {
     let p = props();
     let mut h = filter_harness(database::FilterGroup { rules: vec![rule(&p[0])], ..Default::default() });
