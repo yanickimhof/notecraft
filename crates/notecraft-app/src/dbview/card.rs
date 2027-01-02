@@ -987,6 +987,9 @@ fn duration_ui(
 pub(super) fn set_archived(ws: &mut Workspace, db: &str, rid: &str, archived: bool, actions: &mut Vec<DbAction>) {
     if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(rid)) {
         row.meta.archived = archived;
+        if !archived {
+            notecraft_core::board_rules::restored(row);
+        }
         row.touch();
     }
     if let Err(e) = ws.save_row(db, rid) {

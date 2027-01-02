@@ -158,6 +158,46 @@ fn edit_view(ws: &mut Workspace, db: &str, view: &str, actions: &mut Vec<DbActio
     save_schema(ws, db, actions);
 }
 
+/// What the board does by itself.
+fn rules_ui(ui: &mut Ui, ws: &mut Workspace, db: &str, pal: &Palette, lang: Lang, actions: &mut Vec<DbAction>) {
+    let Some(d) = ws.dbs.get(db) else { return };
+    if !d.schema.properties.iter().any(|p| p.kind == PropKind::Status) {
+        return;
+    }
+    let mut rules = d.schema.rules;
+    let open = !ws.is_locked(&DocId::Database(db.to_string()));
+    let before = rules;
+    ui.label(small(tr(lang, "rules_title"), pal));
+    ui.add_enabled_ui(open, |ui| {
+        ui.checkbox(&mut rules.tick_steps, tr(lang, "rule_tick_steps"));
+        let mut archive = rules.archive_after > 0;
+        if ui.checkbox(&mut archive, tr(lang, "rule_archive")).changed() {
+            rules.archive_after = if archive { 7 } else { 0 };
+        }
+        if rules.archive_after > 0 {
+            ui.horizontal(|ui| {
+                let label = ui.label(small(tr(lang, "rule_after"), pal)).id;
+                // a number being dragged or typed counts once let go: a passing one must not archive cards
+                let memory = Id::unique(("rules-days", db));
+                let mut days = ui.data(|d| d.get_temp::<u16>(memory)).unwrap_or(rules.archive_after);
+                let r = ui.add(egui::DragValue::new(&mut days).range(1..=3650).speed(0.2)).labelled_by(label);
+                if r.dragged() || r.has_focus() {
+                    ui.data_mut(|d| d.insert_temp(memory, days));
+                } else {
+                    ui.data_mut(|d| d.remove::<u16>(memory));
+                    rules.archive_after = days;
+                }
+                ui.label(small(tr(lang, "rule_days"), pal));
+            });
+        }
+    });
+    if rules != before
+        && let Err(e) = notecraft_core::board_rules::set(ws, db, rules)
+    {
+        actions.push(DbAction::Error(e.to_string()));
+    }
+}
+
 fn view_glyph(k: ViewKind) -> &'static str {
     match k {
         ViewKind::Table => "▦",
@@ -356,6 +396,12 @@ impl DbUi {
         );
         ui.add_space(8.0);
         let Some(view) = ws.dbs[db].view(&view_id).cloned() else { return actions };
+        // the board view does this as part of renewing its cards
+        if view.kind != ViewKind::Board
+            && let Err(e) = notecraft_core::board_rules::apply(ws, db, &|_, _| true)
+        {
+            actions.push(DbAction::Error(e.to_string()));
+        }
         match view.kind {
             ViewKind::Table => self.table(ui, ws, db, &view, pal, lang, &mut actions),
             ViewKind::Board => self.board(ui, ws, db, &view, pal, lang, &mut actions),
@@ -426,6 +472,10 @@ impl DbUi {
                                 edit_view(ws, db, &v.id, actions, |vv| vv.kind = k);
                                 ui.close();
                             }
+                        }
+                        if v.kind == ViewKind::Board {
+                            ui.separator();
+                            rules_ui(ui, ws, db, pal, lang, actions);
                         }
                         if views.len() > 1 {
                             ui.separator();

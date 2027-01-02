@@ -748,6 +748,9 @@ pub(super) fn apply_card_args(ws: &mut Workspace, db: &str, rid: &str, c: CardAr
         row.meta.progress = p;
     }
     if let Some(a) = c.archived {
+        if row.meta.archived && !a {
+            notecraft_core::board_rules::restored(row);
+        }
         row.meta.archived = a;
     }
     Ok(())

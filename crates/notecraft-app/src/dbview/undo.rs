@@ -161,12 +161,14 @@ fn restore_card(ws: &mut Workspace, db: &str, before: database::Row, actions: &m
     {
         actions.push(DbAction::Error(e.to_string()));
     }
+    let ticks = ws.dbs.get(&db).is_some_and(|d| d.schema.rules.tick_steps);
     let Some(row) = ws.dbs.get_mut(&db).and_then(|d| d.rows.get_mut(&rid)) else { return };
     row.meta.properties = before.meta.properties;
     row.meta.archived = before.meta.archived;
     row.meta.progress = before.meta.progress;
-    // completing a repeating card empties its boxes: they come back as they were
-    if !before.meta.repeat.is_empty() {
+    row.meta.completed = before.meta.completed;
+    // completing a repeating card empties its boxes, and a rule may tick them: they come back as they were
+    if !before.meta.repeat.is_empty() || ticks {
         let ticked = |b: &Block| match b.kind {
             BlockKind::Todo { checked } => Some(checked),
             _ => None,

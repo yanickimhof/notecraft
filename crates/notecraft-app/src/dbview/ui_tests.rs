@@ -908,6 +908,56 @@ fn a_repeat_and_a_duration_are_set_in_the_card_window() {
 }
 
 #[test]
+fn a_rule_ticks_the_steps_of_a_completed_card_and_undo_brings_them_back() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    let (_, ws, _) = h.state_mut();
+    let row = ws.dbs.get_mut(&db).unwrap().rows.values_mut().next().unwrap();
+    row.blocks = vec![notecraft_core::Block::new(notecraft_core::BlockKind::Todo { checked: false }, "step")];
+    let rules = database::BoardRules { tick_steps: true, archive_after: 0 };
+    notecraft_core::board_rules::set(ws, &db, rules).unwrap();
+    h.run();
+    h.get_by_label("First card").click_secondary();
+    h.run();
+    h.get_by_label("Mark complete").click();
+    h.run();
+    h.run();
+    assert_eq!(database::checklist(&card(&h, &db, "First card").blocks), Some((1, 1)));
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(database::checklist(&card(&h, &db, "First card").blocks), Some((0, 1)));
+    assert!(card(&h, &db, "First card").meta.completed.is_empty());
+}
+
+#[test]
+fn the_rules_are_turned_on_from_the_menu_of_the_board_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    ws.dbs.get_mut(&db).unwrap().schema.views = vec![View::new("Board", ViewKind::Board)];
+    let pal = Palette::light();
+    let id = db.clone();
+    let mut h = Harness::builder()
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .with_size(Vec2::new(1400.0, 900.0))
+        .build_ui_state(
+            move |ui, (dbui, ws): &mut (DbUi, Workspace)| {
+                dbui.show(ui, ws, &id, &pal, Lang::En);
+            },
+            (DbUi::default(), ws),
+        );
+    h.run();
+    h.get_by_label_contains("Board  ▾").click();
+    h.run();
+    h.get_by_label("Completing a card ticks all its steps").click();
+    h.run();
+    h.get_by_label("Archive completed cards").click();
+    h.run();
+    let rules = h.state().1.dbs[&db].schema.rules;
+    assert_eq!((rules.tick_steps, rules.archive_after), (true, 7));
+}
+
+#[test]
 fn today_and_the_week_add_up_the_expected_time() {
     let dir = tempfile::tempdir().unwrap();
     let mut ws = Workspace::open(dir.path().join("w")).unwrap();

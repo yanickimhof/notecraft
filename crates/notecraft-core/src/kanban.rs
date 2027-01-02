@@ -186,13 +186,19 @@ fn shifted(when: &str, was: jiff::civil::Date, day: jiff::civil::Date) -> Option
 }
 
 /// A completed card that repeats is the same card again: back in the first open list, dated for the
-/// next time, its boxes empty. No copy stays among the completed ones.
+/// next time, its boxes empty. No copy stays among the completed ones. The rules of the board, if it
+/// has any, are applied after that.
 pub fn renew(ws: &mut Workspace, db: &str) -> crate::Result<()> {
     renew_where(ws, db, &|_, _| true)
 }
 
 /// [`renew`], for the cards `reach` accepts (workspace, card).
 pub fn renew_where(ws: &mut Workspace, db: &str, reach: &dyn Fn(&Workspace, &str) -> bool) -> crate::Result<()> {
+    repeat_where(ws, db, reach)?;
+    crate::board_rules::apply(ws, db, reach)
+}
+
+fn repeat_where(ws: &mut Workspace, db: &str, reach: &dyn Fn(&Workspace, &str) -> bool) -> crate::Result<()> {
     if ws.is_locked(&DocId::Database(db.to_string())) {
         return Ok(());
     }
@@ -229,6 +235,7 @@ pub fn renew_where(ws: &mut Workspace, db: &str, reach: &dyn Fn(&Workspace, &str
         // counted from the day of completion, not from the day the card was dated for
         let completed = rule.after.then(|| changed_day(row));
         row.set_value(&status, PropValue::Select(open.clone()));
+        row.meta.completed.clear();
         // the reminder follows the day of the card: by as many days as the card moves
         let mut moved_by = None;
         let mut dated = None;
@@ -325,6 +332,7 @@ pub fn move_card(ws: &mut Workspace, from: &str, row: &str, to: &str) -> crate::
         r.meta.repeat = card.meta.repeat.clone();
         r.meta.repeat_day = card.meta.repeat_day;
         r.meta.duration = card.meta.duration;
+        r.meta.completed = card.meta.completed.clone();
         r.meta.remind_day = card.meta.remind_day;
         r.touch();
     }

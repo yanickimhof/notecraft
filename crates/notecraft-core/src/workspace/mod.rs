@@ -1103,6 +1103,7 @@ impl Workspace {
         r.meta.cover = src.meta.cover.clone();
         r.meta.progress = src.meta.progress;
         r.meta.duration = src.meta.duration;
+        r.meta.completed = src.meta.completed.clone();
         r.blocks = src.blocks.clone();
         let id = r.meta.id.clone();
         d.rows.insert(id.clone(), r);

@@ -24,6 +24,7 @@
 
 pub mod backup;
 pub mod blocks;
+pub mod board_rules;
 pub mod card_time;
 pub mod cards;
 pub mod conflict;
