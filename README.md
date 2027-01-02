@@ -18,6 +18,8 @@ Every page is a plain Markdown file in a folder you choose. Open it with any edi
 
 Turn any collection into a database and look at it as a table, board, list, calendar, gallery, chart, timeline or dashboard.
 
+Any database with a status is also a task board: type "call tomorrow 2pm #urgent !1" and the card gets its day, hour, label and priority. Today and the week gather what is due across boards, and a board can be worked from the keyboard.
+
 ![A board](docs/brand/tables.png)
 
 ## Leave the meeting with the notes done

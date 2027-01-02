@@ -14,6 +14,11 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - An hour on a due date, shown and sorted in Today and in the week
 - Progress bar for each board, and a percentage set by hand on cards without a checklist
 - The card of a task is a single quiet column: chips with icons open their choices, sections show only when used
+- A task typed in plain words: "call tomorrow 2pm @work #urgent !1" sets the day, the hour, the board, the labels and the priority, in English or French
+- Priority on cards, shown as marks before the title and used to sort Today and the week
+- Card templates: keep a card as a template, then start a new one from it
+- A board worked from the keyboard; "?" lists the keys
+- A card typed straight into a day of the week
 
 ### Changed
 - Lists are renamed with a click on their title; a card shows its labels as dots of colour

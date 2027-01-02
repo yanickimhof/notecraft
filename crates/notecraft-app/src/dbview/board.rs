@@ -392,7 +392,16 @@ impl DbUi {
                             if finished
                                 && !g.rows.is_empty()
                                 && self.show_archived.as_ref() != Some(&key)
-                                && ui.link(RichText::new(tr(lang, "board_archive_done")).size(13.0)).clicked()
+                                && ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(tr(lang, "board_archive_done"))
+                                                .size(13.0)
+                                                .color(pal.text_faint),
+                                        )
+                                        .frame_when_inactive(false),
+                                    )
+                                    .clicked()
                             {
                                 to_archive = g.rows.clone();
                             }
@@ -412,11 +421,14 @@ impl DbUi {
                                     self.add_card(ws, db, &view.id, group, &title, template, project, lang, actions);
                                 }
                             } else {
-                                let add = ui.add(egui::Button::new(
-                                    RichText::new(format!("+  {}", tr(lang, "new_row")))
-                                        .size(13.0)
-                                        .color(pal.text_faint),
-                                ));
+                                let add = ui.add(
+                                    egui::Button::new(
+                                        RichText::new(format!("+  {}", tr(lang, "new_row")))
+                                            .size(13.0)
+                                            .color(pal.text_faint),
+                                    )
+                                    .frame_when_inactive(false),
+                                );
                                 if add.clicked() {
                                     self.composer = Some(column);
                                     self.composer_text.clear();

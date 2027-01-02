@@ -137,6 +137,9 @@ Propriétés : texte, nombre, sélection, sélection multiple, statut, date, cas
 Toute base qui a un **Statut** sert de board, à la manière d'un tableau de tâches. La base ci-dessus en est un : ouvre son onglet Board.
 
 - **Créer** : « + Nouveau » au bas d'une liste, écris le titre, Entrée. Entrée à nouveau pour la suivante.
+- **En langage courant** : « appeler demain 14h @travail #urgent !1 » fixe le jour, l'heure, le board, l'étiquette et la priorité. Entre guillemets, la ligne reste telle quelle.
+- **Clavier** : flèches pour choisir une carte, Maj+flèches pour la déplacer, Espace pour la terminer, **?** pour toutes les touches.
+- **Modèles** : dans une carte, « Enregistrer comme modèle » ; il est ensuite proposé sous le champ de la nouvelle carte.
 - **Déplacer** : glisse une carte d'une liste à l'autre, ou une liste par son titre. Un clic sur le titre d'une liste la renomme.
 - **Carte** : un clic l'ouvre avec description, checklist, pièces jointes, étiquettes, échéance, rappel, répétition et dépendances.
 - **Today** (barre latérale) : ce qui est en retard ou dû aujourd'hui, tous boards confondus. **Semaine** : glisse une tâche sur un autre jour. **Mes boards** : ce qui reste à faire, et la création d'un board.
@@ -320,6 +323,9 @@ Properties: text, number, select, multi-select, status, date, checkbox, link, em
 Any database with a **Status** works as a task board. The one above is one: open its Board tab.
 
 - **Create**: "+ New" at the bottom of a list, type the title, Enter. Enter again for the next one.
+- **In plain words**: "call tomorrow 2pm @work #urgent !1" sets the day, the hour, the board, the label and the priority. Between quotes, the line is kept as written.
+- **Keyboard**: arrows pick a card, Shift+arrows move it, Space completes it, **?** lists every key.
+- **Templates**: in a card, "Save as template"; it is then offered under the new card field.
 - **Move**: drag a card from one list to another, or a list by its title. A click on a list title renames it.
 - **Card**: a click opens it with description, checklist, attachments, labels, due date, reminder, repetition and dependencies.
 - **Today** (sidebar): what is overdue or due today, across all boards. **Week**: drag a task to another day. **My boards**: what is left to do, and where to make a new board.

@@ -131,8 +131,10 @@ impl NcApp {
                     self.prefs.sidebar_open = true;
                 }
             }
+            // Today and the tag pages lie over the open page: its path and menu would mislead there
+            let away = self.today_open || self.tag_view.is_some();
             let back = ui.add_enabled(
-                !self.back.is_empty(),
+                !self.back.is_empty() || away,
                 egui::Button::new(RichText::new("‹").size(20.0).color(pal.text_secondary)),
             );
             widgets::a11y(&back, self.t("back"));
@@ -146,6 +148,9 @@ impl NcApp {
             widgets::a11y(&fwd, self.t("forward"));
             if fwd.on_hover_text(format!("{}  {}", self.t("forward"), crate::platform::text("⌘]"))).clicked() {
                 self.go_forward();
+            }
+            if self.today_open {
+                ui.label(RichText::new(self.t("nav_today")).size(14.0).color(pal.text));
             }
             // breadcrumbs
             let crumbs: Vec<(Target, String, String)> = match (&self.ws, &self.current) {
@@ -169,6 +174,7 @@ impl NcApp {
                 }
                 _ => vec![],
             };
+            let crumbs = if away { Vec::new() } else { crumbs };
             let n = crumbs.len();
             let mut go = None;
             for (k, (target, title, icon)) in crumbs.into_iter().enumerate() {
@@ -195,7 +201,7 @@ impl NcApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
                 self.ai_button(ui);
-                let Some(Target::Doc(doc)) = self.current.clone() else { return };
+                let Some(Target::Doc(doc)) = self.current.clone().filter(|_| !away) else { return };
                 let more = widgets::subtle_button(ui, RichText::new("•••").size(13.0).color(pal.text_secondary), &pal);
                 widgets::a11y(&more, self.t("a11y_more"));
                 let mut export = false;
