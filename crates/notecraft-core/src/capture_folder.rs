@@ -192,7 +192,13 @@ pub fn claim(found: &Found) -> std::io::Result<Claimed> {
 
 /// Whether `folder` is inside the notes folder or holds it: its files would then be taken for tasks.
 pub fn overlaps(folder: &Path, notes: &Path) -> bool {
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    // A folder not yet created is resolved through its nearest existing parent, so that a link on
+    // the way (`/var` on a Mac) does not make the two paths look unrelated.
+    let real = |p: &Path| {
+        p.ancestors()
+            .find_map(|a| Some(a.canonicalize().ok()?.join(p.strip_prefix(a).ok()?)))
+            .unwrap_or_else(|| p.to_path_buf())
+    };
     let (folder, notes) = (real(folder), real(notes));
     folder.starts_with(&notes) || notes.starts_with(&folder)
 }
@@ -299,5 +305,15 @@ mod tests {
         assert!(overlaps(dir.path(), dir.path()));
         assert!(overlaps(&dir.path().join("pages"), dir.path()));
         assert!(!overlaps(&dir.path().join("a"), &dir.path().join("b")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_not_yet_created_is_seen_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes");
+        fs::create_dir(&notes).unwrap();
+        std::os::unix::fs::symlink(&notes, dir.path().join("link")).unwrap();
+        assert!(overlaps(&dir.path().join("link/pages"), &notes));
     }
 }
