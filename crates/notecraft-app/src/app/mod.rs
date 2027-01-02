@@ -974,6 +974,7 @@ impl NcApp {
                 DbAction::EditTemplate(db, t) => self.navigate(Target::Template(db, t)),
                 DbAction::Error(e) => self.notify(e),
                 DbAction::Note(text) => self.notify(text),
+                DbAction::ExportCalendar(cards, name) => self.export_calendar(&cards, &name),
             }
         }
     }

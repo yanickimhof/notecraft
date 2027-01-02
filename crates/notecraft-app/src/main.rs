@@ -13,6 +13,7 @@ mod ai_review;
 mod app;
 mod app_icon;
 mod backups;
+mod calendar_file;
 mod capture;
 mod dbview;
 mod demo;

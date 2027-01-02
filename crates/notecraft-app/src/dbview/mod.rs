@@ -102,6 +102,8 @@ pub enum DbAction {
     Error(String),
     /// Something done, said in passing.
     Note(String),
+    /// Save these cards (database, card) as a calendar file with this name.
+    ExportCalendar(Vec<(String, String)>, String),
 }
 
 #[derive(Clone, Debug, PartialEq)]

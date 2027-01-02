@@ -259,6 +259,13 @@ impl DbUi {
                     if found.is_empty() {
                         ui.add_space(20.0);
                         ui.label(RichText::new(tr(lang, "today_empty")).color(pal.text_secondary));
+                    } else {
+                        ui.add_space(20.0);
+                        let text = RichText::new(tr(lang, "ics_export_short")).size(13.0).color(pal.text_secondary);
+                        if ui.add(egui::Button::new(text).frame_when_inactive(false)).clicked() {
+                            let cards = found.iter().map(|t| (t.db.clone(), t.row.clone())).collect();
+                            actions.push(DbAction::ExportCalendar(cards, tr(lang, "nav_today").to_string()));
+                        }
                     }
                 });
             });

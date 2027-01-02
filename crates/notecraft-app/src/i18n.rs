@@ -2027,6 +2027,11 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("ai_on_selection", "On the selected text", "Sur le texte sélectionné"),
     ("ai_on_page", "On the whole page", "Sur toute la page"),
     ("copy", "Copy", "Copier"),
+    // calendar file
+    ("ics_export", "Calendar file (.ics)", "Fichier calendrier (.ics)"),
+    ("ics_export_short", "Export calendar", "Exporter le calendrier"),
+    ("ics_nothing", "No dated card to export.", "Aucune carte datée à exporter."),
+    ("ics_locked", "Locked cards left out:", "Cartes verrouillées écartées :"),
     // capture from a phone
     ("capture_title", "Capture from a phone", "Saisie depuis un téléphone"),
     (

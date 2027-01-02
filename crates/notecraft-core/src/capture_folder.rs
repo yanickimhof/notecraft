@@ -52,7 +52,8 @@ impl Watch {
     pub fn scan(&mut self, folder: &Path, since: SystemTime, now: Instant) -> Scan {
         let mut out = Scan::default();
         let Ok(entries) = fs::read_dir(folder) else { return out };
-        let mut paths: Vec<PathBuf> = entries.take(MAX_ENTRIES).flatten().map(|e| e.path()).filter(|p| is_note(p)).collect();
+        let mut paths: Vec<PathBuf> =
+            entries.take(MAX_ENTRIES).flatten().map(|e| e.path()).filter(|p| is_note(p)).collect();
         paths.sort();
         let present: HashSet<&PathBuf> = paths.iter().collect();
         self.seen.retain(|p, _| present.contains(p));

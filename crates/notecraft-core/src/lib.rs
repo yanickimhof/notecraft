@@ -29,6 +29,7 @@ pub mod cards;
 pub mod conflict;
 pub mod database;
 mod docx_parts;
+pub mod export_ics;
 pub mod formula;
 pub mod frontmatter;
 pub mod fsutil;
