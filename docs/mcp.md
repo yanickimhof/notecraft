@@ -10,7 +10,7 @@ notecraft-mcp --workspace <folder> [--read-only] [--allow-delete] [--scope <page
 
 The workspace can also be given with the `NOTECRAFT_WORKSPACE` environment variable. The permission flags are described below. The app copies a ready-made `claude mcp add` command from Settings.
 
-## Tools (50)
+## Tools (55)
 
 | Tool | Description |
 |---|---|
@@ -31,7 +31,7 @@ The workspace can also be given with the `NOTECRAFT_WORKSPACE` environment varia
 | `delete_block` | Delete one block (snapshot first; needs `--allow-delete`). Accepts `expect`, like `update_block`. |
 | `rename_page` | Rename a page, row or database; [[mentions]] of the old title follow. |
 | `move_page` | Move a page or database under another page (or to the top level), at a position among its siblings. |
-| `duplicate_page` | Duplicate a page (its blocks, icon and cover) next to it. |
+| `duplicate_page` | Duplicate a page (its blocks, icon and cover) next to it, or a card with its fields. |
 | `set_icon` | Set the emoji icon of a page, row or database (empty string removes it). |
 | `set_cover` | Set a cover: gradient:0 … gradient:7, the path of an existing image under assets/, or empty to remove. |
 | `set_favorite` | Add a page or database to the favourites, or remove it. |
@@ -39,8 +39,8 @@ The workspace can also be given with the `NOTECRAFT_WORKSPACE` environment varia
 | `list_tags` | Every page tag in use with its number of pages, the most used first. |
 | `find_by_tags` | Pages carrying all of the given tags. |
 | `set_tags` | Add and remove tags of a page, or replace them all. A snapshot is taken first. Rows use their database properties instead. |
-| `list_reminders` | Pages that have a reminder, soonest first (page, id, local date and time). |
-| `set_reminder` | Set or clear the reminder of a page (`YYYY-MM-DD HH:MM`; a bare date means 09:00; empty clears). The app shows a notification when it is due. |
+| `list_reminders` | Pages and cards that have a reminder, soonest first (page, id, local date and time, database for a card). |
+| `set_reminder` | Set or clear the reminder of a page or card (`YYYY-MM-DD HH:MM`; a bare date means 09:00; empty clears). The app shows a notification when it is due. |
 | `trash_page` | Move a page, row or database (with what is inside) to the trash. Restorable. |
 | `restore_page` | Restore something from the trash (id or title). |
 | `empty_trash` | Delete everything in the trash for good. |
@@ -55,8 +55,13 @@ The workspace can also be given with the `NOTECRAFT_WORKSPACE` environment varia
 | `delete_template` | Delete a row template (needs `--allow-delete`). |
 | `rename_property` | Rename a property (row files follow). |
 | `delete_property` | Delete a property and its values. |
-| `add_row` | Add a row with properties and an optional Markdown body. |
-| `update_row` | Change a row's title, properties, or append Markdown to its body. |
+| `add_row` | Add a row (a card) with properties and an optional Markdown body; also `reminder`, `repeat`, `progress`, `archived`. Without a status it goes to the first list. |
+| `update_row` | Change a row's title, properties, or append Markdown to its body; also `reminder`, `repeat` (daily, weekly, monthly), `progress` (cards without a checklist) and `archived`. |
+| `move_card` | Take a card to another board; lines tied to it follow. |
+| `add_list` | Add a list (column) to a board. |
+| `rename_list` | Rename a list; its cards follow. |
+| `move_list` | Put a list at another position. |
+| `delete_list` | Remove a list, moving its cards with `move_to` (needs `--allow-delete`). |
 | `delete_row` | Move a row to the trash. |
 | `query_rows` | Filter, sort and group rows. filter: {name: value} (equal/contains) or [{property, op, value}] with op is, is_not, contains, not_contains, is_empty, is_not_empty, greater, less, checked, unchecked; match: all|any; sort: [{property, descending}]; group_by: property; view: use a saved view. |
 | `list_templates` | Row templates of a database, with their default properties and body. |
@@ -65,12 +70,17 @@ The workspace can also be given with the `NOTECRAFT_WORKSPACE` environment varia
 | `import_markdown` | Import notes from a file, folder or zip: Markdown, HTML, Word (.docx), CSV, Evernote (.enex), and exports from Obsidian, Bear, Joplin and other workspace apps (sub-folders become sub-pages; images and files are copied). |
 | `export_markdown` | Export a page (with sub-pages), a database (+CSV) or the whole workspace to plain Markdown in a folder. |
 
+## Cards
+
+Dates are written `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`; anything else is refused. A card cannot wait for itself through the "Depends on" relation. As in the app, a ticked box completes its card, a completed card ticks its lines, and a repeating card stays a single card, back in the first list and dated for the next time. A server limited with `--scope` only moves cards inside its scope.
+
 ## What an assistant can and cannot do
 
-Can do, through the tools above: read, search and organise pages and databases; read, search and set page tags; write page bodies, change single blocks and database rows; create views and row templates; create databases with every property type, including formulas, rollups and relations; query rows with filters, sorts, groups and saved views; use row templates; add attachments; import from other apps; export; set reminders and the favourite, icon and cover of a page; lock a page.
+Can do, through the tools above: read, search and organise pages and databases; read, search and set page tags; write page bodies, change single blocks and database rows; create views and row templates; create databases with every property type, including formulas, rollups and relations; query rows with filters, sorts, groups and saved views; use row templates; add attachments; import from other apps; export; set reminders and the favourite, icon and cover of a page; lock a page; manage the cards and lists of a board.
 
 Cannot do (yet):
 
+- **Order cards by hand inside a list.** Lists can be reordered, the cards within one are ordered in the app.
 - **Edit every kind of block.** Text, headings, lists, to-dos, toggles, quotes, callouts, code, dividers and the table of contents can be changed one by one. Tables, columns, images, files, bookmarks, equations, diagrams, embedded databases and meetings can only be reached through the page as Markdown.
 - **Set a view's chart options, column widths or board colours.** Views are created and filtered, sorted, grouped and trimmed to chosen properties; the finer display settings stay in the app.
 - **Unlock a page, restore a snapshot or change permissions.** Only a person can, from the app or the command line (see Snapshots).
@@ -87,7 +97,7 @@ The permissions are fixed when the server starts, in the client configuration. A
 |---|---|---|
 | Read | everything that only reads (`list_pages`, `get_page`, `search`, `query_rows`...) | always |
 | Write | create, edit, rename, move, duplicate, import, attach, lock, restore, reminders | default, refused with `--read-only` |
-| Delete | `trash_page`, `delete_row`, `delete_property`, `delete_block`, `delete_view`, `delete_template`, `empty_trash` | only with `--allow-delete` |
+| Delete | `trash_page`, `delete_row`, `delete_property`, `delete_block`, `delete_view`, `delete_template`, `delete_list`, `empty_trash` | only with `--allow-delete` |
 
 Tools a level does not allow are not even listed to the client. `--scope <page>` (repeatable, a title or an id) limits everything the client sees and changes to that page and what is inside it:
 

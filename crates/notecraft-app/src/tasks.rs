@@ -3,7 +3,7 @@
 use crate::app::{NcApp, Target};
 use crate::i18n::{tr, Lang};
 use notecraft_core::blocks::{Block, BlockKind};
-use notecraft_core::database::{PropKind, PropValue, Property, StatusGroup};
+use notecraft_core::database::{PropKind, PropValue, StatusGroup};
 use notecraft_core::{inline, DocId, Workspace};
 
 /// Databases a task can go to: those with a status, neither trashed nor locked.
@@ -19,31 +19,8 @@ pub fn boards(ws: &Workspace) -> Vec<(String, String)> {
     found
 }
 
-pub use notecraft_core::cards::{card_of, push_checks, state_of, CARD_URL};
-
-/// Tick or untick the boxes of a text after their cards. True when something changed.
-pub fn pull_checks(ws: &mut Workspace, doc: &DocId) -> bool {
-    let Some(blocks) = ws.blocks_mut(doc) else { return false };
-    let lines: Vec<(usize, bool, String, String)> = blocks
-        .iter()
-        .enumerate()
-        .filter_map(|(i, b)| match b.kind {
-            BlockKind::Todo { checked } => card_of(&b.text).map(|(db, rid)| (i, checked, db.into(), rid.into())),
-            _ => None,
-        })
-        .collect();
-    let wanted: Vec<(usize, bool)> = lines
-        .into_iter()
-        .filter_map(|(i, checked, db, rid)| {
-            state_of(ws, &db, &rid).filter(|(_, done)| *done != checked).map(|(_, done)| (i, done))
-        })
-        .collect();
-    let Some(blocks) = ws.blocks_mut(doc) else { return false };
-    for (i, checked) in &wanted {
-        blocks[*i].kind = BlockKind::Todo { checked: *checked };
-    }
-    !wanted.is_empty()
-}
+pub use notecraft_core::cards::{card_of, pull_checks, push_checks, state_of, CARD_URL};
+pub use notecraft_core::kanban::{move_card, next_reminder, renew};
 
 /// A card in the first list of `db`, titled after the line, with a note of where it comes from.
 fn add_task(ws: &mut Workspace, db: &str, line: &str, from: &str) -> notecraft_core::Result<String> {
@@ -60,219 +37,6 @@ fn add_task(ws: &mut Workspace, db: &str, line: &str, from: &str) -> notecraft_c
     }
     ws.save_row(db, &rid)?;
     Ok(rid)
-}
-
-/// The day of the month a monthly rhythm aims at, starting from `day`: the remembered one when `day`
-/// is the last of a shorter month, otherwise the day itself (the person may have moved it).
-fn anchor(day: jiff::civil::Date, stored: u8) -> u8 {
-    let own = day.day().unsigned_abs();
-    if day.day() == day.days_in_month() && stored > own {
-        stored
-    } else {
-        own
-    }
-}
-
-/// The same day one step later; `None` for an unknown rhythm. `wanted` is the day a month aims at.
-fn step(day: jiff::civil::Date, repeat: &str, wanted: u8) -> Option<jiff::civil::Date> {
-    let span = match repeat {
-        "daily" => jiff::Span::new().days(1),
-        "weekly" => jiff::Span::new().weeks(1),
-        "monthly" => jiff::Span::new().months(1),
-        _ => return None,
-    };
-    let next = day.checked_add(span).ok()?;
-    if repeat != "monthly" {
-        return Some(next);
-    }
-    let d = i8::try_from(wanted).unwrap_or(31).clamp(1, next.days_in_month());
-    jiff::civil::Date::new(next.year(), next.month(), d).ok()
-}
-
-/// The first step after `from` that is not already past.
-fn next_day(from: jiff::civil::Date, repeat: &str, wanted: u8, today: jiff::civil::Date) -> Option<jiff::civil::Date> {
-    let mut day = step(from, repeat, wanted)?;
-    while day < today {
-        day = step(day, repeat, wanted)?;
-    }
-    Some(day)
-}
-
-/// A reminder moved to its next occurrence, keeping the time of day, with the day of the month to remember.
-pub fn next_reminder(when: &str, repeat: &str, stored: u8, today: jiff::civil::Date) -> Option<(String, u8)> {
-    let date: jiff::civil::Date = when.get(..10)?.parse().ok()?;
-    let wanted = anchor(date, stored);
-    let mut day = step(date, repeat, wanted)?;
-    while day <= today {
-        day = step(day, repeat, wanted)?;
-    }
-    Some((format!("{day}{}", when.get(10..)?), if repeat == "monthly" { wanted } else { 0 }))
-}
-
-/// A reminder moved by the days that separate `was` from `day`.
-fn shifted(when: &str, was: jiff::civil::Date, day: jiff::civil::Date) -> Option<String> {
-    let date: jiff::civil::Date = when.get(..10)?.parse().ok()?;
-    let gap = was.until(day).ok()?.get_days();
-    let moved = date.checked_add(jiff::Span::new().days(gap)).ok()?;
-    Some(format!("{moved}{}", when.get(10..)?))
-}
-
-/// Every completed card that repeats gets its next occurrence, back in the first open list.
-pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
-    if ws.is_locked(&DocId::Database(db.to_string())) {
-        return Ok(());
-    }
-    let Some(d) = ws.dbs.get(db).filter(|d| d.schema.trashed.is_none()) else { return Ok(()) };
-    let Some(status) = d.schema.properties.iter().find(|p| p.kind == PropKind::Status).cloned() else {
-        return Ok(());
-    };
-    let finished: Vec<String> = d
-        .live_rows()
-        .filter(|r| !r.meta.repeat.is_empty() && !r.meta.locked)
-        .filter(|r| status.option(&r.value(&status).display()).and_then(|o| o.group) == Some(StatusGroup::Complete))
-        .map(|r| r.meta.id.clone())
-        .collect();
-    if finished.is_empty() {
-        return Ok(());
-    }
-    let due = crate::dbview::due_prop(&d.schema).cloned();
-    let open = status
-        .options
-        .iter()
-        .find(|o| o.group == Some(StatusGroup::ToDo))
-        .or_else(|| status.options.first())
-        .map(|o| o.name.clone());
-    let today = jiff::ZonedDateTime::now().date();
-    for old in finished {
-        let (repeat, reminder, repeat_day, remind_day) = {
-            let m = &ws.dbs[db].rows[&old].meta;
-            (m.repeat.clone(), m.reminder.clone(), m.repeat_day, m.remind_day)
-        };
-        // already made by another computer: only this one stops repeating
-        let new = ws.next_occurrence(db, &old)?;
-        let Some(d) = ws.dbs.get_mut(db) else { break };
-        if let Some(row) = new.as_ref().and_then(|n| d.rows.get_mut(n)) {
-            if let Some(name) = &open {
-                row.set_value(&status, PropValue::Select(name.clone()));
-            }
-            // the reminder follows the day of the card: by as many days as the card moves
-            let mut moved_by = None;
-            if let Some(p) = &due {
-                let was: Option<jiff::civil::Date> = row.value(p).display().get(..10).and_then(|s| s.parse().ok());
-                let from = row.value(p).display().get(..10).and_then(|s| s.parse().ok()).unwrap_or(today);
-                let wanted = anchor(from, repeat_day);
-                row.meta.repeat_day = if repeat == "monthly" { wanted } else { 0 };
-                if let Some(day) = next_day(from, &repeat, wanted, today) {
-                    let time = row.value(p).display().get(10..).unwrap_or_default().to_string();
-                    row.set_value(p, PropValue::Date(format!("{day}{time}")));
-                    moved_by = was.map(|was| (was, day));
-                }
-            }
-            for b in &mut row.blocks {
-                if let BlockKind::Todo { checked } = &mut b.kind {
-                    *checked = false;
-                }
-            }
-            let reminded = reminder.get(..10).and_then(|s| s.parse().ok()).filter(|_| repeat == "monthly");
-            row.meta.remind_day = reminded.map_or(0, |day| anchor(day, remind_day));
-            row.meta.repeat = repeat;
-            row.meta.progress = 0;
-            row.meta.reminder = match moved_by {
-                Some((was, day)) => shifted(&reminder, was, day).unwrap_or(reminder),
-                None => reminder,
-            };
-            // dated by the completion, not by the clock: two computers write the same file
-            row.meta.updated = row.meta.created.clone();
-        }
-        if let Some(row) = d.rows.get_mut(&old) {
-            row.meta.repeat.clear();
-            row.meta.reminder.clear();
-            row.touch();
-        }
-        if let Some(new) = new {
-            ws.save_row(db, &new)?;
-        }
-        ws.save_row(db, &old)?;
-    }
-    Ok(())
-}
-
-/// Take a card to another board, with its fields of the same name and kind. The original goes to the trash.
-pub fn move_card(ws: &mut Workspace, from: &str, row: &str, to: &str) -> notecraft_core::Result<()> {
-    let missing = || notecraft_core::Error::NotFound(row.to_string());
-    let source = ws.dbs.get(from).ok_or_else(missing)?;
-    let card = source.rows.get(row).ok_or_else(missing)?.clone();
-    let fields: Vec<(Property, PropValue)> = source
-        .schema
-        .properties
-        .iter()
-        .filter(|p| !matches!(p.kind, PropKind::Title | PropKind::Relation | PropKind::UniqueId))
-        .map(|p| (p.clone(), card.value(p)))
-        .filter(|(_, v)| *v != PropValue::Empty)
-        .collect();
-    let roles = crate::dbview::roles(&source.schema, &card);
-    let new = ws.add_row(to, None, &card.meta.title)?;
-    let Some(target) = ws.dbs.get_mut(to) else { return Err(missing()) };
-    let mut values = Vec::new();
-    for (p, value) in fields {
-        let Some(q) = target.schema.properties.iter_mut().find(|q| q.name == p.name && q.kind == p.kind) else {
-            continue;
-        };
-        if q.kind.has_options() {
-            let chosen = match &value {
-                PropValue::Select(s) => vec![s.clone()],
-                PropValue::Multi(m) => m.clone(),
-                _ => Vec::new(),
-            };
-            for name in chosen.iter().filter(|n| q.option(n).is_none()).cloned().collect::<Vec<_>>() {
-                if let Some(o) = p.option(&name) {
-                    q.options.push(o.clone());
-                }
-            }
-        }
-        values.push((q.clone(), value));
-    }
-    if let Some(r) = target.rows.get_mut(&new) {
-        for (p, value) in values {
-            r.set_value(&p, value);
-        }
-        r.blocks = card.blocks.clone();
-        r.meta.icon = card.meta.icon.clone();
-        r.meta.cover = card.meta.cover.clone();
-        r.meta.reminder = card.meta.reminder.clone();
-        r.meta.progress = card.meta.progress;
-        r.meta.repeat = card.meta.repeat.clone();
-        r.meta.repeat_day = card.meta.repeat_day;
-        r.meta.remind_day = card.meta.remind_day;
-        r.touch();
-    }
-    crate::dbview::set_roles(ws, to, &new, roles)?;
-    ws.save_schema(to)?;
-    ws.save_row(to, &new)?;
-    retie(ws, &format!("{CARD_URL}{from}/{row})"), &format!("{CARD_URL}{to}/{new})"))?;
-    ws.trash_doc(&DocId::Row(from.to_string(), row.to_string()))
-}
-
-/// Lines tied to a card that changed boards follow it to its new address.
-fn retie(ws: &mut Workspace, old: &str, new: &str) -> notecraft_core::Result<()> {
-    let holds = |blocks: &[Block]| blocks.iter().any(|b| b.text.contains(old));
-    let mut docs: Vec<DocId> =
-        ws.pages.iter().filter(|(_, p)| holds(&p.blocks)).map(|(id, _)| DocId::Page(id.clone())).collect();
-    for (db, d) in &ws.dbs {
-        docs.extend(d.rows.iter().filter(|(_, r)| holds(&r.blocks)).map(|(id, _)| DocId::Row(db.clone(), id.clone())));
-    }
-    for doc in docs {
-        if ws.is_locked(&doc) {
-            continue;
-        }
-        if let Some(blocks) = ws.blocks_mut(&doc) {
-            for b in blocks.iter_mut().filter(|b| b.text.contains(old)) {
-                b.text = b.text.replace(old, new);
-            }
-        }
-        ws.save(&doc)?;
-    }
-    Ok(())
 }
 
 impl NcApp {
@@ -341,9 +105,10 @@ fn tie_line(ws: &mut Workspace, target: &Target, block: u64, db: &str, lang: Lan
 #[cfg(test)]
 mod tests {
     use super::*;
+    use notecraft_core::kanban::{anchor, next_day};
 
     #[test]
-    fn a_completed_repeating_card_comes_back_for_the_next_time() {
+    fn a_completed_repeating_card_is_dated_for_the_next_time() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = Workspace::open(dir.path().join("w")).unwrap();
         let db = ws.create_database(None, "T").unwrap();
@@ -355,9 +120,10 @@ mod tests {
         renew(&mut ws, &db).unwrap();
         renew(&mut ws, &db).unwrap();
         let rows: Vec<_> = ws.dbs[&db].live_rows().collect();
-        assert_eq!(rows.len(), 2, "one next occurrence, once");
-        let next = rows.iter().find(|r| r.meta.id != id).unwrap();
-        assert_eq!((next.meta.repeat.as_str(), next.value(&status).display()), ("weekly", "Not started".into()));
+        assert_eq!(rows.len(), 1, "the same card, never a copy");
+        let next = rows[0];
+        assert_eq!((next.meta.id.as_str(), next.meta.repeat.as_str()), (id.as_str(), "weekly"));
+        assert_eq!(next.value(&status).display(), "Not started");
         let day = |s: &str| s.parse::<jiff::civil::Date>().unwrap();
         // a month end stays a month end across February
         assert_eq!(next_day(day("2027-01-31"), "monthly", 31, day("2027-01-01")), Some(day("2027-02-28")));
@@ -388,11 +154,10 @@ mod tests {
         let copy = dir.path().join("other");
         copy_tree(&dir.path().join("w"), &copy);
         let mut other = Workspace::open(&copy).unwrap();
-        let next = notecraft_core::ids::following_id(&id);
         let mut files = Vec::new();
         for w in [&mut ws, &mut other] {
             renew(w, &db).unwrap();
-            let r = &w.dbs[&db].rows[&next];
+            let r = &w.dbs[&db].rows[&id];
             files.push(std::fs::read_to_string(r.path.clone().unwrap()).unwrap());
         }
         assert_eq!(files[0], files[1]);

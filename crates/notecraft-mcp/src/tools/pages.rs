@@ -50,6 +50,13 @@ pub(super) fn get_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _scop
     if let Some(p) = parent {
         out.push_str(&format!("parent: {p} ({})\n", ws.path_label(&doc)));
     }
+    if let DocId::Row(db, r) = &doc {
+        let mut extra = json!({});
+        card_fields(ws, db, &ws.dbs[db].rows[r], &mut extra);
+        for (key, v) in extra.as_object().into_iter().flatten() {
+            out.push_str(&format!("{key}: {}\n", v.as_str().map_or_else(|| v.to_string(), str::to_string)));
+        }
+    }
     if fav {
         out.push_str("favorite: true\n");
     }
@@ -219,6 +226,9 @@ pub(super) fn update_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _s
 }
 
 pub(super) fn lock_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
+    if args.get("locked").and_then(Value::as_bool) == Some(false) {
+        return fail("only a person can unlock, in the application");
+    }
     let doc = find_any(ws, need(args, "page")?)?;
     ws.set_locked(&doc, true)?;
     Ok(format!("Locked \"{}\". It can only be unlocked from the app.", ws.title(&doc)))
@@ -234,7 +244,7 @@ pub(super) fn rename_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _s
 pub(super) fn move_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
     let doc = find_any(ws, need(args, "page")?)?;
     if matches!(doc, DocId::Row(..)) {
-        return fail("rows stay in their database");
+        return fail("rows stay in their database; use move_card to take a card to another board");
     }
     let parent = match str_arg(args, "parent") {
         Some(p) if !p.is_empty() => Some(find_page_id(ws, p)?),
@@ -251,8 +261,13 @@ pub(super) fn move_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _sco
 }
 
 pub(super) fn duplicate_page(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
-    let id = find_page_id(ws, need(args, "page")?)?;
-    let n = ws.duplicate_page(&id)?;
+    let n = match find_doc(ws, need(args, "page")?)? {
+        DocId::Row(db, rid) => ws.duplicate_row(&db, &rid)?,
+        doc => {
+            let id = find_page_id(ws, doc.id())?;
+            ws.duplicate_page(&id)?
+        }
+    };
     Ok(format!("Duplicated as id {n}."))
 }
 
@@ -288,24 +303,39 @@ pub(super) fn set_favorite(ws: &mut Workspace, args: &Value, _policy: &Policy, _
 }
 
 pub(super) fn list_reminders(ws: &mut Workspace, _args: &Value, _policy: &Policy, scope: &Scope) -> R {
-    let list: Vec<Value> = ws
+    let seen = |doc: &DocId| !scope.is_active() || scope.contains(ws, doc);
+    let mut list: Vec<Value> = ws
         .reminders()
         .into_iter()
-        .filter(|(id, _, _)| !scope.is_active() || scope.contains(ws, &DocId::Page(id.clone())))
+        .filter(|(id, _, _)| seen(&DocId::Page(id.clone())))
         .map(|(id, title, when)| json!({"page": title, "id": id, "when": when}))
         .collect();
+    list.extend(ws.row_reminders().into_iter().filter(|(db, id, _, _)| seen(&DocId::Row(db.clone(), id.clone()))).map(
+        |(db, id, title, when)| json!({"page": title, "id": id, "when": when, "database": ws.dbs[&db].schema.title}),
+    ));
+    list.sort_by(|a, b| a["when"].as_str().cmp(&b["when"].as_str()));
     Ok(serde_json::to_string_pretty(&list).unwrap_or_default())
 }
 
 pub(super) fn set_reminder(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
-    let id = find_page_id(ws, need(args, "page")?)?;
+    let doc = find_doc(ws, need(args, "page")?)?;
     let when = args.get("when").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    ws.set_reminder(&id, &when).map_err(|e| ToolError::Failed(e.to_string()))?;
-    let title = ws.pages.get(&id).map(|p| p.meta.title.clone()).unwrap_or_default();
+    let title = ws.title(&doc);
+    let failed = |e: notecraft_core::Error| ToolError::Failed(e.to_string());
+    let at = match &doc {
+        DocId::Row(db, rid) => {
+            ws.set_row_reminder(db, rid, &when).map_err(failed)?;
+            ws.dbs[db].rows[rid].meta.reminder.clone()
+        }
+        _ => {
+            let id = find_page_id(ws, doc.id())?;
+            ws.set_reminder(&id, &when).map_err(failed)?;
+            ws.pages.get(&id).map(|p| p.meta.reminder.clone()).unwrap_or_default()
+        }
+    };
     Ok(if when.is_empty() {
         format!("Cleared the reminder of \"{title}\".")
     } else {
-        let at = ws.pages.get(&id).map(|p| p.meta.reminder.clone()).unwrap_or_default();
         format!("Reminder for \"{title}\" set to {at}.")
     })
 }

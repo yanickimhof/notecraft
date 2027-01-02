@@ -13,8 +13,16 @@ use crate::tools::{ToolError, WRITE_TOOLS};
 use notecraft_core::{DocId, Workspace};
 
 /// Tools that remove or destroy content. Refused unless the server runs with `--allow-delete`.
-pub const DELETE_TOOLS: &[&str] =
-    &["trash_page", "delete_row", "empty_trash", "delete_property", "delete_block", "delete_view", "delete_template"];
+pub const DELETE_TOOLS: &[&str] = &[
+    "trash_page",
+    "delete_row",
+    "empty_trash",
+    "delete_property",
+    "delete_block",
+    "delete_view",
+    "delete_template",
+    "delete_list",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {

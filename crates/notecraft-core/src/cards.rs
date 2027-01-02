@@ -27,6 +27,16 @@ pub fn state_of(ws: &Workspace, db: &str, rid: &str) -> Option<(Property, bool)>
 /// Boxes ticked or unticked since `before` move their cards to the completed list, or back.
 /// A box nobody touched never overrides what happened to its card elsewhere.
 pub fn push_checks(ws: &mut Workspace, doc: &DocId, before: &[Block]) -> crate::Result<()> {
+    push_checks_within(ws, doc, before, &|_, _| true)
+}
+
+/// [`push_checks`], moving only the cards `reach` accepts (database, card).
+fn push_checks_within(
+    ws: &mut Workspace,
+    doc: &DocId,
+    before: &[Block],
+    reach: &dyn Fn(&str, &str) -> bool,
+) -> crate::Result<()> {
     // the same card may be tied to several lines: each is compared with its own former self
     let ticked = |blocks: &[Block], rid: &str, nth: usize| {
         blocks
@@ -48,7 +58,7 @@ pub fn push_checks(ws: &mut Workspace, doc: &DocId, before: &[Block]) -> crate::
     for (at, (db, rid, checked)) in lines.iter().enumerate() {
         let (db, rid, checked) = (db.clone(), rid.clone(), *checked);
         let nth = lines[..at].iter().filter(|(_, r, _)| *r == rid).count();
-        if ticked(before, &rid, nth).is_none_or(|was| was == checked) {
+        if !reach(&db, &rid) || ticked(before, &rid, nth).is_none_or(|was| was == checked) {
             continue;
         }
         let Some((status, done)) = state_of(ws, &db, &rid) else { continue };
@@ -66,6 +76,30 @@ pub fn push_checks(ws: &mut Workspace, doc: &DocId, before: &[Block]) -> crate::
         ws.save_row(&db, &rid)?;
     }
     Ok(())
+}
+
+/// Tick or untick the boxes of a text after their cards. True when something changed.
+pub fn pull_checks(ws: &mut Workspace, doc: &DocId) -> bool {
+    let Some(blocks) = ws.blocks_mut(doc) else { return false };
+    let lines: Vec<(usize, bool, String, String)> = blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| match b.kind {
+            BlockKind::Todo { checked } => card_of(&b.text).map(|(db, rid)| (i, checked, db.into(), rid.into())),
+            _ => None,
+        })
+        .collect();
+    let wanted: Vec<(usize, bool)> = lines
+        .into_iter()
+        .filter_map(|(i, checked, db, rid)| {
+            state_of(ws, &db, &rid).filter(|(_, done)| *done != checked).map(|(_, done)| (i, done))
+        })
+        .collect();
+    let Some(blocks) = ws.blocks_mut(doc) else { return false };
+    for (i, checked) in &wanted {
+        blocks[*i].kind = BlockKind::Todo { checked: *checked };
+    }
+    !wanted.is_empty()
 }
 
 /// The text of every document holding tied lines, to be compared with itself after a change made
@@ -86,10 +120,23 @@ pub fn snapshot(ws: &Workspace) -> BTreeMap<DocId, Vec<Block>> {
     found
 }
 
-/// Move the cards whose boxes were ticked or unticked since `before` was taken.
-pub fn push_all(ws: &mut Workspace, before: &BTreeMap<DocId, Vec<Block>>) -> crate::Result<()> {
+/// Move the cards whose boxes were ticked or unticked since `before` was taken. `reach` says which
+/// cards the program making the change is allowed to move.
+pub fn push_all(
+    ws: &mut Workspace,
+    before: &BTreeMap<DocId, Vec<Block>>,
+    reach: &dyn Fn(&Workspace, &str, &str) -> bool,
+) -> crate::Result<()> {
     for (doc, blocks) in before {
-        push_checks(ws, doc, blocks)?;
+        let allowed: std::collections::BTreeSet<(String, String)> = ws
+            .blocks(doc)
+            .into_iter()
+            .flatten()
+            .filter_map(|b| card_of(&b.text))
+            .filter(|(db, rid)| reach(ws, db, rid))
+            .map(|(db, rid)| (db.to_string(), rid.to_string()))
+            .collect();
+        push_checks_within(ws, doc, blocks, &|db, rid| allowed.contains(&(db.to_string(), rid.to_string())))?;
     }
     Ok(())
 }

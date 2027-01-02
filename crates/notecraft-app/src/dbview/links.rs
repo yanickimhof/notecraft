@@ -1,29 +1,8 @@
 //! Dependencies between the cards of a board: "depends on" is stored, "blocks" is deduced.
 
 use super::*;
-
-const NAMES: [&str; 2] = ["Dépend de", "Depends on"];
-
-/// The relation of a database to itself that holds the dependencies.
-pub(super) fn depends_prop<'a>(schema: &'a database::Schema, db: &str) -> Option<&'a Property> {
-    schema.properties.iter().find(|p| {
-        p.kind == PropKind::Relation
-            && p.relation_db.as_deref().is_none_or(|t| t == db)
-            && NAMES.contains(&p.name.as_str())
-    })
-}
-
-/// The cards `rid` waits for, leaving out the ones in the trash.
-pub(super) fn depends_on(ws: &Workspace, db: &str, rid: &str) -> Vec<String> {
-    let d = &ws.dbs[db];
-    let Some(p) = depends_prop(&d.schema, db) else { return Vec::new() };
-    match d.rows.get(rid).map(|r| r.value(p)) {
-        Some(PropValue::Multi(ids)) => {
-            ids.into_iter().filter(|id| d.rows.get(id).is_some_and(|r| r.meta.trashed.is_none())).collect()
-        }
-        _ => Vec::new(),
-    }
-}
+use notecraft_core::kanban::DEPENDS as NAMES;
+pub(super) use notecraft_core::kanban::{depends_on, depends_prop, waits_for};
 
 /// The cards that wait for `rid`.
 pub(super) fn blocks_of(ws: &Workspace, db: &str, rid: &str) -> Vec<String> {
@@ -38,22 +17,6 @@ pub(super) fn blocks_of(ws: &Workspace, db: &str, rid: &str) -> Vec<String> {
         .collect();
     rows.sort();
     rows
-}
-
-/// Whether `from` waits for `to`, directly or through other cards.
-pub(super) fn waits_for(ws: &Workspace, db: &str, from: &str, to: &str) -> bool {
-    let (mut seen, mut next) = (std::collections::HashSet::new(), vec![from.to_string()]);
-    while let Some(id) = next.pop() {
-        for dep in depends_on(ws, db, &id) {
-            if dep == to {
-                return true;
-            }
-            if seen.insert(dep.clone()) {
-                next.push(dep);
-            }
-        }
-    }
-    false
 }
 
 /// Make `rid` depend on `other`, or stop depending on it. A loop of dependencies is refused.

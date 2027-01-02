@@ -20,6 +20,7 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - A board worked from the keyboard; "?" lists the keys
 - A card typed straight into a day of the week
 - A card ticked from its corner, and what was done to a card taken back with Undo or ⌘Z
+- MCP: card reminders, repetition, progress and archiving; duplicating a card and moving it to another board; adding, renaming, moving and removing lists
 
 ### Changed
 - Lists are renamed with a click on their title; a card shows its labels as dots of colour
@@ -28,16 +29,18 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - Clearer cards and columns in light and dark; the chips of a card say what they are
 
 ### Fixed
+- A repeating card you complete is no longer copied among the completed ones: it stays a single card, dated for the next time, and a note says when, with Undo
 - A locked board or card is left unchanged by the task views and keys
 - An open card no longer overwrites changes made outside, and what was typed is kept on quitting
 - Sending a line to a board or moving a card to another board keeps links and fields
 - Dates and hours are no longer read out of the words of a title
+
 - A monthly card dated at the end of a month stays at the end of the month after February
 - A box ticked through an assistant (MCP) completes its card instead of being unticked when the page is opened
-- Two computers renewing the same repeating card make one card, not two
+- MCP: invalid dates and dependency loops are refused, a new card goes to the first list, completed cards tick their lines at once, and a server limited to some pages no longer moves cards outside them through a ticked line
+- Two computers completing the same repeating card end up with the same date, not two steps ahead
 - Large boards stay fluid: cards out of sight are no longer drawn
 - Windows: emoji and symbols show again, shortcuts are written with Ctrl in the sample and tour pages, and these pages no longer name the Mac
-
 ## [0.9.7] - 2027-01-01
 
 **Publish any file, see what is online**

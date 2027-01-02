@@ -8,7 +8,7 @@ pub(super) fn tool(name: &str, description: &str, properties: Value, required: &
         "name": name,
         "description": description,
         "inputSchema": {"type": "object", "properties": properties, "required": required},
-        "annotations": {"readOnlyHint": read_only, "destructiveHint": matches!(name, "empty_trash" | "delete_property" | "update_page")}
+        "annotations": {"readOnlyHint": read_only, "destructiveHint": matches!(name, "empty_trash" | "delete_property" | "delete_list" | "update_page")}
     })
 }
 
@@ -19,6 +19,16 @@ pub fn definitions(policy: &Policy) -> Vec<Value> {
     let row = json!({"type": "string", "description": "Row id or exact title"});
     let md = json!({"type": "string", "description": "Markdown: # headings, - lists, 1. lists, - [ ] to-dos, > quotes, ``` code, --- dividers, [[Page]] links"});
     let props = json!({"type": "object", "description": "{property name: value}. Values: text, number, true/false, YYYY-MM-DD, option name, or a list for multi-select and relations (row titles or ids)"});
+    let list = json!({"type": "string", "description": "Name of a list (column) of the board"});
+    let position = json!({"type": "integer", "description": "0 = first; default last"});
+    // what a card holds beside its fields
+    let card = |mut fields: Value| {
+        fields["reminder"] = json!({"type": "string", "description": "YYYY-MM-DD HH:MM, local time; empty removes it"});
+        fields["repeat"] = json!({"type": "string", "enum": ["", "daily", "weekly", "monthly"], "description": "When completed, the same card goes back to the first list, dated for the next time"});
+        fields["progress"] = json!({"type": "integer", "minimum": 0, "maximum": 100, "description": "Percent done, for a card without a checklist"});
+        fields["archived"] = json!({"type": "boolean", "description": "Off the board but kept"});
+        fields
+    };
     let all = vec![
         // pages
         tool("list_pages", "The page tree (titles, ids, icons, nesting), databases included, 200 entries per page; pass next_cursor as cursor for more.", json!({"cursor": {"type": "string"}}), &[]),
@@ -36,7 +46,7 @@ pub fn definitions(policy: &Policy) -> Vec<Value> {
         tool("append_blocks", "Append blocks to a page or row. Each block: {type: text|h1|h2|h3|bulleted|numbered|todo|toggle|quote|callout|code|divider, text, checked?, language?, depth?}.", json!({"page": page, "blocks": {"type": "array", "items": {"type": "object"}}}), &["page", "blocks"]),
         tool("rename_page", "Rename a page, row or database; [[mentions]] of the old title follow.", json!({"page": page, "title": {"type": "string"}}), &["page", "title"]),
         tool("move_page", "Move a page or database under another page (or to the top level), at a position among its siblings.", json!({"page": page, "parent": {"type": "string", "description": "New parent page id or title; omit for the top level"}, "position": {"type": "integer", "description": "0 = first; default last"}}), &["page"]),
-        tool("duplicate_page", "Duplicate a page (its blocks, icon and cover) next to it.", json!({"page": page}), &["page"]),
+        tool("duplicate_page", "Duplicate a page (its blocks, icon and cover) next to it, or a card of a board with its fields.", json!({"page": page}), &["page"]),
         tool("set_icon", "Set the emoji icon of a page, row or database (empty string removes it).", json!({"page": page, "icon": {"type": "string"}}), &["page", "icon"]),
         tool("set_cover", "Set a cover: gradient:0 … gradient:7, an assets/… path, or empty to remove.", json!({"page": page, "cover": {"type": "string"}}), &["page", "cover"]),
         tool("set_favorite", "Add a page or database to the favourites, or remove it.", json!({"page": page, "favorite": {"type": "boolean"}}), &["page", "favorite"]),
@@ -56,10 +66,10 @@ pub fn definitions(policy: &Policy) -> Vec<Value> {
             json!({"page": page}),
             &["page"],
         ),
-        tool("list_reminders", "List the pages that have a reminder, soonest first (page, id, local date and time).", json!({}), &[]),
+        tool("list_reminders", "List the pages and cards that have a reminder, soonest first (page, id, local date and time, database for a card).", json!({}), &[]),
         tool(
             "set_reminder",
-            "Set or clear the reminder of a page. `when` is a local date and time (YYYY-MM-DD HH:MM; a bare date means 09:00); leave it empty to clear. The app shows a notification when it comes due.",
+            "Set or clear the reminder of a page or of a card. `when` is a local date and time (YYYY-MM-DD HH:MM; a bare date means 09:00); leave it empty to clear. The app shows a notification when it comes due.",
             json!({"page": page, "when": {"type": "string"}}),
             &["page"],
         ),
@@ -78,8 +88,13 @@ pub fn definitions(policy: &Policy) -> Vec<Value> {
         tool("add_property", "Add a property. type: text, number, select, multi_select, status, date, checkbox, url, email, phone, created_time, edited_time, relation, formula, rollup, person, files, unique_id. A formula is an expression such as prop(\"Price\") * prop(\"Qty\"). A rollup summarises a property of related rows: give rollup_relation (a relation property of this database), rollup_property (property of the related database) and rollup_function (list, count, filled, unique, sum, average, min, max, checked).", json!({"database": db, "name": {"type": "string"}, "type": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}, "relation_database": {"type": "string"}, "formula": {"type": "string"}, "rollup_relation": {"type": "string"}, "rollup_property": {"type": "string"}, "rollup_function": {"type": "string"}}), &["database", "name", "type"]),
         tool("rename_property", "Rename a property (row files follow).", json!({"database": db, "property": {"type": "string"}, "new_name": {"type": "string"}}), &["database", "property", "new_name"]),
         tool("delete_property", "Delete a property and its values.", json!({"database": db, "property": {"type": "string"}}), &["database", "property"]),
-        tool("add_row", "Add a row with properties and an optional Markdown body.", json!({"database": db, "title": {"type": "string"}, "properties": props, "markdown": md}), &["database", "title"]),
-        tool("update_row", "Change a row's title, properties, or append Markdown to its body.", json!({"database": db, "row": row, "title": {"type": "string"}, "properties": props, "markdown": md}), &["database", "row"]),
+        tool("add_row", "Add a row (a card of a board) with properties and an optional Markdown body. Without a status it goes to the first list. Dependencies are the relation \"Depends on\".", card(json!({"database": db, "title": {"type": "string"}, "properties": props, "markdown": md})), &["database", "title"]),
+        tool("update_row", "Change a row's title, properties, or append Markdown to its body; for a card also its reminder, repetition, progress and archiving. To move a card to another list, set its status property.", card(json!({"database": db, "row": row, "title": {"type": "string"}, "properties": props, "markdown": md})), &["database", "row"]),
+        tool("move_card", "Take a card to another board, with its fields of the same name and kind; lines tied to it follow. The original goes to the trash.", json!({"database": db, "row": row, "to_database": db}), &["database", "row", "to_database"]),
+        tool("add_list", "Add a list (column) to a board.", json!({"database": db, "name": {"type": "string"}, "position": position, "group": {"type": "string", "enum": ["to_do", "in_progress", "complete"], "description": "What a card in this list counts as; default in_progress"}}), &["database", "name"]),
+        tool("rename_list", "Rename a list of a board; its cards follow.", json!({"database": db, "list": list, "new_name": {"type": "string"}}), &["database", "list", "new_name"]),
+        tool("move_list", "Put a list of a board at another position.", json!({"database": db, "list": list, "position": position}), &["database", "list", "position"]),
+        tool("delete_list", "Remove a list of a board. If it holds cards, move_to says where they go.", json!({"database": db, "list": list, "move_to": list}), &["database", "list"]),
         tool("delete_row", "Move a row to the trash.", json!({"database": db, "row": row}), &["database", "row"]),
         tool(
             "query_rows",

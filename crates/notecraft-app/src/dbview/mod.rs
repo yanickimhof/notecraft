@@ -14,15 +14,13 @@ use std::collections::HashMap;
 
 mod board;
 mod card;
-mod hub;
-mod keys;
-pub(crate) use card::due_prop;
 mod cells;
 mod dashboard;
+mod hub;
+mod keys;
 mod links;
 mod quick;
 mod today;
-pub(crate) use card::{roles, set_roles};
 pub(crate) use today::add_task;
 #[cfg(test)]
 mod ui_tests;

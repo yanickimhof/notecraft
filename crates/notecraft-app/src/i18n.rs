@@ -840,6 +840,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     ("card_yesterday", "Yesterday", "Hier"),
     ("card_more", "More", "Plus"),
     ("done_completed", "Card completed", "Carte terminée"),
+    ("done_next", "Next:", "Prochaine :"),
     ("done_reopened", "Card reopened", "Carte rouverte"),
     ("done_dated", "Date changed", "Date modifiée"),
     ("done_archived", "Card archived", "Carte archivée"),

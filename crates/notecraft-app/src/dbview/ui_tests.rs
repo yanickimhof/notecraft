@@ -770,22 +770,25 @@ fn a_card_is_ticked_from_its_corner_and_only_while_pointed_at() {
 }
 
 #[test]
-fn undoing_a_repeating_card_leaves_no_second_copy() {
+fn a_repeating_card_stays_one_card_says_when_it_returns_and_can_be_undone() {
     let (mut h, db, _d) = board_harness(&["Water the plants"]);
     let rid = card(&h, &db, "Water the plants").meta.id;
     let ws = &mut h.state_mut().1;
-    ws.dbs.get_mut(&db).unwrap().rows.get_mut(&rid).unwrap().meta.repeat = "weekly".into();
+    ws.dbs.get_mut(&db).unwrap().rows.get_mut(&rid).unwrap().meta.repeat = "daily".into();
     h.run();
     h.key_press(egui::Key::ArrowDown);
     h.run();
     h.key_press(egui::Key::Space);
     h.run();
     let live = |h: &Harness<'static, State>| h.state().1.dbs[&db].live_rows().count();
-    assert_eq!(live(&h), 2, "the next one is ready");
+    assert_eq!(live(&h), 1, "no copy among the completed cards");
+    assert_eq!(shown(&h, &db, "Water the plants", "Status"), "Not started");
+    h.get_by_label_contains("Next: Tomorrow");
     h.get_by_label("Undo").click();
     h.run();
     assert_eq!(live(&h), 1);
-    assert_eq!(card(&h, &db, "Water the plants").meta.repeat, "weekly");
+    assert_eq!(shown(&h, &db, "Water the plants", "Date"), "");
+    assert_eq!(card(&h, &db, "Water the plants").meta.repeat, "daily");
 }
 
 #[test]

@@ -640,10 +640,10 @@ impl DbUi {
     }
 }
 
-pub(super) const LABELS: [&str; 2] = ["Étiquettes", "Labels"];
-pub(super) const DUE: [&str; 3] = ["Échéance", "Due date", "Due"];
-const START: [&str; 3] = ["Début", "Start date", "Start"];
 const FILES: [&str; 2] = ["Pièces jointes", "Attachments"];
+
+pub(crate) use notecraft_core::kanban::due_prop;
+pub(super) use notecraft_core::kanban::{is_start, labels_prop, DUE, LABELS, START};
 
 /// The time of day written after a date, if any: `2027-01-05T14:00`.
 pub(crate) fn time_in(date: &str) -> Option<&str> {
@@ -719,110 +719,6 @@ fn time_ui(
 }
 
 /// A start date is not a deadline.
-pub(super) fn is_start(p: &Property) -> bool {
-    START.contains(&p.name.as_str())
-}
-
-/// The field holding the deadline: one named as such, else the only other date.
-pub(crate) fn due_prop(schema: &database::Schema) -> Option<&Property> {
-    let dates = || schema.properties.iter().filter(|p| p.kind == PropKind::Date && !is_start(p));
-    // a "Birthday" or a "Signed on" is a date, not a deadline
-    dates()
-        .find(|p| DUE.contains(&p.name.as_str()))
-        .or_else(|| dates().find(|p| DEADLINES.contains(&p.name.to_lowercase().as_str())))
-}
-
-/// Other names under which a date is taken as the deadline.
-const DEADLINES: [&str; 12] = [
-    "date",
-    "deadline",
-    "échéance",
-    "due",
-    "due date",
-    "date limite",
-    "when",
-    "quand",
-    "jour",
-    "day",
-    "planned",
-    "prévu",
-];
-
-/// The property whose choices are the labels of a card: one named so, else the first multiple choice.
-pub(super) fn labels_prop<'a>(schema: &'a database::Schema, skip: &str) -> Option<&'a Property> {
-    let named = |p: &&Property| {
-        p.id != skip && matches!(p.kind, PropKind::MultiSelect | PropKind::Select) && LABELS.contains(&p.name.as_str())
-    };
-    let any = || schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != skip);
-    schema.properties.iter().find(named).or_else(any)
-}
-
-/// What a card says by the part it plays, whatever the fields of its board are called.
-#[derive(Default)]
-pub(crate) struct Roles {
-    group: Option<StatusGroup>,
-    due: Option<String>,
-    labels: Vec<String>,
-    priority: Option<u8>,
-}
-
-pub(crate) fn roles(schema: &database::Schema, row: &database::Row) -> Roles {
-    let status = schema.properties.iter().find(|p| p.kind == PropKind::Status);
-    let labels = labels_prop(schema, "").map(|p| match row.value(p) {
-        PropValue::Select(s) if !s.is_empty() => vec![s],
-        PropValue::Multi(v) => v,
-        _ => Vec::new(),
-    });
-    Roles {
-        group: status.and_then(|p| p.option(&row.value(p).display())).and_then(|o| o.group),
-        due: due_prop(schema).and_then(|p| match row.value(p) {
-            PropValue::Date(s) => Some(s),
-            _ => None,
-        }),
-        labels: labels.unwrap_or_default(),
-        priority: super::quick::level_of(schema, row),
-    }
-}
-
-/// Give a card arriving on a board what it was missing for lack of a field of the same name.
-pub(crate) fn set_roles(ws: &mut Workspace, db: &str, rid: &str, roles: Roles) -> notecraft_core::Result<()> {
-    let mut actions = Vec::new();
-    let schema = &ws.dbs[db].schema;
-    let status = schema.properties.iter().find(|p| p.kind == PropKind::Status).cloned();
-    if let Some(p) = status {
-        let wanted = roles.group.unwrap_or(StatusGroup::ToDo);
-        let there = values_of(ws, db, rid, &p).first().and_then(|n| p.option(n)).and_then(|o| o.group);
-        if there != Some(wanted) {
-            if let Some(o) = p.options.iter().find(|o| o.group == Some(wanted)).or_else(|| p.options.first()) {
-                set_row_value(ws, db, rid, &p, PropValue::Select(o.name.clone()), &mut actions);
-            }
-        }
-    }
-    let there = roles_of(ws, db, rid);
-    let lang = if ws.dbs[db].schema.properties.iter().any(|p| p.name == "Échéance") { Lang::Fr } else { Lang::En };
-    let due = roles.due.filter(|_| there.due.is_none());
-    let labels = if there.labels.is_empty() { roles.labels } else { Vec::new() };
-    let typed = crate::capture::Typed {
-        time: due.as_deref().and_then(time_in).map(str::to_string),
-        labels,
-        priority: roles.priority.filter(|_| there.priority.is_none()),
-        ..Default::default()
-    };
-    let day = due.as_deref().and_then(|d| d.get(..10)).and_then(|d| d.parse().ok());
-    super::quick::apply(ws, db, rid, &typed, day, lang, &mut actions);
-    match actions.into_iter().find_map(|a| match a {
-        DbAction::Error(e) => Some(e),
-        _ => None,
-    }) {
-        Some(e) => Err(notecraft_core::Error::NotFound(e)),
-        None => Ok(()),
-    }
-}
-
-fn roles_of(ws: &Workspace, db: &str, rid: &str) -> Roles {
-    ws.dbs.get(db).and_then(|d| d.rows.get(rid).map(|r| roles(&d.schema, r))).unwrap_or_default()
-}
-
 /// Add a standard field to the board, the first time it is used.
 pub(super) fn new_field(
     ws: &mut Workspace,

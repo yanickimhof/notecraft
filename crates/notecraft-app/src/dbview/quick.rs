@@ -4,33 +4,9 @@ use super::card::{add_label, day_label, new_field, with_time, DUE, LABELS};
 use super::*;
 use crate::capture::{fold, Typed};
 
-const PRIORITY: [&str; 2] = ["Priorité", "Priority"];
-const LEVELS: [[&str; 2]; 3] = [["Haute", "High"], ["Moyenne", "Medium"], ["Basse", "Low"]];
 const LEVEL_COLORS: [&str; 3] = ["red", "orange", "blue"];
-
-/// The field holding the priority of a board, if it has one.
-pub(super) fn priority_prop(schema: &database::Schema) -> Option<&Property> {
-    schema.properties.iter().find(|p| p.kind == PropKind::Select && PRIORITY.contains(&p.name.as_str()))
-}
-
-/// The level an option stands for by its name, in either language.
-fn level_named(name: &str) -> Option<u8> {
-    let name = fold(name);
-    LEVELS.iter().position(|names| names.iter().any(|n| fold(n) == name)).map(|i| i as u8)
-}
-
-/// 0 high, 1 medium, 2 low: by the name of the chosen option; by its place in the field when the
-/// board has its own words.
-pub(super) fn level_of(schema: &database::Schema, row: &database::Row) -> Option<u8> {
-    let p = priority_prop(schema)?;
-    let chosen = row.value(p).display();
-    let at = p.options.iter().position(|o| o.name == chosen)?;
-    if p.options.iter().any(|o| level_named(&o.name).is_some()) {
-        level_named(&chosen)
-    } else {
-        Some(at.min(2) as u8)
-    }
-}
+use notecraft_core::kanban::level_named;
+pub(super) use notecraft_core::kanban::{level_of, priority_prop, LEVELS, PRIORITY};
 
 pub(super) fn level_name(level: u8, lang: Lang) -> &'static str {
     LEVELS[usize::from(level.min(2))][usize::from(lang != Lang::Fr)]

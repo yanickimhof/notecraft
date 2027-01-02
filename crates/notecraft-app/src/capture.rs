@@ -30,23 +30,7 @@ impl Typed {
     }
 }
 
-/// Lowercase without accents, typographic apostrophes or the punctuation that ends a word.
-pub fn fold(word: &str) -> String {
-    word.trim_end_matches([',', ';', '.'])
-        .chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'à' | 'â' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            '’' => '\'',
-            c => c,
-        })
-        .collect()
-}
+pub use notecraft_core::kanban::fold;
 
 fn later(today: Date, days: i64) -> Option<Date> {
     today.checked_add(Span::new().try_days(days).ok()?).ok()

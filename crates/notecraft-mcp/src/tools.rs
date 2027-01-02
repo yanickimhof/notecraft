@@ -3,7 +3,10 @@
 
 use crate::policy::{Policy, Scope};
 use notecraft_core::blocks::{self, Block, BlockKind};
-use notecraft_core::database::{self, FilterMode, FilterOp, PropKind, PropValue, Property, Sort, View, ViewKind};
+use notecraft_core::database::{
+    self, FilterMode, FilterOp, PropKind, PropValue, Property, Sort, StatusGroup, View, ViewKind,
+};
+use notecraft_core::kanban;
 use notecraft_core::{import_export, DocId, Workspace};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -12,6 +15,7 @@ mod content;
 mod databases;
 mod defs;
 mod files;
+mod follow;
 mod helpers;
 mod pages;
 mod tags;
@@ -78,6 +82,11 @@ pub const WRITE_TOOLS: &[&str] = &[
     "update_row",
     "delete_row",
     "add_row_from_template",
+    "move_card",
+    "add_list",
+    "rename_list",
+    "move_list",
+    "delete_list",
     "add_attachment",
     "import_markdown",
     "export_markdown",
@@ -95,11 +104,13 @@ fn call_inner(ws: &mut Workspace, name: &str, args: &Value, policy: &Policy, sco
     policy.check(name)?;
     guard_scope(ws, name, args, scope)?;
     guard_locks(ws, name, args)?;
-    // a box ticked through an assistant completes its card, as a tick in the application does
-    let before = notecraft_core::cards::snapshot(ws);
+    if !WRITE_TOOLS.contains(&name) {
+        return dispatch(ws, name, args, policy, scope);
+    }
+    let before = follow::Before::take(ws);
     let answer = dispatch(ws, name, args, policy, scope);
     if answer.is_ok() {
-        notecraft_core::cards::push_all(ws, &before).map_err(|e| ToolError::Failed(e.to_string()))?;
+        before.follow(ws, scope).map_err(|e| ToolError::Failed(e.to_string()))?;
     }
     answer
 }
@@ -151,6 +162,11 @@ fn dispatch(ws: &mut Workspace, name: &str, args: &Value, policy: &Policy, scope
         "add_row_from_template" => databases::add_row_from_template(ws, args, policy, scope),
         "update_row" => databases::update_row(ws, args, policy, scope),
         "delete_row" => databases::delete_row(ws, args, policy, scope),
+        "move_card" => databases::move_card(ws, args, policy, scope),
+        "add_list" => databases::add_list(ws, args, policy, scope),
+        "rename_list" => databases::rename_list(ws, args, policy, scope),
+        "move_list" => databases::move_list(ws, args, policy, scope),
+        "delete_list" => databases::delete_list(ws, args, policy, scope),
         "query_rows" => databases::query_rows(ws, args, policy, scope),
         "list_templates" => databases::list_templates(ws, args, policy, scope),
         "add_attachment" => files::add_attachment(ws, args, policy, scope),

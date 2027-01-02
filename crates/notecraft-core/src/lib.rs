@@ -45,6 +45,7 @@ pub mod import_rich_md;
 pub mod import_zip;
 pub mod index;
 pub mod inline;
+pub mod kanban;
 pub mod layout;
 pub mod lock;
 pub mod log;

@@ -201,8 +201,9 @@ pub(super) fn delete_property(ws: &mut Workspace, args: &Value, _policy: &Policy
 pub(super) fn add_row(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
     let db = find_db(ws, need(args, "database")?)?;
     let title = need(args, "title")?;
+    let card = card_args(args)?;
     let rid = ws.add_row(&db, None, title)?;
-    finish_row(ws, &db, &rid, args)?;
+    finish_row(ws, &db, &rid, args, card)?;
     Ok(format!("Added row \"{title}\" (id {rid})."))
 }
 
@@ -216,21 +217,31 @@ pub(super) fn add_row_from_template(ws: &mut Workspace, args: &Value, _policy: &
         .map(|(id, _)| id.clone())
         .ok_or_else(|| ToolError::Failed(format!("template not found: {key}")))?;
     let title = need(args, "title")?;
+    let card = card_args(args)?;
     let rid = ws.add_row(&db, Some(&tpl), title)?;
     row_mut(ws, &db, &rid, false)?.meta.title = title.to_string();
-    finish_row(ws, &db, &rid, args)?;
+    finish_row(ws, &db, &rid, args, card)?;
     Ok(format!("Added row \"{title}\" from template (id {rid})."))
 }
 
 pub(super) fn update_row(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
     let db = find_db(ws, need(args, "database")?)?;
     let rid = find_row(ws, &db, need(args, "row")?)?;
+    let card = card_args(args)?;
     ws.snapshot_docs(&[DocId::Row(db.clone(), rid.clone())], "update_row")?;
-    if let Some(Value::Object(props)) = args.get("properties") {
-        set_properties(ws, &db, &rid, props, false)?;
-    }
-    if let Some(md) = str_arg(args, "markdown") {
-        row_mut(ws, &db, &rid, false)?.blocks.extend(blocks::from_markdown(md));
+    let before = ws.dbs[&db].rows[&rid].clone();
+    let changed = (|| -> Result<(), ToolError> {
+        if let Some(Value::Object(props)) = args.get("properties") {
+            set_properties(ws, &db, &rid, props, false)?;
+        }
+        if let Some(md) = str_arg(args, "markdown") {
+            row_mut(ws, &db, &rid, false)?.blocks.extend(blocks::from_markdown(md));
+        }
+        apply_card_args(ws, &db, &rid, card)
+    })();
+    if let Err(e) = changed {
+        *row_mut(ws, &db, &rid, false)? = before;
+        return Err(e);
     }
     if let Some(t) = str_arg(args, "title") {
         row_mut(ws, &db, &rid, false)?.meta.title = t.to_string();
@@ -303,4 +314,60 @@ pub(super) fn list_templates(ws: &mut Workspace, args: &Value, _policy: &Policy,
         })
         .collect();
     Ok(serde_json::to_string_pretty(&out).unwrap_or_default())
+}
+
+pub(super) fn move_card(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
+    let db = find_db(ws, need(args, "database")?)?;
+    let rid = find_row(ws, &db, need(args, "row")?)?;
+    let to = find_db(ws, need(args, "to_database")?)?;
+    if to == db {
+        return fail("the card is already on this board; change its status to move it between lists");
+    }
+    ws.ensure_unlocked(&DocId::Database(to.clone()))?;
+    ensure_not_published(ws, &[DocId::Row(db.clone(), rid.clone())])?;
+    ws.snapshot_docs(&[DocId::Row(db.clone(), rid.clone())], "move_card")?;
+    let title = ws.dbs[&db].rows[&rid].meta.title.clone();
+    let new = kanban::move_card(ws, &db, &rid, &to)?;
+    let board = ws.dbs[&to].schema.title.clone();
+    Ok(format!("Moved \"{title}\" to \"{board}\" (new id {new}). The original is in the trash."))
+}
+
+fn position(args: &Value) -> Option<usize> {
+    args.get("position").and_then(Value::as_u64).map(|p| usize::try_from(p).unwrap_or(usize::MAX))
+}
+
+pub(super) fn add_list(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
+    let db = find_db(ws, need(args, "database")?)?;
+    let name = need(args, "name")?;
+    let group = match str_arg(args, "group") {
+        Some(g) => Some(
+            serde_json::from_value::<StatusGroup>(json!(g))
+                .map_err(|_| ToolError::Failed(format!("unknown group {g}; use to_do, in_progress or complete")))?,
+        ),
+        None => None,
+    };
+    kanban::add_list(ws, &db, name, position(args), group)?;
+    Ok(format!("Added the list \"{name}\"."))
+}
+
+pub(super) fn rename_list(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
+    let db = find_db(ws, need(args, "database")?)?;
+    let new = need(args, "new_name")?;
+    ws.snapshot_docs(&[DocId::Database(db.clone())], "rename_list")?;
+    kanban::rename_list(ws, &db, need(args, "list")?, new)?;
+    Ok(format!("Renamed the list to \"{new}\"."))
+}
+
+pub(super) fn move_list(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
+    let db = find_db(ws, need(args, "database")?)?;
+    let at = position(args).ok_or_else(|| ToolError::Failed("position must be a number, 0 = first".into()))?;
+    kanban::move_list(ws, &db, need(args, "list")?, at)?;
+    Ok("Moved the list.".into())
+}
+
+pub(super) fn delete_list(ws: &mut Workspace, args: &Value, _policy: &Policy, _scope: &Scope) -> R {
+    let db = find_db(ws, need(args, "database")?)?;
+    ws.snapshot_docs(&[DocId::Database(db.clone())], "delete_list")?;
+    let n = kanban::delete_list(ws, &db, need(args, "list")?, str_arg(args, "move_to"))?;
+    Ok(format!("Deleted the list; {n} card(s) moved."))
 }
