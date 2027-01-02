@@ -1108,6 +1108,39 @@ impl Workspace {
         Ok(id)
     }
 
+    /// The next occurrence of a repeating row: a copy with the id that follows it, dated after the
+    /// completion rather than after the clock, so that it is written alike everywhere. `None` when it
+    /// is already there.
+    pub fn next_occurrence(&mut self, db: &str, row: &str) -> Result<Option<String>> {
+        self.ensure_unlocked(&DocId::Database(db.to_string()))?;
+        let d = self.dbs.get_mut(db).ok_or_else(|| Error::NotFound(db.into()))?;
+        let src = d.rows.get(row).ok_or_else(|| Error::NotFound(row.into()))?.clone();
+        let mut id = crate::ids::following_id(row);
+        match d.rows.get(&id) {
+            Some(r) if r.meta.trashed.is_none() => return Ok(None),
+            Some(_) => id = crate::ids::new_id(),
+            None => {}
+        }
+        let mut r = Row::new(&src.meta.title);
+        r.meta.id = id.clone();
+        r.meta.created = src.meta.updated.clone();
+        r.meta.updated = src.meta.updated.clone();
+        r.meta.properties = src.meta.properties.clone();
+        for p in d.schema.properties.iter().filter(|p| p.kind == PropKind::UniqueId) {
+            r.meta.properties.remove(&p.name);
+        }
+        r.meta.icon = src.meta.icon.clone();
+        r.meta.cover = src.meta.cover.clone();
+        r.blocks = src.blocks.clone();
+        d.rows.insert(id.clone(), r);
+        let numbered = d.assign_unique_ids();
+        self.save_row(db, &id)?;
+        for other in numbered.into_iter().filter(|r| *r != id) {
+            self.save_row(db, &other)?;
+        }
+        Ok(Some(id))
+    }
+
     pub fn add_template(&mut self, db: &str, name: &str) -> Result<String> {
         self.ensure_unlocked(&DocId::Database(db.to_string()))?;
         let d = self.dbs.get_mut(db).ok_or_else(|| Error::NotFound(db.into()))?;

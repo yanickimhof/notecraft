@@ -64,8 +64,12 @@ impl NcApp {
             if !reminder::is_due(&when, now) {
                 continue;
             }
-            let repeat = ws.dbs[&db].rows[&row].meta.repeat.clone();
-            let next = crate::tasks::next_reminder(&when, &repeat, today).unwrap_or_default();
+            let meta = &ws.dbs[&db].rows[&row].meta;
+            let (next, day) =
+                crate::tasks::next_reminder(&when, &meta.repeat, meta.remind_day, today).unwrap_or_default();
+            if let Some(r) = ws.dbs.get_mut(&db).and_then(|d| d.rows.get_mut(&row)) {
+                r.meta.remind_day = day;
+            }
             let _ = ws.set_row_reminder(&db, &row, &next);
             rung.push(title);
         }

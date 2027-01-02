@@ -95,6 +95,16 @@ fn call_inner(ws: &mut Workspace, name: &str, args: &Value, policy: &Policy, sco
     policy.check(name)?;
     guard_scope(ws, name, args, scope)?;
     guard_locks(ws, name, args)?;
+    // a box ticked through an assistant completes its card, as a tick in the application does
+    let before = notecraft_core::cards::snapshot(ws);
+    let answer = dispatch(ws, name, args, policy, scope);
+    if answer.is_ok() {
+        notecraft_core::cards::push_all(ws, &before).map_err(|e| ToolError::Failed(e.to_string()))?;
+    }
+    answer
+}
+
+fn dispatch(ws: &mut Workspace, name: &str, args: &Value, policy: &Policy, scope: &Scope) -> R {
     match name {
         "list_pages" => pages::list_pages(ws, args, policy, scope),
         "get_page" => pages::get_page(ws, args, policy, scope),

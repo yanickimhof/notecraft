@@ -34,6 +34,14 @@ pub fn new_id() -> String {
     format!("{}{}", base36(ms % 36u64.pow(8), 8), base36(tail, 4))
 }
 
+/// The id of what follows `from`: the same on every computer, so that two of them renewing the same
+/// repeating card make one card, not two.
+pub fn following_id(from: &str) -> String {
+    // FNV-1a: stable across builds and machines, unlike the standard hasher
+    let hash = from.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    base36(hash % 36u64.pow(12), 12)
+}
+
 /// True when `s` looks like an id produced by [`new_id`] (or any short token).
 pub fn is_valid_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')

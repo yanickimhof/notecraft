@@ -19,67 +19,7 @@ pub fn boards(ws: &Workspace) -> Vec<(String, String)> {
     found
 }
 
-/// The start of the address a line keeps to the card it became.
-pub const CARD_URL: &str = "notecraft://card/";
-
-/// The database and the card a line is tied to.
-pub fn card_of(text: &str) -> Option<(&str, &str)> {
-    let rest = &text[text.find(CARD_URL)? + CARD_URL.len()..];
-    rest[..rest.find(')')?].split_once('/')
-}
-
-/// The status of the database, and whether the card is completed.
-fn state_of(ws: &Workspace, db: &str, rid: &str) -> Option<(Property, bool)> {
-    let d = ws.dbs.get(db).filter(|d| d.schema.trashed.is_none() && !d.schema.locked)?;
-    let row = d.rows.get(rid).filter(|r| r.meta.trashed.is_none())?;
-    let status = d.schema.properties.iter().find(|p| p.kind == PropKind::Status)?;
-    let group = status.option(&row.value(status).display()).and_then(|o| o.group);
-    Some((status.clone(), group == Some(StatusGroup::Complete)))
-}
-
-/// Boxes ticked or unticked since `before` move their cards to the completed list, or back.
-/// A box nobody touched never overrides what happened to its card elsewhere.
-pub fn push_checks(ws: &mut Workspace, doc: &DocId, before: &[Block]) -> notecraft_core::Result<()> {
-    // the same card may be tied to several lines: each is compared with its own former self
-    let ticked = |blocks: &[Block], rid: &str, nth: usize| {
-        blocks
-            .iter()
-            .filter_map(|b| match b.kind {
-                BlockKind::Todo { checked } if card_of(&b.text).is_some_and(|c| c.1 == rid) => Some(checked),
-                _ => None,
-            })
-            .nth(nth)
-    };
-    let Some(blocks) = ws.blocks_mut(doc) else { return Ok(()) };
-    let lines: Vec<(String, String, bool)> = blocks
-        .iter()
-        .filter_map(|b| match b.kind {
-            BlockKind::Todo { checked } => card_of(&b.text).map(|(db, rid)| (db.into(), rid.into(), checked)),
-            _ => None,
-        })
-        .collect();
-    for (at, (db, rid, checked)) in lines.iter().enumerate() {
-        let (db, rid, checked) = (db.clone(), rid.clone(), *checked);
-        let nth = lines[..at].iter().filter(|(_, r, _)| *r == rid).count();
-        if ticked(before, &rid, nth).is_none_or(|was| was == checked) {
-            continue;
-        }
-        let Some((status, done)) = state_of(ws, &db, &rid) else { continue };
-        if done == checked {
-            continue;
-        }
-        let group = if checked { StatusGroup::Complete } else { StatusGroup::ToDo };
-        let Some(name) = status.options.iter().find(|o| o.group == Some(group)).map(|o| o.name.clone()) else {
-            continue;
-        };
-        if let Some(row) = ws.dbs.get_mut(&db).and_then(|d| d.rows.get_mut(&rid)) {
-            row.set_value(&status, PropValue::Select(name));
-            row.touch();
-        }
-        ws.save_row(&db, &rid)?;
-    }
-    Ok(())
-}
+pub use notecraft_core::cards::{card_of, push_checks, state_of, CARD_URL};
 
 /// Tick or untick the boxes of a text after their cards. True when something changed.
 pub fn pull_checks(ws: &mut Workspace, doc: &DocId) -> bool {
@@ -122,34 +62,51 @@ fn add_task(ws: &mut Workspace, db: &str, line: &str, from: &str) -> notecraft_c
     Ok(rid)
 }
 
-/// The same day one step later; `None` for an unknown rhythm.
-fn step(day: jiff::civil::Date, repeat: &str) -> Option<jiff::civil::Date> {
+/// The day of the month a monthly rhythm aims at, starting from `day`: the remembered one when `day`
+/// is the last of a shorter month, otherwise the day itself (the person may have moved it).
+fn anchor(day: jiff::civil::Date, stored: u8) -> u8 {
+    let own = day.day().unsigned_abs();
+    if day.day() == day.days_in_month() && stored > own {
+        stored
+    } else {
+        own
+    }
+}
+
+/// The same day one step later; `None` for an unknown rhythm. `wanted` is the day a month aims at.
+fn step(day: jiff::civil::Date, repeat: &str, wanted: u8) -> Option<jiff::civil::Date> {
     let span = match repeat {
         "daily" => jiff::Span::new().days(1),
         "weekly" => jiff::Span::new().weeks(1),
         "monthly" => jiff::Span::new().months(1),
         _ => return None,
     };
-    day.checked_add(span).ok()
+    let next = day.checked_add(span).ok()?;
+    if repeat != "monthly" {
+        return Some(next);
+    }
+    let d = i8::try_from(wanted).unwrap_or(31).clamp(1, next.days_in_month());
+    jiff::civil::Date::new(next.year(), next.month(), d).ok()
 }
 
 /// The first step after `from` that is not already past.
-fn next_day(from: jiff::civil::Date, repeat: &str, today: jiff::civil::Date) -> Option<jiff::civil::Date> {
-    let mut day = step(from, repeat)?;
+fn next_day(from: jiff::civil::Date, repeat: &str, wanted: u8, today: jiff::civil::Date) -> Option<jiff::civil::Date> {
+    let mut day = step(from, repeat, wanted)?;
     while day < today {
-        day = step(day, repeat)?;
+        day = step(day, repeat, wanted)?;
     }
     Some(day)
 }
 
-/// A reminder moved to its next occurrence, keeping the time of day.
-pub fn next_reminder(when: &str, repeat: &str, today: jiff::civil::Date) -> Option<String> {
+/// A reminder moved to its next occurrence, keeping the time of day, with the day of the month to remember.
+pub fn next_reminder(when: &str, repeat: &str, stored: u8, today: jiff::civil::Date) -> Option<(String, u8)> {
     let date: jiff::civil::Date = when.get(..10)?.parse().ok()?;
-    let mut day = step(date, repeat)?;
+    let wanted = anchor(date, stored);
+    let mut day = step(date, repeat, wanted)?;
     while day <= today {
-        day = step(day, repeat)?;
+        day = step(day, repeat, wanted)?;
     }
-    Some(format!("{day}{}", when.get(10..)?))
+    Some((format!("{day}{}", when.get(10..)?), if repeat == "monthly" { wanted } else { 0 }))
 }
 
 /// A reminder moved by the days that separate `was` from `day`.
@@ -187,13 +144,14 @@ pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
         .map(|o| o.name.clone());
     let today = jiff::ZonedDateTime::now().date();
     for old in finished {
-        let (repeat, reminder, cover) = {
+        let (repeat, reminder, repeat_day, remind_day) = {
             let m = &ws.dbs[db].rows[&old].meta;
-            (m.repeat.clone(), m.reminder.clone(), m.cover.clone())
+            (m.repeat.clone(), m.reminder.clone(), m.repeat_day, m.remind_day)
         };
-        let new = ws.duplicate_row(db, &old)?;
+        // already made by another computer: only this one stops repeating
+        let new = ws.next_occurrence(db, &old)?;
         let Some(d) = ws.dbs.get_mut(db) else { break };
-        if let Some(row) = d.rows.get_mut(&new) {
+        if let Some(row) = new.as_ref().and_then(|n| d.rows.get_mut(n)) {
             if let Some(name) = &open {
                 row.set_value(&status, PropValue::Select(name.clone()));
             }
@@ -202,7 +160,9 @@ pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
             if let Some(p) = &due {
                 let was: Option<jiff::civil::Date> = row.value(p).display().get(..10).and_then(|s| s.parse().ok());
                 let from = row.value(p).display().get(..10).and_then(|s| s.parse().ok()).unwrap_or(today);
-                if let Some(day) = next_day(from, &repeat, today) {
+                let wanted = anchor(from, repeat_day);
+                row.meta.repeat_day = if repeat == "monthly" { wanted } else { 0 };
+                if let Some(day) = next_day(from, &repeat, wanted, today) {
                     let time = row.value(p).display().get(10..).unwrap_or_default().to_string();
                     row.set_value(p, PropValue::Date(format!("{day}{time}")));
                     moved_by = was.map(|was| (was, day));
@@ -213,21 +173,25 @@ pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
                     *checked = false;
                 }
             }
+            let reminded = reminder.get(..10).and_then(|s| s.parse().ok()).filter(|_| repeat == "monthly");
+            row.meta.remind_day = reminded.map_or(0, |day| anchor(day, remind_day));
             row.meta.repeat = repeat;
             row.meta.progress = 0;
             row.meta.reminder = match moved_by {
                 Some((was, day)) => shifted(&reminder, was, day).unwrap_or(reminder),
                 None => reminder,
             };
-            row.meta.cover = cover;
-            row.touch();
+            // dated by the completion, not by the clock: two computers write the same file
+            row.meta.updated = row.meta.created.clone();
         }
         if let Some(row) = d.rows.get_mut(&old) {
             row.meta.repeat.clear();
             row.meta.reminder.clear();
             row.touch();
         }
-        ws.save_row(db, &new)?;
+        if let Some(new) = new {
+            ws.save_row(db, &new)?;
+        }
         ws.save_row(db, &old)?;
     }
     Ok(())
@@ -278,6 +242,8 @@ pub fn move_card(ws: &mut Workspace, from: &str, row: &str, to: &str) -> notecra
         r.meta.reminder = card.meta.reminder.clone();
         r.meta.progress = card.meta.progress;
         r.meta.repeat = card.meta.repeat.clone();
+        r.meta.repeat_day = card.meta.repeat_day;
+        r.meta.remind_day = card.meta.remind_day;
         r.touch();
     }
     crate::dbview::set_roles(ws, to, &new, roles)?;
@@ -393,8 +359,55 @@ mod tests {
         let next = rows.iter().find(|r| r.meta.id != id).unwrap();
         assert_eq!((next.meta.repeat.as_str(), next.value(&status).display()), ("weekly", "Not started".into()));
         let day = |s: &str| s.parse::<jiff::civil::Date>().unwrap();
-        assert_eq!(next_day(day("2027-01-31"), "monthly", day("2027-01-01")), Some(day("2027-02-28")));
-        assert_eq!(next_reminder("2027-01-01 09:00", "daily", day("2027-01-03")), Some("2027-01-04 09:00".into()));
+        // a month end stays a month end across February
+        assert_eq!(next_day(day("2027-01-31"), "monthly", 31, day("2027-01-01")), Some(day("2027-02-28")));
+        assert_eq!(anchor(day("2027-02-28"), 31), 31);
+        assert_eq!(next_day(day("2027-02-28"), "monthly", 31, day("2027-01-01")), Some(day("2027-03-31")));
+        assert_eq!(anchor(day("2027-03-15"), 31), 15, "moved by hand");
+        assert_eq!(
+            next_reminder("2027-01-01 09:00", "daily", 0, day("2027-01-03")),
+            Some(("2027-01-04 09:00".into(), 0))
+        );
+        assert_eq!(
+            next_reminder("2027-02-28 09:00", "monthly", 30, day("2027-02-28")),
+            Some(("2027-03-30 09:00".into(), 30))
+        );
+    }
+
+    #[test]
+    fn two_computers_renewing_the_same_card_write_one_and_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+        let db = ws.create_database(None, "T").unwrap();
+        let id = ws.add_row(&db, None, "Water the plants").unwrap();
+        let status = ws.dbs[&db].schema.properties.iter().find(|p| p.kind == PropKind::Status).unwrap().clone();
+        let row = ws.dbs.get_mut(&db).unwrap().rows.get_mut(&id).unwrap();
+        row.meta.repeat = "weekly".into();
+        row.set_value(&status, PropValue::Select("Done".into()));
+        ws.save_row(&db, &id).unwrap();
+        let copy = dir.path().join("other");
+        copy_tree(&dir.path().join("w"), &copy);
+        let mut other = Workspace::open(&copy).unwrap();
+        let next = notecraft_core::ids::following_id(&id);
+        let mut files = Vec::new();
+        for w in [&mut ws, &mut other] {
+            renew(w, &db).unwrap();
+            let r = &w.dbs[&db].rows[&next];
+            files.push(std::fs::read_to_string(r.path.clone().unwrap()).unwrap());
+        }
+        assert_eq!(files[0], files[1]);
+    }
+
+    fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(e.file_name());
+            if e.path().is_dir() {
+                copy_tree(&e.path(), &target);
+            } else {
+                std::fs::copy(e.path(), target).unwrap();
+            }
+        }
     }
 
     #[test]

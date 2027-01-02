@@ -32,6 +32,11 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - An open card no longer overwrites changes made outside, and what was typed is kept on quitting
 - Sending a line to a board or moving a card to another board keeps links and fields
 - Dates and hours are no longer read out of the words of a title
+- A monthly card dated at the end of a month stays at the end of the month after February
+- A box ticked through an assistant (MCP) completes its card instead of being unticked when the page is opened
+- Two computers renewing the same repeating card make one card, not two
+- Large boards stay fluid: cards out of sight are no longer drawn
+- Windows: emoji and symbols show again, shortcuts are written with Ctrl in the sample and tour pages, and these pages no longer name the Mac
 
 ## [0.9.7] - 2027-01-01
 

@@ -26,9 +26,11 @@ pub fn populate(ws: &mut Workspace) -> Result<()> {
             Block::new(BlockKind::Todo { checked: false }, "Type **/** to insert headings, lists, code and more"),
             Block::new(
                 BlockKind::Todo { checked: false },
-                "Select text and press **⌘B**, *⌘I*, <u>⌘U</u>, ~~⌘⇧S~~ or `⌘E` — they ***combine***",
+                &*crate::platform::local(
+                    "Select text and press **⌘B**, *⌘I*, <u>⌘U</u>, ~~⌘⇧S~~ or `⌘E` — they ***combine***",
+                ),
             ),
-            Block::new(BlockKind::Todo { checked: false }, "Press **⌘P** to find any page"),
+            Block::new(BlockKind::Todo { checked: false }, &*crate::platform::local("Press **⌘P** to find any page")),
             Block::new(
                 BlockKind::Callout { icon: "💡".into() },
                 "Link pages with [[Reading list]] — the other page shows a backlink.",

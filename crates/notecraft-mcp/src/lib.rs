@@ -601,6 +601,23 @@ mod tests {
     }
 
     #[test]
+    fn a_box_ticked_by_an_assistant_completes_its_card() {
+        let (_d, mut s) = server(false);
+        let db = s.ws.create_database(None, "Tasks").unwrap();
+        let card = s.ws.add_row(&db, None, "Call").unwrap();
+        let page = s.ws.create_page(None, "Notes").unwrap();
+        let line = format!("Call [→ Tasks](notecraft://card/{db}/{card})");
+        s.ws.page_mut(&page).unwrap().blocks =
+            vec![blocks::Block::new(blocks::BlockKind::Todo { checked: false }, &line)];
+        s.ws.save_page(&page).unwrap();
+        let (failed, text) = call(&mut s, "update_block", json!({"page": page, "index": 0, "checked": true}));
+        assert!(!failed, "{text}");
+        let d = &s.ws.dbs[&db];
+        let status = d.schema.prop_by_name("Status").unwrap();
+        assert_eq!(d.rows[&card].value(status).display(), "Done");
+    }
+
+    #[test]
     fn handshake_and_tool_list() {
         let (_d, mut s) = server(false);
         let r = s.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}}})).unwrap();

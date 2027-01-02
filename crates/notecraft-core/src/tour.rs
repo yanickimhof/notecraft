@@ -417,7 +417,7 @@ pub fn populate(ws: &mut Workspace, fr: bool) -> Result<()> {
         let p = ws.pages.get_mut(&home).unwrap();
         p.meta.icon = tour_icon.into();
         p.meta.cover = "gradient:1".into();
-        p.blocks = from_markdown(&md);
+        p.blocks = from_markdown(&crate::platform::local(&md));
     }
     ws.save_page(&home)?;
 

@@ -24,6 +24,7 @@
 
 pub mod backup;
 pub mod blocks;
+pub mod cards;
 pub mod conflict;
 pub mod database;
 mod docx_parts;
@@ -50,6 +51,7 @@ pub mod log;
 pub mod page;
 pub mod page_options;
 pub mod pdf;
+pub mod platform;
 pub mod publications;
 pub mod publish_html;
 pub mod reminder;

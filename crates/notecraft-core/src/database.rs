@@ -505,6 +505,12 @@ pub struct RowMeta {
     /// `daily`, `weekly` or `monthly`: a new copy is made when this one is completed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub repeat: String,
+    /// The day of the month a monthly date aims at, kept across shorter months; 0 when not needed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub repeat_day: u8,
+    /// The same for a monthly reminder.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub remind_day: u8,
     /// Percent done, set by hand on a card that has no checklist.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub progress: u8,

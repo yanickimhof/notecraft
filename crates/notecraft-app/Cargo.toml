@@ -44,6 +44,8 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics"] }
 
 [target.'cfg(windows)'.dependencies]
+# egui no longer bundles emoji glyphs by default, and Windows has no fallback the app can count on
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 sys-locale = "0.3"
 windows-sys = { version = "0.101", features = ["Win32_System_SystemInformation"] }
 

@@ -347,6 +347,18 @@ pub fn install_fonts(ctx: &egui::Context) {
         fonts.font_data.insert("system-mono".into(), Arc::new(FontData::from_owned(bytes)));
         fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "system-mono".into());
     }
+    // Segoe UI lacks the arrows, triangles and other signs the interface uses; Segoe UI Symbol has them
+    if cfg!(target_os = "windows") {
+        // the symbols first, then the emoji that the bundled font does not have
+        for file in ["seguisym.ttf", "seguiemj.ttf"] {
+            let Some(windir) = std::env::var_os("WINDIR") else { break };
+            let Ok(bytes) = std::fs::read(std::path::Path::new(&windir).join("Fonts").join(file)) else { continue };
+            fonts.font_data.insert(file.into(), Arc::new(FontData::from_owned(bytes)));
+            for fam in [FontFamily::Proportional, FontFamily::Monospace] {
+                fonts.families.entry(fam).or_default().push(file.into());
+            }
+        }
+    }
     // Apple's colour emoji (typed with Control Command Space, pasted, or in a page title) come before the
     // monochrome fallback; the file is mapped, not read, because it is over a hundred megabytes
     #[cfg(target_os = "macos")]
@@ -530,5 +542,26 @@ mod emoji_tests {
             out.textures_delta.clear();
         }
         assert!(coloured, "no coloured pixel in the font atlas: the emoji are not drawn in colour");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    #[test]
+    fn emoji_have_a_glyph_on_windows() {
+        let ctx = eframe::egui::Context::default();
+        super::install_fonts(&ctx);
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(Default::default(), |_| {});
+            out.textures_delta.clear();
+        }
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let id = eframe::egui::FontId::proportional(14.0);
+            // the ones in the bundled font; rarer ones come from the fonts of Windows
+            for c in ['👋', '📚', '💡', '📄'] {
+                assert!(ui.ctx().fonts_mut(|f| f.has_glyph(&id, c)), "no glyph for {c}");
+            }
+        });
+        out.textures_delta.clear();
     }
 }

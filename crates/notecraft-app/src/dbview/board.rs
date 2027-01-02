@@ -1,6 +1,6 @@
 //! The board view: cards in columns, filtered by project and ordered by hand.
 
-use super::links::{blocks_of, depends_on, depends_prop};
+use super::links::{depends_on, depends_prop};
 use super::*;
 use crate::icons::Icon;
 use eframe::egui::{Rect, Stroke, StrokeKind};
@@ -128,6 +128,15 @@ impl DbUi {
             .cloned()
             .collect();
         let today = jiff::ZonedDateTime::now().date();
+        // how many cards wait for each one, counted once and not again for every card
+        let mut waited_for: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        if depends_prop(&schema, db).is_some() {
+            for r in ws.dbs[db].live_rows() {
+                for d in depends_on(ws, db, &r.meta.id) {
+                    *waited_for.entry(d).or_default() += 1;
+                }
+            }
+        }
         let mut dropped_card: Option<Drop> = None;
         let mut ticked: Option<String> = None;
         let mut to_archive: Vec<String> = Vec::new();
@@ -205,6 +214,22 @@ impl DbUi {
                             for rid in &g.rows {
                                 let id = Id::unique(("card", db, rid, g.key.clone()));
                                 let dragging = ui.ctx().is_being_dragged(id);
+                                // a card scrolled out of sight only keeps its place: large boards stay fluid
+                                let size_id = id.with("size");
+                                let size: Option<Vec2> = ui.data(|d| d.get_temp(size_id));
+                                if let Some(size) = size.filter(|_| !dragging) {
+                                    if !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size)) {
+                                        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                                        places.push((rid.clone(), rect));
+                                        let chosen = self.cursor.as_ref().is_some_and(|(d, r)| d == db && r == rid);
+                                        if chosen && self.cursor_reveal {
+                                            self.cursor_reveal = false;
+                                            ui.scroll_to_rect(rect, None);
+                                        }
+                                        ui.add_space(4.0);
+                                        continue;
+                                    }
+                                }
                                 let body = |ui: &mut Ui| {
                                     let r = egui::Frame::NONE
                                         .fill(card_fill(pal))
@@ -277,7 +302,7 @@ impl DbUi {
                                                     .iter()
                                                     .filter(|d| !is_done(ws, db, d, status.as_ref()))
                                                     .count();
-                                                let blocking = blocks_of(ws, db, rid).len();
+                                                let blocking = waited_for.get(rid).copied().unwrap_or(0);
                                                 let tasks = database::checklist(&row.blocks);
                                                 let done_card = is_done(ws, db, rid, status.as_ref());
                                                 let by_hand = usize::from(row.meta.progress).min(100);
@@ -354,6 +379,7 @@ impl DbUi {
                                 } else {
                                     ui.scope(body).inner
                                 };
+                                ui.data_mut(|d| d.insert_temp(size_id, rect.size()));
                                 // one widget for both gestures: a click opens the card, a drag carries it
                                 let card = ui.interact(rect, id, Sense::click_and_drag());
                                 card.dnd_set_drag_payload(CardDrag { row: rid.clone() });
