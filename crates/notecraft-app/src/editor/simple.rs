@@ -253,10 +253,12 @@ impl EditorState {
         let pal = env.pal;
         let bid = blocks[i].id;
         let lang = env.lang;
-        let found = env.titles.get(&blocks[i].text.to_lowercase()).and_then(|(d, _)| match d {
-            DocId::Database(id) => Some((id.clone(), d.clone())),
-            _ => None,
-        });
+        let wanted = blocks[i].text.to_lowercase();
+        let found = env
+            .db_titles
+            .iter()
+            .find(|(t, _)| t.to_lowercase() == wanted)
+            .map(|(_, id)| (id.clone(), DocId::Database(id.clone())));
         egui::Frame::NONE
             .stroke(Stroke::new(1.0, pal.border))
             .corner_radius(egui::CornerRadius::same(8))
@@ -280,7 +282,7 @@ impl EditorState {
                         if env.db_titles.is_empty() {
                             ui.label(RichText::new(tr(lang, "dbview_none")).color(pal.text_faint));
                         }
-                        for t in env.db_titles {
+                        for (t, _) in env.db_titles {
                             if ui.button(format!("⊞  {t}")).clicked() {
                                 blocks[i].text = t.clone();
                                 out.changed = true;

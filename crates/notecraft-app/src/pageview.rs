@@ -623,8 +623,13 @@ impl NcApp {
         );
         let titles = title_map(ws);
         let root = ws.root.clone();
-        let mut db_titles: Vec<String> =
-            ws.dbs.values().filter(|d| d.schema.trashed.is_none()).map(|d| d.schema.title.clone()).collect();
+        // title and id: a page may bear the same title as a database
+        let mut db_titles: Vec<(String, String)> = ws
+            .dbs
+            .values()
+            .filter(|d| d.schema.trashed.is_none())
+            .map(|d| (d.schema.title.clone(), d.schema.id.clone()))
+            .collect();
         db_titles.sort();
         // from a protected page the card only gets a neutral title: see tasks::tie_line
         let boards = crate::tasks::boards(ws);

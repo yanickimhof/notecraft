@@ -180,7 +180,7 @@ pub struct Env<'a> {
     /// State of meeting recording and notes, for the card of a `/meeting` block.
     pub meeting: &'a crate::meeting::View,
     /// Titles of the databases a `/database` block can show.
-    pub db_titles: &'a [String],
+    pub db_titles: &'a [(String, String)],
     /// Boards (id, title) a line can be sent to as a task; empty on a protected page.
     pub boards: &'a [(String, String)],
     /// Draws the database with this title inside the page (database id returned by the title lookup).
