@@ -183,6 +183,7 @@ For calls, wear headphones when recording both sources. Only the transcript text
 ## Everyday comfort
 
 - Light and dark mode, English and French, zoom, VoiceOver labels.
+- Application menus (macOS): settings, new page, search, import and export, sidebar, graph, full screen.
 - Menu bar icon: open, new page, **quick note** (added with the date to your Inbox page), search, quit.
 - A `notecraft` command line tool is described in the [technical guide](technical.md).
 
