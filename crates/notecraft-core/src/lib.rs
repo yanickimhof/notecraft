@@ -37,6 +37,7 @@ pub mod graph;
 pub mod history;
 pub mod ids;
 pub mod import_any;
+pub mod import_board;
 pub mod import_check;
 pub mod import_csv;
 pub mod import_docx;

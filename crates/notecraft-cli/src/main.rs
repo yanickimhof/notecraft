@@ -5,7 +5,7 @@
 //! notecraft verify  <workspace>            look for damage left by an import (exit code 2 if any)
 //! notecraft reindex <workspace>            rebuild .notecraft/index.db from the files
 //! notecraft search  <workspace> <words…>   full-text search
-//! notecraft import  <folder> <workspace>   import a folder of Markdown files
+//! notecraft import  <folder|file> <workspace>  import notes, or a Board (JSON) export
 //! notecraft export  <workspace> <dest>     export the workspace to plain Markdown
 //! notecraft rebody  <workspace> <page> <file.md> [files dir]  replace the body of a page
 //! notecraft bench  <workspace> [pages] [rows]  fill an EMPTY workspace with test data and time it
@@ -22,7 +22,7 @@ use std::process::ExitCode;
 fn usage() -> ExitCode {
     eprintln!(
         "usage:\n  notecraft version\n  notecraft verify <workspace>
-  notecraft reindex <workspace>\n  notecraft search <workspace> <words…>\n  notecraft import <folder> <workspace>\n  notecraft export <workspace> <dest>\n  notecraft rebody <workspace> <page title or id> <file.md> [files folder]\n  notecraft sample <workspace>\n  notecraft bench <empty workspace> [pages] [rows]\n  notecraft snapshots <workspace>\n  notecraft restore <workspace> <snapshot id>"
+  notecraft reindex <workspace>\n  notecraft search <workspace> <words…>\n  notecraft import <folder or file> <workspace>\n  notecraft export <workspace> <dest>\n  notecraft rebody <workspace> <page title or id> <file.md> [files folder]\n  notecraft sample <workspace>\n  notecraft bench <empty workspace> [pages] [rows]\n  notecraft snapshots <workspace>\n  notecraft restore <workspace> <snapshot id>"
     );
     ExitCode::from(2)
 }

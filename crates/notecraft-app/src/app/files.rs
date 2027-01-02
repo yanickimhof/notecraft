@@ -42,11 +42,11 @@ impl NcApp {
         self.insert_blocks(at, replace, new);
     }
 
-    /// Pick a file (Markdown, HTML, Word, Evernote, CSV, Joplin, or a zip export) and import it.
+    /// Pick a file (Markdown, HTML, Word, Evernote, CSV, Joplin, Board (JSON), or a zip export) and import it.
     pub fn import_file(&mut self) {
         let Some(file) = rfd::FileDialog::new()
             .set_title(self.t("import_file"))
-            .add_filter("Notes", &["md", "markdown", "txt", "html", "htm", "docx", "enex", "csv", "zip", "jex"])
+            .add_filter("Notes", &["md", "markdown", "txt", "html", "htm", "docx", "enex", "csv", "zip", "jex", "json"])
             .pick_file()
         else {
             return;
@@ -107,7 +107,9 @@ impl NcApp {
                     notecraft_core::import_any::summary(source, &rep)
                 );
                 if let Some(root) = rep.root_page {
-                    self.navigate(Target::Doc(DocId::Page(root)));
+                    let board = self.ws.as_ref().is_some_and(|w| w.dbs.contains_key(&root));
+                    let doc = if board { DocId::Database(root) } else { DocId::Page(root) };
+                    self.navigate(Target::Doc(doc));
                 }
                 self.notify(msg);
             }

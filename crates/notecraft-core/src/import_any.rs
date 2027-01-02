@@ -27,6 +27,7 @@ pub enum Source {
     Html,
     Csv,
     Markdown,
+    Board,
 }
 
 impl Source {
@@ -40,6 +41,7 @@ impl Source {
             Source::Html => "HTML",
             Source::Csv => "CSV",
             Source::Markdown => "Markdown",
+            Source::Board => "Board (JSON)",
         }
     }
 }
@@ -130,9 +132,10 @@ pub fn detect(path: &Path) -> Result<Source> {
         "jex" => Ok(Source::Joplin),
         "html" | "htm" | "xhtml" => Ok(Source::Html),
         "csv" => Ok(Source::Csv),
+        "json" => Ok(Source::Board),
         "md" | "markdown" | "txt" => Ok(Source::Markdown),
         _ => Err(Error::Invalid(format!(
-            "{}: unsupported format (Markdown, HTML, Word, Evernote, CSV, Obsidian, Bear and Joplin exports are supported)",
+            "{}: unsupported format (Markdown, HTML, Word, Evernote, CSV, Obsidian, Bear, Joplin and Board (JSON) exports are supported)",
             path.display()
         ))),
     }
@@ -669,6 +672,8 @@ fn import_folder(
             import_markdown_folder_with(ws, dir, parent, &|t, _| t.to_string())
         }
         Source::Html => import_html_tree(ws, dir, parent),
+        // detection never takes a folder for a board
+        Source::Board => Err(Error::Invalid("choose the JSON file of the board".into())),
         Source::Evernote | Source::Word | Source::Csv => {
             // a folder of files: import each one under a page named after the folder
             let holder = ws.create_page(parent, name)?;
@@ -752,6 +757,7 @@ pub fn import_any(ws: &mut Workspace, path: &Path, parent: Option<&str>) -> Resu
             Source::Evernote => import_enex(ws, path, parent, &name)?,
             Source::Html => import_html_file(ws, path, parent)?,
             Source::Joplin => import_jex(ws, path, parent, &name)?,
+            Source::Board => crate::import_board::import_board(ws, path, parent)?,
             Source::Csv => {
                 let text = String::from_utf8_lossy(&fs::read(path)?).to_string();
                 csv_report(crate::import_csv::import_csv_database(ws, parent, &name, &text)?)
@@ -769,7 +775,10 @@ pub fn import_any(ws: &mut Workspace, path: &Path, parent: Option<&str>) -> Resu
 
 /// One line for a toast or the command line: `Obsidian: 42 pages, 3 databases (120 rows), 15 files`.
 pub fn summary(source: Source, r: &ImportReport) -> String {
-    let mut parts = vec![format!("{} page{}", r.pages, if r.pages == 1 { "" } else { "s" })];
+    let mut parts = Vec::new();
+    if r.pages > 0 || r.databases == 0 {
+        parts.push(format!("{} page{}", r.pages, if r.pages == 1 { "" } else { "s" }));
+    }
     if r.databases > 0 {
         parts.push(format!("{} database{} ({} rows)", r.databases, if r.databases == 1 { "" } else { "s" }, r.rows));
     }
