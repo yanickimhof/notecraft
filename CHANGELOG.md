@@ -4,35 +4,33 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 
 ## [0.10.0] - 2027-01-02
 
-**Tasks and boards, right inside your notes**
-
 ### Added
-- Task boards: cards typed in the column, moved and ordered by hand, opened over the board, worked from the keyboard ("?" lists the keys)
-- Today page and week planner; a task typed in plain words sets its day, hour, board, labels and priority, in English or French
-- A line of a page can be sent to a board, and stays ticked together with its card
-- Cards with priority, reminders, dependencies, templates, progress, archive and search
-- Richer repeats (weekdays, every N days, weeks or months, after completion) and expected durations, added up per day
-- Board rules: tick all steps on completion, archive completed cards after a number of days (both off by default)
-- Several cards picked and changed at once, right-click menu on cards, undo with ⌘Z
-- macOS: application menus; reminders while the app is closed and calendar events in Today and Week (both off by default)
-- Capture from a phone through a folder of text files (off by default), calendar file (.ics) export, import of a board from a JSON file
-- Publish a file on the web (HTML, PDF, image or text), with everything online listed in *On the web*
-- Meetings: one-click install of the models, calls and rooms detected, glossary, new transcription from the kept audio
-- Read the text of a PDF, scanned pages included; crop a picture and read its text
-- Tables: move, sort, filter and merge cells; merged cells kept in exports
+- Task boards, with due dates, priority, dependencies, templates and progress
+- A Today page and a week planner, with tasks typed in plain English or French
+- Several cards changed at once, and full keyboard control
+- A line of a note sent to a board, ticked together with its card
+- Richer repeats, expected durations, board rules and reminders
+- Calendar events, capture from a phone, .ics export and board import
+- Publish any file on the web, and see everything online in one place
+- Meeting models installed in one click, call detection and a glossary
+- Text read from PDFs and pictures, and richer tables
 - Windows version (beta)
-- Five app icons (macOS), page tags and task tools for AI assistants (MCP)
 
 ### Changed
-- One quieter design for boards and cards, with stronger contrast and larger targets
-- Meeting notes follow the language of the meeting; with a cloud AI, nothing is sent until you click. Structured notes and most meeting settings were removed
-- Security: one guard for every network request, imported and synced files can no longer reach outside their folder, tighter limits for AI assistants
-- Libraries and the compiler brought up to date
+- A quieter, clearer design for boards and cards
+- Meeting notes follow the language of the meeting, and nothing goes to a cloud AI until you click
+- Structured notes and most meeting settings are gone
 
 ### Fixed
-- Many fixes to saving, sync, imports, publishing, meeting notes and large boards
+- Saving, sync, imports, publishing, meeting notes and large boards
+
+### Security
+- Tighter limits on network access, imported files and AI assistants
 
 Requires an Apple silicon Mac with macOS 11 or later (14.6 to record the audio of video calls). Local AI requires Ollama.
+
+### Windows (beta)
+Unzip and run NoteCraft.exe. No installer, and not yet tried on a physical PC.
 
 ## [0.9.0] - 2026-12-15
 
