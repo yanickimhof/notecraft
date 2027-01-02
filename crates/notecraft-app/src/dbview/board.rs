@@ -23,8 +23,8 @@ pub(super) fn card_fill(pal: &Palette) -> Color32 {
 struct ColumnDrag(String);
 
 /// What the right click on a card offers.
-#[derive(Clone, Copy)]
-enum CardPick {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum CardPick {
     Open,
     Done,
     Priority(Option<u8>),
@@ -425,7 +425,24 @@ impl DbUi {
                                 }
                                 places.push((rid.clone(), rect));
                                 if card.clicked() {
-                                    self.open_card(ws, db, rid);
+                                    let keys = ui.input(|i| i.modifiers);
+                                    if keys.command {
+                                        self.toggle_selected(db, rid);
+                                    } else if keys.shift && self.is_selecting(db) {
+                                        self.select_through(db, &g.rows, rid);
+                                    } else {
+                                        self.selected.1.clear();
+                                        self.open_card(ws, db, rid);
+                                    }
+                                }
+                                if self.is_selected(db, rid) {
+                                    ui.painter().rect(
+                                        rect,
+                                        CornerRadius::same(crate::theme::RADIUS_BOX),
+                                        pal.accent.gamma_multiply(0.12),
+                                        Stroke::new(2.0, pal.accent),
+                                        StrokeKind::Outside,
+                                    );
                                 }
                                 let locked = board_locked || ws.is_locked(&DocId::Row(db.to_string(), rid.clone()));
                                 let done = is_done(ws, db, rid, status.as_ref());
@@ -571,11 +588,18 @@ impl DbUi {
             super::keys::toggle_done(ws, db, &rid, actions);
         }
         if let Some((rid, pick)) = menu_pick {
-            self.card_pick(ws, db, &rid, pick, lang, actions);
+            // on one of several picked cards, the choice is for all of them
+            if pick != CardPick::Open && self.is_selected(db, &rid) {
+                self.pick_selected(ws, db, pick, lang, actions);
+            } else {
+                self.card_pick(ws, db, &rid, pick, lang, actions);
+            }
         }
+        self.keep_selected(db, &groups);
         let ordered = super::card::in_board_order(&gprop, Some(view));
         self.board_keys(ui, ws, db, view, &groups, &gprop, lang, actions);
         self.keys_help(ui.ctx(), pal, lang);
+        self.selection_bar(ui.ctx(), ws, db, &gprop, pal, lang, actions);
         self.card_dialog(ui.ctx(), ws, db, &ordered, pal, lang, actions);
         for rid in to_archive {
             super::card::set_archived(ws, db, &rid, true, actions);
@@ -969,7 +993,7 @@ fn label_dots(ui: &mut Ui, labels: &Property, value: &PropValue, pal: &Palette) 
 }
 
 impl DbUi {
-    fn card_pick(
+    pub(super) fn card_pick(
         &mut self,
         ws: &mut Workspace,
         db: &str,

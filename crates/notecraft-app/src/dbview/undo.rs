@@ -26,6 +26,8 @@ pub(super) fn keep_board(ws: &Workspace, db: &str, said: &'static str) {
 
 enum Kept {
     Card(Box<database::Row>),
+    /// Several cards changed at once.
+    Cards(Vec<database::Row>),
     Board(Box<database::Database>),
 }
 
@@ -55,6 +57,11 @@ impl DbUi {
         self.undo = Some(Undo { db: db.to_string(), what: Kept::Card(Box::new(before)), said, at: Instant::now() });
     }
 
+    /// Keep several cards as they stood before one action on all of them.
+    pub(super) fn remember_many(&mut self, db: &str, before: Vec<database::Row>, said: &'static str) {
+        self.undo = Some(Undo { db: db.to_string(), what: Kept::Cards(before), said, at: Instant::now() });
+    }
+
     /// The note saying what was just done, with the way back.
     pub(super) fn undo_ui(
         &mut self,
@@ -71,6 +78,7 @@ impl DbUi {
         let age = undo.at.elapsed();
         let kept = match undo.what {
             Kept::Card(_) => KEPT,
+            Kept::Cards(_) => KEPT_BOARD,
             Kept::Board(_) => KEPT_BOARD,
         };
         if age > kept {
@@ -84,7 +92,15 @@ impl DbUi {
         {
             actions.push(DbAction::Error(e.to_string()));
         }
+        if matches!(&undo.what, Kept::Cards(all) if all.iter().any(|r| !r.meta.repeat.is_empty()))
+            && let Err(e) = crate::tasks::renew(ws, &undo.db)
+        {
+            actions.push(DbAction::Error(e.to_string()));
+        }
         let mut said = tr(lang, undo.said).to_string();
+        if let Kept::Cards(all) = &undo.what {
+            said = format!("{said} · {}", all.len());
+        }
         if let Some(day) = next_time(ws, undo) {
             let today = jiff::ZonedDateTime::now().date();
             said = format!("{said} · {} {}", tr(lang, "done_next"), super::card::day_text(day, today, lang));
@@ -96,7 +112,7 @@ impl DbUi {
             && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
         egui::Area::new(Id::unique("task-undo"))
             .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -24.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, if self.selected.1.is_empty() { -24.0 } else { -76.0 }))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -129,10 +145,15 @@ fn next_time(ws: &Workspace, undo: &Undo) -> Option<jiff::civil::Date> {
 /// Give the card back its list, dates, fields and place; its title and page are left as they are now.
 fn take_back(ws: &mut Workspace, undo: Undo, actions: &mut Vec<DbAction>) {
     let Undo { db, what, .. } = undo;
-    let before = match what {
-        Kept::Card(before) => *before,
-        Kept::Board(before) => return restore_board(ws, &db, *before, actions),
-    };
+    match what {
+        Kept::Card(before) => restore_card(ws, &db, *before, actions),
+        Kept::Cards(all) => all.into_iter().for_each(|before| restore_card(ws, &db, before, actions)),
+        Kept::Board(before) => restore_board(ws, &db, *before, actions),
+    }
+}
+
+fn restore_card(ws: &mut Workspace, db: &str, before: database::Row, actions: &mut Vec<DbAction>) {
+    let db = db.to_string();
     let rid = before.meta.id.clone();
     let doc = DocId::Row(db.clone(), rid.clone());
     if ws.dbs.get(&db).and_then(|d| d.rows.get(&rid)).is_some_and(|r| r.meta.trashed.is_some())

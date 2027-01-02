@@ -6,10 +6,11 @@ use super::*;
 use eframe::egui::{Key, Modifiers};
 
 /// The keys of a board, as listed by "?".
-const HELP: [(&str, &str); 12] = [
+const HELP: [(&str, &str); 13] = [
     ("↑ ↓ ← →", "keys_move"),
     ("⇧ ↑ ↓ ← →", "keys_carry"),
     ("Enter  E", "keys_open"),
+    ("X  ⌘+click", "keys_select"),
     ("Space", "card_complete"),
     ("N", "keys_new"),
     ("T", "card_today"),
@@ -94,6 +95,14 @@ impl DbUi {
             return;
         };
         let rid = columns[c].rows[i].clone();
+        if pressed(ui, Modifiers::NONE, Key::X) {
+            self.toggle_selected(db, &rid);
+            return;
+        }
+        // with cards picked, the keys act on all of them
+        if self.is_selecting(db) && self.selection_keys(ui, ws, db, lang, actions) {
+            return;
+        }
 
         // Shift first: a plain arrow would also match it
         for (key, across, down) in arrows {

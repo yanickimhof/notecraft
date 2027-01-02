@@ -847,3 +847,35 @@ fn a_card_put_in_the_trash_comes_back() {
     assert_eq!(h.state().1.dbs[&db].live_rows().count(), 1);
     assert!(h.state().2.is_empty());
 }
+
+#[test]
+fn picked_cards_are_completed_together_and_undone_in_one_step() {
+    let (mut h, db, _d) = board_harness(&["One", "Two", "Three"]);
+    for title in ["One", "Two"] {
+        h.get_by_label(title).click_modifiers(egui::Modifiers::COMMAND);
+        h.run();
+    }
+    h.get_by_label("2 selected");
+    h.get_by_label("Mark complete").click();
+    h.run();
+    assert_eq!(shown(&h, &db, "One", "Status"), "Done");
+    assert_eq!(shown(&h, &db, "Two", "Status"), "Done");
+    assert_eq!(shown(&h, &db, "Three", "Status"), "");
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(shown(&h, &db, "One", "Status"), "");
+    assert_eq!(shown(&h, &db, "Two", "Status"), "");
+}
+
+#[test]
+fn shift_click_picks_the_cards_in_between_and_clear_lets_them_go() {
+    let (mut h, _db, _d) = board_harness(&["One", "Two", "Three"]);
+    h.get_by_label("One").click_modifiers(egui::Modifiers::COMMAND);
+    h.run();
+    h.get_by_label("Three").click_modifiers(egui::Modifiers::SHIFT);
+    h.run();
+    h.get_by_label("3 selected");
+    h.get_by_label("Clear").click();
+    h.run();
+    assert!(h.query_by_label("3 selected").is_none());
+}

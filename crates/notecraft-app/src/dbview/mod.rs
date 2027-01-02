@@ -20,6 +20,7 @@ mod hub;
 mod keys;
 mod links;
 mod quick;
+mod select;
 mod today;
 pub(crate) use today::add_task;
 #[cfg(test)]
@@ -88,6 +89,8 @@ pub struct DbUi {
     /// The board chosen for tasks typed on the Today page; empty until one is picked.
     pub task_inbox: String,
     edit_labels: bool,
+    /// Cards picked together on a board: the board, then their ids.
+    selected: (String, std::collections::BTreeSet<String>),
     /// Column being renamed: view, present name, typed name.
     renaming: Option<(String, String, String)>,
 }
