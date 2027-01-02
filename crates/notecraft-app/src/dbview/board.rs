@@ -4,6 +4,7 @@ use super::links::{depends_on, depends_prop};
 use super::*;
 use crate::icons::Icon;
 use eframe::egui::{Rect, Stroke, StrokeKind};
+use notecraft_core::card_time::format_duration;
 use notecraft_core::database::StatusGroup;
 
 const CARD_WIDTH: f32 = 236.0;
@@ -340,11 +341,13 @@ impl DbUi {
                                                 let by_hand = usize::from(row.meta.progress).min(100);
                                                 let repeats = !row.meta.repeat.is_empty();
                                                 let reminds = !row.meta.reminder.is_empty();
+                                                let minutes = row.meta.duration;
                                                 if date.is_some()
                                                     || tasks.is_some()
                                                     || waiting + blocking > 0
                                                     || repeats
                                                     || reminds
+                                                    || minutes > 0
                                                 {
                                                     ui.horizontal_wrapped(|ui| {
                                                         ui.spacing_mut().item_spacing.x = 10.0;
@@ -377,9 +380,13 @@ impl DbUi {
                                                             let n = blocking.to_string();
                                                             meta(ui, Icon::Link, &n, faint, &label, pal);
                                                         }
+                                                        if minutes > 0 {
+                                                            ui.label(small(&format_duration(minutes), pal));
+                                                        }
                                                         if repeats {
-                                                            let label = tr(lang, "card_repeat");
-                                                            meta(ui, Icon::Repeat, "", faint, label, pal);
+                                                            let label =
+                                                                super::card::repeat_label(lang, &row.meta.repeat);
+                                                            meta(ui, Icon::Repeat, "", faint, &label, pal);
                                                         }
                                                         if reminds {
                                                             meta(ui, Icon::Bell, "", faint, &row.meta.reminder, pal);

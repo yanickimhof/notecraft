@@ -24,7 +24,9 @@
 
 pub mod backup;
 pub mod blocks;
+pub mod board_rules;
 pub mod capture_folder;
+pub mod card_time;
 pub mod cards;
 pub mod conflict;
 pub mod database;

@@ -44,8 +44,9 @@ impl Before {
         if changed.is_empty() {
             return Ok(());
         }
-        let completed: BTreeSet<&String> = changed.iter().filter(|(_, done)| **done).map(|((db, _), _)| db).collect();
-        for db in completed {
+        // repeating cards come back, and the board applies its rules
+        let boards: BTreeSet<&String> = changed.keys().map(|(db, _)| db).collect();
+        for db in boards {
             kanban::renew_where(ws, db, &|ws, rid| reach(ws, db, rid))?;
         }
         // the lines tied to those cards show it at once, without waiting for their page to be opened

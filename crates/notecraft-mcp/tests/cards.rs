@@ -286,3 +286,58 @@ fn a_confined_assistant_cannot_move_a_card_outside_its_scope_by_ticking_a_line()
     let mut s = server(dir.path());
     assert_eq!(card(&mut s, "Tasks", "Private")["properties"]["Status"], "Not started");
 }
+
+#[test]
+fn an_assistant_sets_richer_repeats_and_durations() {
+    let (_dir, mut s, _) = setup();
+    ok(
+        &mut s,
+        "add_row",
+        json!({"database": "Tasks", "title": "Water", "repeat": "2w", "duration": "1h30", "properties": {"Date": "2099-03-02"}}),
+    );
+    let c = card(&mut s, "Tasks", "Water");
+    assert_eq!((&c["repeat"], &c["duration"]), (&json!("2w"), &json!("1 h 30")));
+    // what is read back can be written back
+    ok(&mut s, "update_row", json!({"database": "Tasks", "row": "Water", "duration": c["duration"]}));
+    ok(&mut s, "update_row", json!({"database": "Tasks", "row": "Water", "properties": {"Status": "Done"}}));
+    assert_eq!(card(&mut s, "Tasks", "Water")["properties"]["Date"], json!("2099-03-16"));
+    ok(&mut s, "update_row", json!({"database": "Tasks", "row": "Water", "repeat": "after:10d"}));
+    ok(&mut s, "update_row", json!({"database": "Tasks", "row": "Water", "properties": {"Status": "Done"}}));
+    let c = card(&mut s, "Tasks", "Water");
+    let due: jiff::civil::Date = c["properties"]["Date"].as_str().unwrap().parse().unwrap();
+    let ahead = jiff::ZonedDateTime::now().date().until(due).unwrap().get_days();
+    assert!((9..=11).contains(&ahead), "counted from the completion: {due}");
+    for bad in [
+        json!({"repeat": "0d"}),
+        json!({"repeat": "fortnightly"}),
+        json!({"duration": "soon"}),
+        json!({"duration": "30"}),
+    ] {
+        let mut args = json!({"database": "Tasks", "row": "Water", "title": "Changed"});
+        args.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        refused(&mut s, "update_row", args);
+    }
+    let c = card(&mut s, "Tasks", "Water");
+    assert_eq!((&c["repeat"], &c["duration"], &c["title"]), (&json!("after:10d"), &json!("1 h 30"), &json!("Water")));
+    ok(&mut s, "update_row", json!({"database": "Tasks", "row": "Water", "repeat": "", "duration": ""}));
+    let c = card(&mut s, "Tasks", "Water");
+    assert!(c.get("repeat").is_none() && c.get("duration").is_none(), "{c}");
+}
+
+#[test]
+fn locked_and_out_of_scope_cards_keep_their_repeat_and_duration() {
+    let (dir, mut s, _) = setup();
+    ok(&mut s, "add_row", json!({"database": "Tasks", "title": "Fixed", "duration": "30m"}));
+    let id = card(&mut s, "Tasks", "Fixed")["id"].as_str().unwrap().to_string();
+    ok(&mut s, "lock_page", json!({"page": id}));
+    for change in [json!({"duration": "2h"}), json!({"repeat": "weekdays"})] {
+        let mut args = json!({"database": "Tasks", "row": "Fixed"});
+        args.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        refused(&mut s, "update_row", args);
+    }
+    ok(&mut s, "create_page", json!({"title": "Shared"}));
+    drop(s);
+    let policy = Policy { scope: vec!["Shared".into()], ..Policy::default() };
+    let mut s = Server::open_at(&dir.path().join("notes"), &dir.path().join("index/index.db"), policy).unwrap();
+    refused(&mut s, "update_row", json!({"database": "Tasks", "row": id, "duration": "2h"}));
+}

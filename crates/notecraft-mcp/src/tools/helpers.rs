@@ -396,6 +396,9 @@ pub(super) fn card_fields(ws: &Workspace, db: &str, r: &database::Row, out: &mut
     if !m.repeat.is_empty() {
         out["repeat"] = json!(m.repeat);
     }
+    if m.duration > 0 {
+        out["duration"] = json!(card_time::format_duration(m.duration));
+    }
     if m.archived {
         out["archived"] = json!(true);
     }
@@ -667,10 +670,11 @@ fn first_list(ws: &mut Workspace, db: &str, rid: &str) -> Result<(), ToolError> 
     Ok(())
 }
 
-/// `reminder`, `repeat`, `progress` and `archived` of a card, checked before anything is written.
+/// `reminder`, `repeat`, `duration`, `progress` and `archived` of a card, checked before anything is written.
 pub(super) struct CardArgs {
     reminder: Option<String>,
     repeat: Option<String>,
+    duration: Option<u32>,
     progress: Option<u8>,
     archived: Option<bool>,
 }
@@ -689,8 +693,22 @@ pub(super) fn card_args(args: &Value) -> Result<CardArgs, ToolError> {
     };
     let repeat = match args.get("repeat") {
         None => None,
-        Some(Value::String(s)) if matches!(s.as_str(), "" | "daily" | "weekly" | "monthly") => Some(s.clone()),
-        Some(v) => return fail(format!("repeat: {v} is not daily, weekly, monthly or empty")),
+        Some(Value::String(s)) if s.is_empty() => Some(String::new()),
+        Some(v) => {
+            Some(v.as_str().and_then(card_time::Repeat::parse).map(card_time::Repeat::stored).ok_or_else(|| {
+                ToolError::Failed(format!(
+                    "repeat: {v} is not daily, weekdays, weekly, monthly, 3d, 2w, 6m (with or without after:) or empty"
+                ))
+            })?)
+        }
+    };
+    let duration = match args.get("duration") {
+        None => None,
+        Some(Value::Null) => Some(0),
+        Some(Value::String(s)) if s.trim().is_empty() => Some(0),
+        Some(v) => Some(v.as_str().and_then(card_time::parse_duration).ok_or_else(|| {
+            ToolError::Failed(format!("duration: {v} is not a duration such as 30m, 2h, 1h30 or 1d, or empty"))
+        })?),
     };
     let progress = match args.get("progress") {
         None => None,
@@ -706,7 +724,7 @@ pub(super) fn card_args(args: &Value) -> Result<CardArgs, ToolError> {
         Some(Value::Bool(b)) => Some(*b),
         Some(v) => return fail(format!("archived: {v} is not true or false")),
     };
-    Ok(CardArgs { reminder, repeat, progress, archived })
+    Ok(CardArgs { reminder, repeat, duration, progress, archived })
 }
 
 /// Set them on the row; the caller saves it.
@@ -723,10 +741,16 @@ pub(super) fn apply_card_args(ws: &mut Workspace, db: &str, rid: &str, c: CardAr
         row.meta.repeat = repeat;
         row.meta.repeat_day = 0;
     }
+    if let Some(minutes) = c.duration {
+        row.meta.duration = minutes;
+    }
     if let Some(p) = c.progress {
         row.meta.progress = p;
     }
     if let Some(a) = c.archived {
+        if row.meta.archived && !a {
+            notecraft_core::board_rules::restored(row);
+        }
         row.meta.archived = a;
     }
     Ok(())

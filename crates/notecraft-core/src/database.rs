@@ -444,6 +444,8 @@ pub struct Schema {
     pub created: String,
     #[serde(default)]
     pub updated: String,
+    #[serde(default, skip_serializing_if = "BoardRules::is_off")]
+    pub rules: BoardRules,
     pub properties: Vec<Property>,
     pub views: Vec<View>,
 }
@@ -502,7 +504,7 @@ pub struct RowMeta {
     /// Local date and time to be reminded about this row, `YYYY-MM-DD HH:MM`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reminder: String,
-    /// `daily`, `weekly` or `monthly`: a new copy is made when this one is completed.
+    /// When the card comes back once completed, as read by [`crate::card_time::Repeat`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub repeat: String,
     /// The day of the month a monthly date aims at, kept across shorter months; 0 when not needed.
@@ -514,6 +516,39 @@ pub struct RowMeta {
     /// Percent done, set by hand on a card that has no checklist.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub progress: u8,
+    /// How long it is expected to take, in minutes; 0 when not said.
+    #[serde(default, skip_serializing_if = "is_zero_minutes")]
+    pub duration: u32,
+    /// The day it was completed, noted only on boards that have rules.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub completed: String,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // the shape serde asks for
+fn is_zero_minutes(n: &u32) -> bool {
+    *n == 0
+}
+
+/// What a board does by itself; everything off unless asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardRules {
+    /// A completed card ticks all its steps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tick_steps: bool,
+    /// Days after which a completed card is archived; 0 for never.
+    #[serde(default, skip_serializing_if = "is_zero_days")]
+    pub archive_after: u16,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // the shape serde asks for
+fn is_zero_days(n: &u16) -> bool {
+    *n == 0
+}
+
+impl BoardRules {
+    pub fn is_off(&self) -> bool {
+        *self == BoardRules::default()
+    }
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // the shape serde asks for
@@ -772,6 +807,7 @@ impl Database {
             locked: false,
             created: now.clone(),
             updated: now,
+            rules: BoardRules::default(),
             properties: vec![
                 Property::new("Name", PropKind::Title),
                 Property::new("Status", PropKind::Status),

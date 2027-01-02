@@ -3279,6 +3279,7 @@ dependencies = [
 name = "notecraft-mcp"
 version = "0.9.7"
 dependencies = [
+ "jiff",
  "notecraft-core",
  "serde_json",
  "tempfile",

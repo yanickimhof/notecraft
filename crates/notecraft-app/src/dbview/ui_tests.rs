@@ -933,3 +933,102 @@ fn shift_click_picks_the_cards_in_between_and_clear_lets_them_go() {
     h.run();
     assert!(h.query_by_label("3 selected").is_none());
 }
+
+#[test]
+fn a_repeat_and_a_duration_are_set_in_the_card_window() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    h.get_by_label("First card").click();
+    h.run();
+    h.get_by_label("Repeat").click();
+    h.run();
+    h.get_by_label("weeks").click();
+    h.run();
+    assert_eq!(card(&h, &db, "First card").meta.repeat, "2w");
+    // the chip keeps its name whatever it shows
+    h.get_by_label("Repeat").click();
+    h.run();
+    h.get_by_label("After completion").click();
+    h.run();
+    assert_eq!(card(&h, &db, "First card").meta.repeat, "after:2w");
+    h.get_by_label("Weekdays").click();
+    h.run();
+    assert_eq!(card(&h, &db, "First card").meta.repeat, "after:weekdays");
+    h.get_by_label("Duration").click();
+    h.run();
+    h.get_by_label("Half day").click();
+    h.run();
+    assert_eq!(card(&h, &db, "First card").meta.duration, 240);
+    assert!(h.query_all_by_label("4 h").next().is_some(), "said on the chip and on the card");
+}
+
+#[test]
+fn a_rule_ticks_the_steps_of_a_completed_card_and_undo_brings_them_back() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    let (_, ws, _) = h.state_mut();
+    let row = ws.dbs.get_mut(&db).unwrap().rows.values_mut().next().unwrap();
+    row.blocks = vec![notecraft_core::Block::new(notecraft_core::BlockKind::Todo { checked: false }, "step")];
+    let rules = database::BoardRules { tick_steps: true, archive_after: 0 };
+    notecraft_core::board_rules::set(ws, &db, rules).unwrap();
+    h.run();
+    h.get_by_label("First card").click_secondary();
+    h.run();
+    h.get_by_label("Mark complete").click();
+    h.run();
+    h.run();
+    assert_eq!(database::checklist(&card(&h, &db, "First card").blocks), Some((1, 1)));
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(database::checklist(&card(&h, &db, "First card").blocks), Some((0, 1)));
+    assert!(card(&h, &db, "First card").meta.completed.is_empty());
+}
+
+#[test]
+fn the_rules_are_turned_on_from_the_menu_of_the_board_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let db = ws.create_database(None, "T").unwrap();
+    ws.dbs.get_mut(&db).unwrap().schema.views = vec![View::new("Board", ViewKind::Board)];
+    let pal = Palette::light();
+    let id = db.clone();
+    let mut h = Harness::builder()
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .with_size(Vec2::new(1400.0, 900.0))
+        .build_ui_state(
+            move |ui, (dbui, ws): &mut (DbUi, Workspace)| {
+                dbui.show(ui, ws, &id, &pal, Lang::En);
+            },
+            (DbUi::default(), ws),
+        );
+    h.run();
+    h.get_by_label_contains("Board  ▾").click();
+    h.run();
+    h.get_by_label("Completing a card ticks all its steps").click();
+    h.run();
+    h.get_by_label("Archive completed cards").click();
+    h.run();
+    let rules = h.state().1.dbs[&db].schema.rules;
+    assert_eq!((rules.tick_steps, rules.archive_after), (true, 7));
+}
+
+#[test]
+fn today_and_the_week_add_up_the_expected_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+    let mut actions = Vec::new();
+    for line in ["Write ~1h30", "Call ~30m"] {
+        super::today::add_task(&mut ws, line, "", Lang::En, &mut actions);
+    }
+    let pal = Palette::light();
+    let mut h = Harness::builder().allow_missing_glyphs().with_size(Vec2::new(1400.0, 900.0)).build_ui_state(
+        move |ui, (dbui, ws, actions): &mut State| {
+            dbui.today_page(ui, ws, &pal, Lang::En, actions);
+        },
+        (DbUi::default(), ws, actions),
+    );
+    h.run();
+    assert!(h.query_by_label("2 h").is_some(), "the sum of the day");
+    h.get_by_label("Week").click();
+    h.run();
+    assert!(h.query_by_label("2 h").is_some());
+}

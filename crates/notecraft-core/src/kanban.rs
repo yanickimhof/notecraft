@@ -2,6 +2,7 @@
 //! cards, dependencies, and moves between boards. Shared by the application and the MCP server.
 
 use crate::blocks::{Block, BlockKind};
+use crate::card_time::{Repeat, Unit};
 use crate::cards::CARD_URL;
 use crate::database::{self, COLORS, PropKind, PropValue, Property, SelectOption, StatusGroup, ViewKind};
 use crate::workspace::{DocId, Workspace};
@@ -141,22 +142,6 @@ pub fn anchor(day: jiff::civil::Date, stored: u8) -> u8 {
     if day.day() == day.days_in_month() && stored > own { stored } else { own }
 }
 
-/// The same day one step later; `None` for an unknown rhythm. `wanted` is the day a month aims at.
-fn step(day: jiff::civil::Date, repeat: &str, wanted: u8) -> Option<jiff::civil::Date> {
-    let span = match repeat {
-        "daily" => jiff::Span::new().days(1),
-        "weekly" => jiff::Span::new().weeks(1),
-        "monthly" => jiff::Span::new().months(1),
-        _ => return None,
-    };
-    let next = day.checked_add(span).ok()?;
-    if repeat != "monthly" {
-        return Some(next);
-    }
-    let d = i8::try_from(wanted).unwrap_or(31).clamp(1, next.days_in_month());
-    jiff::civil::Date::new(next.year(), next.month(), d).ok()
-}
-
 /// The first step after `from` that is not already past.
 pub fn next_day(
     from: jiff::civil::Date,
@@ -164,22 +149,32 @@ pub fn next_day(
     wanted: u8,
     today: jiff::civil::Date,
 ) -> Option<jiff::civil::Date> {
-    let mut day = step(from, repeat, wanted)?;
+    let rule = Repeat::parse(repeat)?;
+    let mut day = rule.step(from, wanted)?;
     while day < today {
-        day = step(day, repeat, wanted)?;
+        day = rule.step(day, wanted)?;
     }
     Some(day)
 }
 
-/// A reminder moved to its next occurrence, keeping the time of day, with the day of the month to remember.
+/// A reminder moved to its next occurrence, keeping the time of day, with the day of the month to
+/// remember. One counted from completion rings again at the same pace until the card is completed.
 pub fn next_reminder(when: &str, repeat: &str, stored: u8, today: jiff::civil::Date) -> Option<(String, u8)> {
+    let rule = Repeat::parse(repeat)?;
     let date: jiff::civil::Date = when.get(..10)?.parse().ok()?;
     let wanted = anchor(date, stored);
-    let mut day = step(date, repeat, wanted)?;
+    let mut day = rule.step(date, wanted)?;
     while day <= today {
-        day = step(day, repeat, wanted)?;
+        day = rule.step(day, wanted)?;
     }
-    Some((format!("{day}{}", when.get(10..)?), if repeat == "monthly" { wanted } else { 0 }))
+    Some((format!("{day}{}", when.get(10..)?), if rule.unit == Unit::Month { wanted } else { 0 }))
+}
+
+/// The local day of the last change of a card: the day it was completed, right after that.
+pub fn changed_day(row: &database::Row) -> jiff::civil::Date {
+    let stamp: Option<jiff::Timestamp> = row.meta.updated.parse().ok();
+    stamp
+        .map_or_else(|| jiff::ZonedDateTime::now().date(), |t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).date())
 }
 
 /// A reminder moved by the days that separate `was` from `day`.
@@ -191,13 +186,19 @@ fn shifted(when: &str, was: jiff::civil::Date, day: jiff::civil::Date) -> Option
 }
 
 /// A completed card that repeats is the same card again: back in the first open list, dated for the
-/// next time, its boxes empty. No copy stays among the completed ones.
+/// next time, its boxes empty. No copy stays among the completed ones. The rules of the board, if it
+/// has any, are applied after that.
 pub fn renew(ws: &mut Workspace, db: &str) -> crate::Result<()> {
     renew_where(ws, db, &|_, _| true)
 }
 
 /// [`renew`], for the cards `reach` accepts (workspace, card).
 pub fn renew_where(ws: &mut Workspace, db: &str, reach: &dyn Fn(&Workspace, &str) -> bool) -> crate::Result<()> {
+    repeat_where(ws, db, reach)?;
+    crate::board_rules::apply(ws, db, reach)
+}
+
+fn repeat_where(ws: &mut Workspace, db: &str, reach: &dyn Fn(&Workspace, &str) -> bool) -> crate::Result<()> {
     if ws.is_locked(&DocId::Database(db.to_string())) {
         return Ok(());
     }
@@ -229,22 +230,32 @@ pub fn renew_where(ws: &mut Workspace, db: &str, reach: &dyn Fn(&Workspace, &str
         }
         let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(&rid)) else { continue };
         let (repeat, reminder) = (row.meta.repeat.clone(), row.meta.reminder.clone());
-        if !matches!(repeat.as_str(), "daily" | "weekly" | "monthly") {
-            continue;
-        }
+        let Some(rule) = Repeat::parse(&repeat) else { continue };
+        let monthly = rule.unit == Unit::Month;
+        // counted from the day of completion, not from the day the card was dated for
+        let completed = rule.after.then(|| changed_day(row));
         row.set_value(&status, PropValue::Select(open.clone()));
+        row.meta.completed.clear();
         // the reminder follows the day of the card: by as many days as the card moves
         let mut moved_by = None;
+        let mut dated = None;
         if let Some(p) = &due {
             let value = row.value(p).display();
             let was: Option<jiff::civil::Date> = value.get(..10).and_then(|s| s.parse().ok());
-            let from = was.unwrap_or(today);
-            let wanted = anchor(from, row.meta.repeat_day);
-            row.meta.repeat_day = if repeat == "monthly" { wanted } else { 0 };
-            if let Some(day) = next_day(from, &repeat, wanted, today) {
+            let (day, stored) = match completed {
+                Some(done) => (rule.step(done, done.day().unsigned_abs()), 0),
+                None => {
+                    let from = was.unwrap_or(today);
+                    let wanted = anchor(from, row.meta.repeat_day);
+                    (next_day(from, &repeat, wanted, today), if monthly { wanted } else { 0 })
+                }
+            };
+            row.meta.repeat_day = stored;
+            if let Some(day) = day {
                 let time = value.get(10..).unwrap_or_default();
                 row.set_value(p, PropValue::Date(format!("{day}{time}")));
                 moved_by = was.map(|was| (was, day));
+                dated = Some(day);
             }
         }
         for b in &mut row.blocks {
@@ -252,11 +263,21 @@ pub fn renew_where(ws: &mut Workspace, db: &str, reach: &dyn Fn(&Workspace, &str
                 *checked = false;
             }
         }
-        let reminded = reminder.get(..10).and_then(|s| s.parse().ok()).filter(|_| repeat == "monthly");
+        let reminded = reminder.get(..10).and_then(|s| s.parse().ok()).filter(|_| monthly);
         row.meta.remind_day = reminded.map_or(0, |day| anchor(day, row.meta.remind_day));
         row.meta.progress = 0;
-        if let Some((was, day)) = moved_by {
-            row.meta.reminder = shifted(&reminder, was, day).unwrap_or(reminder);
+        // counted from completion, a reminder that already rang and moved past the card's old day is
+        // put on the new one
+        let rang = |was: jiff::civil::Date| reminder.get(..10).is_some_and(|d| d > was.to_string().as_str());
+        match (moved_by, dated) {
+            (Some((was, day)), _) if rule.after && rang(was) => {
+                row.meta.reminder = format!("{day}{}", reminder.get(10..).unwrap_or_default());
+            }
+            (Some((was, day)), _) => row.meta.reminder = shifted(&reminder, was, day).unwrap_or(reminder),
+            (None, Some(day)) if rule.after && !reminder.is_empty() => {
+                row.meta.reminder = format!("{day}{}", reminder.get(10..).unwrap_or_default());
+            }
+            _ => {}
         }
         // the date of the change stays that of the completion: two computers write the same file
         ws.save_row(db, &rid)?;
@@ -310,6 +331,8 @@ pub fn move_card(ws: &mut Workspace, from: &str, row: &str, to: &str) -> crate::
         r.meta.progress = card.meta.progress;
         r.meta.repeat = card.meta.repeat.clone();
         r.meta.repeat_day = card.meta.repeat_day;
+        r.meta.duration = card.meta.duration;
+        r.meta.completed = card.meta.completed.clone();
         r.meta.remind_day = card.meta.remind_day;
         r.touch();
     }

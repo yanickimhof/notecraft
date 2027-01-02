@@ -4,6 +4,7 @@
 
 use jiff::Span;
 use jiff::civil::{Date, Weekday};
+use notecraft_core::card_time::parse_duration;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Typed {
@@ -16,6 +17,8 @@ pub struct Typed {
     pub labels: Vec<String>,
     /// 0 high, 1 medium, 2 low.
     pub priority: Option<u8>,
+    /// Minutes, said as `~30m`, `~2h` or `~1h30`.
+    pub duration: Option<u32>,
 }
 
 #[cfg(test)]
@@ -27,6 +30,7 @@ impl Typed {
             && self.board.is_none()
             && self.labels.is_empty()
             && self.priority.is_none()
+            && self.duration.is_none()
     }
 }
 
@@ -229,6 +233,9 @@ pub fn read(text: &str, today: Date, boards: &[String]) -> Typed {
     for word in text.split_whitespace() {
         if let Some(level) = priority(word) {
             out.priority = Some(level);
+        } else if let Some(minutes) = word.strip_prefix('~').filter(|_| out.duration.is_none()).and_then(parse_duration)
+        {
+            out.duration = Some(minutes);
         } else if let Some(board) = word.strip_prefix('@').and_then(|w| named(w, boards)) {
             out.board = Some(board.to_string());
         } else if let Some(label) = word.strip_prefix('#').filter(|l| l.chars().any(char::is_alphabetic)) {
@@ -336,6 +343,24 @@ mod tests {
         assert_eq!(t.day, Some(date(2027, 1, 3)));
         assert_eq!(typed("Paint @home").board.as_deref(), Some("Home works"));
         assert_eq!(typed("Paint !low").priority, Some(2));
+    }
+
+    #[test]
+    fn a_duration_is_read_after_a_tilde_and_anything_doubtful_stays() {
+        for (text, title, minutes) in [
+            ("Write the summary ~30m", "Write the summary", 30),
+            ("~2h Paint the door", "Paint the door", 120),
+            ("Review ~1h30 tomorrow", "Review", 90),
+        ] {
+            let t = typed(text);
+            assert_eq!((t.title.as_str(), t.duration), (title, Some(minutes)), "{text}");
+        }
+        for text in ["Buy ~30 screws", "Block 2h", "About ~ 2h", "~2h", "Wait ~soon", "Cut ~5cm"] {
+            let t = typed(text);
+            assert_eq!((t.title.as_str(), t.duration), (text, None), "{text}");
+        }
+        assert_eq!(typed("Call ~15m ~1h").title, "Call ~1h", "only the first one counts");
+        assert_eq!(typed("\"Nap ~1h\"").duration, None);
     }
 
     #[test]

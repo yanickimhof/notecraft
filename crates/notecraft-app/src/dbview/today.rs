@@ -4,6 +4,7 @@ use super::card::{day_text, due_prop, paint_round_mark, time_in};
 use super::quick::{level_of, titled, understood};
 use super::*;
 use crate::capture::{self, Typed};
+use notecraft_core::card_time::format_duration;
 
 /// Names under which a board is taken as the inbox when none was chosen; the first two name a new one.
 const TASKS: [&str; 4] = ["Tâches", "Tasks", "To-do", "To do"];
@@ -23,6 +24,7 @@ struct Task {
     title: String,
     board: String,
     level: Option<u8>,
+    minutes: u32,
 }
 
 /// The status property of a database, which is what makes its rows tasks.
@@ -63,6 +65,7 @@ fn tasks(ws: &Workspace, today: jiff::civil::Date) -> Vec<Task> {
                 title: row.meta.title.clone(),
                 board: d.schema.title.clone(),
                 level: level_of(&d.schema, row),
+                minutes: row.meta.duration,
             });
         }
     }
@@ -218,7 +221,14 @@ impl DbUi {
                             };
                             ui.add_space(20.0);
                             let colour = if t.when == When::Late { pal.danger } else { pal.text_secondary };
-                            ui.label(RichText::new(tr(lang, key)).size(13.0).strong().color(colour));
+                            // the time the cards of the section are expected to take, when any says
+                            let total: u32 = found.iter().filter(|x| x.when == t.when).map(|x| x.minutes).sum();
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(tr(lang, key)).size(13.0).strong().color(colour));
+                                if total > 0 {
+                                    ui.label(small(&format_duration(total), pal));
+                                }
+                            });
                             ui.add_space(4.0);
                         }
                         ui.horizontal(|ui| {
@@ -240,6 +250,9 @@ impl DbUi {
                             if let Some(time) = &t.time {
                                 let colour = if t.when == When::Late { pal.danger } else { pal.text_secondary };
                                 said.push((time.clone(), colour));
+                            }
+                            if t.minutes > 0 {
+                                said.push((format_duration(t.minutes), pal.text_secondary));
                             }
                             let mut job = egui::text::LayoutJob::default();
                             for (n, (text, color)) in said.into_iter().enumerate() {
