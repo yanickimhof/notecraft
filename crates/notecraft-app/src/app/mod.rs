@@ -473,6 +473,20 @@ impl NcApp {
             Some("ai") => app.open_ai(),
             Some("settings") => app.settings_open = true,
             Some("graph") => app.graph_open = true,
+            // for the pictures: one card of the board on screen, open over it
+            Some(p) if p.starts_with("card:") => {
+                if let (Some(Target::Doc(DocId::Database(db))), Some(ws)) = (&app.current, &app.ws)
+                    && let Some((rid, _)) = ws.dbs[db].rows.iter().find(|(_, r)| r.meta.title == p[5..])
+                {
+                    app.dbui.open_card(ws, db, rid);
+                }
+            }
+            Some(p @ ("today" | "week")) => {
+                app.today_open = true;
+                if p == "week" {
+                    app.dbui.hub_tab = crate::dbview::hub::HubTab::Week;
+                }
+            }
             Some("tabs") => {
                 // for the pictures: three tabs, the first one active
                 let docs: Vec<Target> = ["Getting started", "Reading list", "Projects"]

@@ -11,6 +11,8 @@ shot page --open "Getting started"
 shot page-dark --open "Getting started" --dark
 shot table --open Projects --view table
 shot board --open Projects --view board
+shot card --open Projects --view board --panel "card:Redesign the garden"
+shot today --panel today
 shot calendar --open Projects --view calendar
 shot ai --open "Getting started" --panel ai
 shot meeting --open "Weekly sync"

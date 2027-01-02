@@ -116,6 +116,9 @@ pub fn populate(ws: &mut Workspace) -> Result<()> {
         ("Photo album", "Done", "Low", vec!["Personal", "Idea"], day(-4)),
         ("Plan the summer trip", "In progress", "Medium", vec!["Personal", "Idea"], day(6)),
         ("Team offsite", "Not started", "High", vec!["Work"], day(1)),
+        ("Send the invitations", "Not started", "High", vec!["Work"], day(0)),
+        ("Water the plants", "In progress", "Low", vec!["Personal"], day(0)),
+        ("Review the budget", "In progress", "Medium", vec!["Work"], day(0)),
     ];
     for (title, status, prio, tags, date) in rows {
         let id = ws.add_row(&db, None, title)?;
@@ -126,6 +129,20 @@ pub fn populate(ws: &mut Workspace) -> Result<()> {
         r.set_value(&p("Date"), PropValue::Date(date));
         r.set_value(&p("Done"), PropValue::Checkbox(status == "Done"));
         r.blocks = vec![Block::paragraph("Notes for this project.")];
+        // two cards show steps and an expected duration on the board
+        if let Some((minutes, steps)) = match title {
+            "Redesign the garden" => {
+                Some((120, [(true, "Measure the beds"), (true, "Choose the plants"), (false, "Order the soil")]))
+            }
+            "Review the budget" => Some((
+                90,
+                [(true, "Gather the figures"), (false, "Compare with last year"), (false, "Send the summary")],
+            )),
+            _ => None,
+        } {
+            r.meta.duration = minutes;
+            r.blocks.extend(steps.map(|(checked, text)| Block::new(BlockKind::Todo { checked }, text)));
+        }
         ws.save_row(&db, &id)?;
     }
     let tpl = ws.add_template(&db, "New project")?;

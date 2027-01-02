@@ -8,6 +8,8 @@ const IMAGES: &[(&str, &[u8])] = &[
     ("page.jpg", include_bytes!("../assets/demo/page.jpg")),
     ("page-dark.jpg", include_bytes!("../assets/demo/page-dark.jpg")),
     ("board.jpg", include_bytes!("../assets/demo/board.jpg")),
+    ("card.jpg", include_bytes!("../assets/demo/card.jpg")),
+    ("tasks.jpg", include_bytes!("../assets/demo/tasks.jpg")),
     ("meeting.jpg", include_bytes!("../assets/demo/meeting.jpg")),
     ("ai.jpg", include_bytes!("../assets/demo/ai.jpg")),
 ];
@@ -46,6 +48,37 @@ const FR: &[Slide] = &[
             "Chaque ligne est une vraie page",
         ],
         "board.jpg",
+    ),
+    (
+        "Tableaux",
+        "Vos projets en tableaux",
+        &[
+            "Des colonnes à nommer, réordonner et remplir en tapant",
+            "Des cartes déplacées à la main, à plusieurs, avec annulation",
+            "Une barre de progression par tableau, archive et recherche",
+        ],
+        "board.jpg",
+    ),
+    (
+        "Cartes",
+        "Tout tient sur une carte",
+        &[
+            "Étiquettes, priorité, échéance, rappel et durée",
+            "Étapes avec progression, dépendances, fichiers et notes",
+            "Répétitions et modèles ; chaque carte est une vraie page",
+        ],
+        "card.jpg",
+    ),
+    (
+        "Tâches",
+        "Vos tâches, dans vos notes",
+        &[
+            "Aujourd'hui et la semaine réunissent ce qui est dû, tous tableaux confondus",
+            "« appeler demain 14h #urgent » : date, heure et étiquette comprises",
+            "Répétitions, durées, dépendances et rappels",
+            "Une ligne d'une page devient une carte",
+        ],
+        "tasks.jpg",
     ),
     (
         "Réunions",
@@ -110,6 +143,37 @@ const EN: &[Slide] = &[
             "Every row is a real page",
         ],
         "board.jpg",
+    ),
+    (
+        "Boards",
+        "Your projects as boards",
+        &[
+            "Columns you name, reorder and fill by typing",
+            "Cards moved by hand, several at once, with undo",
+            "A progress bar per board, archive and search",
+        ],
+        "board.jpg",
+    ),
+    (
+        "Cards",
+        "Everything on one card",
+        &[
+            "Labels, priority, due date, reminder and duration",
+            "Steps with progress, dependencies, files and notes",
+            "Repeats and templates; every card is a real page",
+        ],
+        "card.jpg",
+    ),
+    (
+        "Tasks",
+        "Your tasks, inside your notes",
+        &[
+            "Today and the week gather what is due, across all boards",
+            "\"call tomorrow 2pm #urgent\": day, hour and label understood",
+            "Repeats, durations, dependencies and reminders",
+            "A line of a page becomes a card",
+        ],
+        "tasks.jpg",
     ),
     (
         "Meetings",

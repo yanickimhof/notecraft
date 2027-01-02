@@ -47,15 +47,16 @@ p.save(OUT / "download-pc.png", optimize=True)
 # The pictures of the in-app demo: the useful part of each screenshot, 16:9, large enough to be read.
 DEMO = ROOT / "crates/notecraft-app/assets/demo"
 CROPS = {  # name: (left, top, width) in pixels of a 1861 wide screenshot
-    "page": (262, 200, 1000), "page-dark": (262, 200, 1000), "board": (430, 180, 900),
+    "page": (262, 200, 1000), "page-dark": (262, 200, 1000), "board": (262, 100, 1500), "card": (430, 60, 1000), "tasks": (430, 100, 1000),
     "meeting": (272, 215, 1180), "ai": (1061, 20, 800),
 }
+SOURCE = {"tasks": "today"}
 if len(sys.argv) <= 3:
     demo_out = DEMO
 else:
     demo_out = Path(sys.argv[3])
 for name, (x, y, w) in CROPS.items():
-    shot = Image.open(SRC / f"{name}.png").convert("RGB")
+    shot = Image.open(SRC / f"{SOURCE.get(name, name)}.png").convert("RGB")
     k = shot.width / 1861
     crop = shot.crop((round(x * k), round(y * k), round((x + w) * k), round((y + w * 9 / 16) * k)))
     crop.resize((1600, 900), Image.LANCZOS).save(demo_out / f"{name}.jpg", quality=88, optimize=True)

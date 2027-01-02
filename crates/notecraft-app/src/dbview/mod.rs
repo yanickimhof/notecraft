@@ -16,7 +16,7 @@ mod board;
 mod card;
 mod cells;
 mod dashboard;
-mod hub;
+pub(crate) mod hub;
 mod keys;
 mod links;
 mod quick;
@@ -80,7 +80,7 @@ pub struct DbUi {
     today_note: Option<String>,
     /// Day of the planner where a card is being typed.
     week_composer: Option<jiff::civil::Date>,
-    hub_tab: hub::HubTab,
+    pub(crate) hub_tab: hub::HubTab,
     /// Weeks away from the present one in the planner.
     week_offset: i64,
     new_board: String,

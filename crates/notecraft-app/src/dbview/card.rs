@@ -50,7 +50,7 @@ fn save(ws: &mut Workspace, db: &str, rid: &str, actions: &mut Vec<DbAction>, f:
 }
 
 impl DbUi {
-    pub(super) fn open_card(&mut self, ws: &Workspace, db: &str, rid: &str) {
+    pub(crate) fn open_card(&mut self, ws: &Workspace, db: &str, rid: &str) {
         let Some(row) = ws.dbs.get(db).and_then(|d| d.rows.get(rid)) else { return };
         self.card = Some(OpenCard {
             db: db.to_string(),
