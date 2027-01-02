@@ -62,10 +62,10 @@ pub fn parse_voices(text: &str, participants: &[String]) -> Vec<Voice> {
             if !is_numbered_voice(&label) {
                 continue;
             }
-            if let Some(p) = match_participant(name.trim(), participants) {
-                if !out.iter().any(|v| v.label == label) {
-                    out.push(Voice { label, name: p, sure });
-                }
+            if let Some(p) = match_participant(name.trim(), participants)
+                && !out.iter().any(|v| v.label == label)
+            {
+                out.push(Voice { label, name: p, sure });
             }
         }
     }
@@ -105,10 +105,11 @@ pub(super) fn identify_prompt(transcript: &str, participants: &[String]) -> Prom
         participants.iter().filter_map(|p| fold(p).split_whitespace().next().map(str::to_string)).collect();
     let mut labels: Vec<String> = Vec::new();
     for l in &lines {
-        if let (Some(w), _) = split_speaker(l) {
-            if is_numbered_voice(w) && !labels.iter().any(|x| x == w) {
-                labels.push(w.to_string());
-            }
+        if let (Some(w), _) = split_speaker(l)
+            && is_numbered_voice(w)
+            && !labels.iter().any(|x| x == w)
+        {
+            labels.push(w.to_string());
         }
     }
     // the first words of each voice, then the lines around a name being said (people greet and call each other)

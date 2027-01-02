@@ -106,10 +106,10 @@ pub fn names_in(lines: &[String]) -> Vec<String> {
         let parts: Vec<&str> = raw.split(',').collect();
         let items: Vec<&str> = if parts.len() >= 3 { parts } else { vec![raw.as_str()] };
         for item in items {
-            if let Some(name) = candidate(item) {
-                if !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-                    out.push(name);
-                }
+            if let Some(name) = candidate(item)
+                && !out.iter().any(|n| n.eq_ignore_ascii_case(&name))
+            {
+                out.push(name);
             }
         }
     }
@@ -169,8 +169,8 @@ pub fn read_text(path: &Path) -> Vec<String> {
 
 #[cfg(target_os = "macos")]
 fn recognise(path: &Path, correct: bool) -> Vec<String> {
-    use objc2::rc::autoreleasepool;
     use objc2::AnyThread;
+    use objc2::rc::autoreleasepool;
     use objc2_foundation::{NSDictionary, NSString, NSURL};
     use objc2_vision::VNImageRequestHandler;
 
@@ -212,10 +212,10 @@ fn run_request(handler: &objc2_vision::VNImageRequestHandler, correct: bool) -> 
 
 #[cfg(target_os = "macos")]
 #[link(name = "PDFKit", kind = "framework")]
-extern "C" {}
+unsafe extern "C" {}
 #[cfg(target_os = "macos")]
 #[link(name = "AppKit", kind = "framework")]
-extern "C" {}
+unsafe extern "C" {}
 
 /// A size and a rectangle as PDFKit sends them (two and four doubles).
 #[cfg(target_os = "macos")]
@@ -262,9 +262,9 @@ pub const MAX_PDF_PAGES: usize = 100;
 /// read like a picture. A locked PDF gives nothing. Everything happens on this Mac.
 #[cfg(target_os = "macos")]
 pub fn read_pdf(path: &Path) -> Vec<String> {
-    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::{msg_send, AnyThread};
+    use objc2::{AnyThread, msg_send};
     use objc2_foundation::{NSData, NSDictionary, NSString, NSURL};
     use objc2_vision::VNImageRequestHandler;
 
@@ -324,11 +324,7 @@ pub fn read_pdf(_path: &Path) -> Vec<String> {
 
 /// The text of a picture or of a PDF, chosen by the file's extension.
 pub fn read_document(path: &Path) -> Vec<String> {
-    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-        read_pdf(path)
-    } else {
-        read_text(path)
-    }
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { read_pdf(path) } else { read_text(path) }
 }
 
 #[cfg(not(target_os = "macos"))]

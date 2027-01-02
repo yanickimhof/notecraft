@@ -90,11 +90,7 @@ const RAW_TAGS: [&str; 11] = [
 
 fn short(text: &str) -> String {
     let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one.chars().count() > 60 {
-        format!("{}…", one.chars().take(60).collect::<String>())
-    } else {
-        one
-    }
+    if one.chars().count() > 60 { format!("{}…", one.chars().take(60).collect::<String>()) } else { one }
 }
 
 /// `[[12]](…)` or `[12](…)` with only digits as the label: a citation.
@@ -149,11 +145,11 @@ pub fn check_page(ws: &Workspace, page: &Page) -> Vec<Finding> {
         match &b.kind {
             BlockKind::Table => {
                 let widths = blocks::table_row_widths(&b.text);
-                if let (Some(lo), Some(hi)) = (widths.iter().min(), widths.iter().max()) {
-                    if lo != hi {
-                        let row = widths.iter().position(|w| w != hi).map(|r| r + 1).unwrap_or(1);
-                        add(Problem::RaggedTable, format!("block {n}: rows have {lo} to {hi} cells (see row {row})"));
-                    }
+                if let (Some(lo), Some(hi)) = (widths.iter().min(), widths.iter().max())
+                    && lo != hi
+                {
+                    let row = widths.iter().position(|w| w != hi).map(|r| r + 1).unwrap_or(1);
+                    add(Problem::RaggedTable, format!("block {n}: rows have {lo} to {hi} cells (see row {row})"));
                 }
             }
             BlockKind::Image { path } | BlockKind::File { path } => {
@@ -194,10 +190,11 @@ pub fn check_page(ws: &Workspace, page: &Page) -> Vec<Finding> {
         if let Some(tag) = RAW_TAGS.iter().find(|tag| b.text.contains(**tag)) {
             add(Problem::RawMarkup, format!("block {n}: {tag} in “{}”", short(&b.text)));
         }
-        if let BlockKind::Callout { icon } = &b.kind {
-            if icon == "💡" && crate::import_rich_md::split_leading_emoji(&b.text).is_some() {
-                add(Problem::GluedCalloutIcon, format!("block {n}: icon is inside the text ({})", short(&b.text)));
-            }
+        if let BlockKind::Callout { icon } = &b.kind
+            && icon == "💡"
+            && crate::import_rich_md::split_leading_emoji(&b.text).is_some()
+        {
+            add(Problem::GluedCalloutIcon, format!("block {n}: icon is inside the text ({})", short(&b.text)));
         }
         if b.text.contains("{color=\"") {
             add(Problem::ColourSuffix, format!("block {n}: {}", short(&b.text)));

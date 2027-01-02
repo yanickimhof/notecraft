@@ -3,7 +3,7 @@
 //!
 //! Each icon is a single-colour glyph, so it follows the text colour of the theme.
 
-use eframe::egui::{self, epaint::PathShape, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, Vec2, epaint::PathShape};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -358,7 +358,7 @@ pub fn nav_item(
 
 /// Small drawn trash can: faint at rest, red under the pointer. Used to remove a workspace from lists.
 pub fn trash_button(ui: &mut eframe::egui::Ui, pal: &crate::theme::Palette) -> eframe::egui::Response {
-    use eframe::egui::{vec2, Sense};
+    use eframe::egui::{Sense, vec2};
     let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
     let color = if resp.hovered() { pal.danger } else { pal.text_faint };
     paint(

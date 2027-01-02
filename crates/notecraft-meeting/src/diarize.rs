@@ -304,7 +304,8 @@ impl Diarizer {
                 .enumerate()
                 .map(|(i, (c, _))| (i, crate::speaker_net::cosine(c, &v)))
                 .max_by(|a, b| a.1.total_cmp(&b.1));
-            let id = match best {
+
+            match best {
                 Some((i, s)) if s >= SAME_SPEAKER_COSINE || self.centres.len() >= MAX_SPEAKERS => {
                     let (c, w) = &mut self.centres[i];
                     let mut merged: Vec<f32> = c.iter().zip(&v).map(|(a, b)| a * *w + b * secs).collect();
@@ -318,8 +319,7 @@ impl Diarizer {
                     self.centres.push((v, secs));
                     self.centres.len() - 1
                 }
-            };
-            id
+            }
         }
     }
 

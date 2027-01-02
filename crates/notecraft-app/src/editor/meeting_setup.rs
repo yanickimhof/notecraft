@@ -41,13 +41,8 @@ fn template_menu(ui: &mut Ui, pal: &Pal, lang: crate::i18n::Lang, v: &View) -> O
         .map(|(_, l)| short(l, 40))
         .unwrap_or_else(|| short(crate::meeting::template_label(lang, &v.template), 40));
     tpls.push(("__manage__".to_string(), tr(lang, "meeting_manage_templates").to_string()));
-    quiet_menu(ui, pal, &cur, &tpls, &v.template, tr(lang, "meeting_template")).map(|k| {
-        if k == "__manage__" {
-            Act::ManageTemplates
-        } else {
-            Act::SetTemplate(k)
-        }
-    })
+    quiet_menu(ui, pal, &cur, &tpls, &v.template, tr(lang, "meeting_template"))
+        .map(|k| if k == "__manage__" { Act::ManageTemplates } else { Act::SetTemplate(k) })
 }
 
 /// While a file is dragged over the card: say that the participants will be read from it.
@@ -87,10 +82,10 @@ fn people_on_page(ui: &Ui, bid: u64, blocks: &[Block], i: usize) -> Vec<String> 
     }
     let fingerprint = h.finish();
     let id = Id::unique(("meeting-people", bid));
-    if let Some((f, people)) = ui.ctx().data(|d| d.get_temp::<(u64, Vec<String>)>(id)) {
-        if f == fingerprint {
-            return people;
-        }
+    if let Some((f, people)) = ui.ctx().data(|d| d.get_temp::<(u64, Vec<String>)>(id))
+        && f == fingerprint
+    {
+        return people;
     }
     let before: String = blocks[..i].iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
     let people = notecraft_ai::pipeline::participants_in(&before);
@@ -201,11 +196,11 @@ pub(super) fn idle(
                 *act = Some(Act::SetPerson(bid, orig.clone(), buf.trim().to_string()));
                 close = true;
             }
-            if let Some(o) = &orig {
-                if crate::widgets::text_link(ui, pal, tr(lang, "meeting_person_remove")).clicked() {
-                    *act = Some(Act::RemovePerson(bid, o.clone()));
-                    close = true;
-                }
+            if let Some(o) = &orig
+                && crate::widgets::text_link(ui, pal, tr(lang, "meeting_person_remove")).clicked()
+            {
+                *act = Some(Act::RemovePerson(bid, o.clone()));
+                close = true;
             }
             if crate::widgets::text_link(ui, pal, tr(lang, "meeting_person_cancel")).clicked()
                 || ui.input(|i| i.key_pressed(egui::Key::Escape))

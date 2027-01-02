@@ -1,8 +1,8 @@
 //! The database controls driven like a person would: real clicks on a headless egui, no window.
 
 use super::*;
-use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 
 fn props() -> Vec<Property> {
     let dir = tempfile::tempdir().unwrap();

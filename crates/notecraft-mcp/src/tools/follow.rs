@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::policy::Scope;
-use notecraft_core::{cards, kanban, Block, DocId, Workspace};
+use notecraft_core::{Block, DocId, Workspace, cards, kanban};
 
 /// The cards of every board and whether each is completed.
 fn done_cards(ws: &Workspace) -> BTreeMap<(String, String), bool> {

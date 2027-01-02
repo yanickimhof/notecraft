@@ -3,7 +3,7 @@
 
 use crate::app::NcApp;
 use crate::theme::Palette;
-use eframe::egui::{self, text::LayoutJob, Color32, FontId, Key, RichText, TextFormat};
+use eframe::egui::{self, Color32, FontId, Key, RichText, TextFormat, text::LayoutJob};
 use notecraft_core::blocks::{self, Block, BlockKind};
 use notecraft_core::inline;
 
@@ -258,12 +258,11 @@ impl NcApp {
             }
             ctx.request_repaint();
         }
-        if clicked_next {
-            if let Some(p) = self.present.as_mut() {
-                if p.at + 1 < p.slides.len() {
-                    p.at += 1;
-                }
-            }
+        if clicked_next
+            && let Some(p) = self.present.as_mut()
+            && p.at + 1 < p.slides.len()
+        {
+            p.at += 1;
         }
         if exit {
             self.stop_presentation(&ctx);

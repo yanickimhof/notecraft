@@ -82,10 +82,10 @@ impl DbUi {
         let Some((c, i)) = at else {
             // the first key only picks a card
             let first = columns.iter().find_map(|g| g.rows.first());
-            if let Some(first) = first {
-                if arrows.iter().any(|(k, ..)| pressed(ui, Modifiers::NONE, *k)) {
-                    self.point_at(db, first);
-                }
+            if let Some(first) = first
+                && arrows.iter().any(|(k, ..)| pressed(ui, Modifiers::NONE, *k))
+            {
+                self.point_at(db, first);
             }
             if pressed(ui, Modifiers::NONE, Key::N) {
                 let column = columns.iter().find(|g| g.key.is_some()).and_then(|g| g.key.clone());

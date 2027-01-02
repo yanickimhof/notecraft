@@ -5,7 +5,7 @@
 //! else is flattened to its text, so no content is dropped.
 
 use html5ever::tendril::TendrilSink;
-use html5ever::{parse_document, ParseOpts};
+use html5ever::{ParseOpts, parse_document};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use std::collections::BTreeMap;
 
@@ -653,10 +653,10 @@ pub fn html_to_markdown(html: &str, resolve: &mut Resolver) -> Converted {
 /// the empty lines and non-breaking spaces Office adds are tidied. Images are not pasted.
 pub fn clipboard_html_to_markdown(html: &str) -> String {
     let mut h = html;
-    if let (Some(a), Some(b)) = (html.find("<!--StartFragment-->"), html.find("<!--EndFragment-->")) {
-        if a + 20 <= b {
-            h = &html[a + 20..b];
-        }
+    if let (Some(a), Some(b)) = (html.find("<!--StartFragment-->"), html.find("<!--EndFragment-->"))
+        && a + 20 <= b
+    {
+        h = &html[a + 20..b];
     }
     // comments, including the Office `<!--[if gte mso 9]> ... <![endif]-->` blocks
     let mut clean = String::with_capacity(h.len());
@@ -731,13 +731,17 @@ mod tests {
 
     #[test]
     fn headings_paragraphs_and_inline_marks() {
-        let md = conv("<h1>Title</h1><p>Some <b>bold</b>, <i>italic</i> and <a href=\"https://a.ch\">a link</a>.</p><h4>Deep</h4>");
+        let md = conv(
+            "<h1>Title</h1><p>Some <b>bold</b>, <i>italic</i> and <a href=\"https://a.ch\">a link</a>.</p><h4>Deep</h4>",
+        );
         assert_eq!(md, "# Title\n\nSome **bold**, *italic* and [a link](https://a.ch).\n\n### Deep");
     }
 
     #[test]
     fn nested_and_todo_lists() {
-        let md = conv("<ul><li>one<ul><li>inner</li></ul></li><li>two</li></ul><ol><li>a</li><li>b</li></ol><ul><li><input type=\"checkbox\" checked> done</li><li><input type=\"checkbox\"> open</li></ul>");
+        let md = conv(
+            "<ul><li>one<ul><li>inner</li></ul></li><li>two</li></ul><ol><li>a</li><li>b</li></ol><ul><li><input type=\"checkbox\" checked> done</li><li><input type=\"checkbox\"> open</li></ul>",
+        );
         assert_eq!(md, "- one\n  - inner\n- two\n\n1. a\n2. b\n\n- [x] done\n- [ ] open");
     }
 
@@ -755,7 +759,9 @@ mod tests {
 
     #[test]
     fn tables_code_quotes_rules() {
-        let md = conv("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>x|y</td></tr></table><pre class=\"language-rust\">fn main() {}\n</pre><blockquote><p>wise</p><p>words</p></blockquote><hr>");
+        let md = conv(
+            "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>x|y</td></tr></table><pre class=\"language-rust\">fn main() {}\n</pre><blockquote><p>wise</p><p>words</p></blockquote><hr>",
+        );
         assert!(md.contains("| A | B |\n| --- | --- |\n| 1 | x\\|y |"), "{md}");
         assert!(md.contains("```rust\nfn main() {}\n```"), "{md}");
         assert!(md.contains("> wise\n>\n> words"), "{md}");
@@ -764,7 +770,9 @@ mod tests {
 
     #[test]
     fn styles_scripts_and_whitespace() {
-        let md = conv("<html><head><title>T</title><style>p{}</style></head><body><script>alert(1)</script><p>  a \n   b <span style=\"font-weight: bold\">c</span></p></body></html>");
+        let md = conv(
+            "<html><head><title>T</title><style>p{}</style></head><body><script>alert(1)</script><p>  a \n   b <span style=\"font-weight: bold\">c</span></p></body></html>",
+        );
         assert_eq!(md, "a b **c**");
         let t = html_to_markdown("<title> My  page </title><p>x</p>", &mut |_, _| None);
         assert_eq!(t.title.as_deref(), Some("My page"));

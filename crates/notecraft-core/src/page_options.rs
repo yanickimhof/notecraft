@@ -3,7 +3,7 @@
 //! They are plain lines in the page's front matter, so they travel with the file.
 
 use crate::workspace::{DocId, Workspace};
-use crate::{blocks, Error, Result};
+use crate::{Error, Result, blocks};
 
 /// Typefaces a page can use; the empty string is the default.
 pub const FONTS: [&str; 3] = ["", "serif", "mono"];

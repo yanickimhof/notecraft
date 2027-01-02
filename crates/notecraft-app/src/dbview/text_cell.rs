@@ -1,9 +1,9 @@
 //! A text property is rich text, like a table cell: bold, colours and links, with the same bar and shortcuts.
 
 use super::*;
-use crate::editor::{inline_job, paint_underlines, Base};
+use crate::editor::{Base, inline_job, paint_underlines};
 use crate::rich::{BarAction, BarMenu, BarOptions, Format, LinkEdit, LinkOutcome};
-use eframe::egui::{text::CCursor, text::CCursorRange, text::LayoutJob, Key, Modifiers, Rect};
+use eframe::egui::{Key, Modifiers, Rect, text::CCursor, text::CCursorRange, text::LayoutJob};
 
 const SIZE: f32 = 14.0;
 
@@ -117,10 +117,10 @@ pub(super) fn edit(ui: &mut Ui, id: Id, value: &str, width: f32, pal: &Palette, 
         state.link = None;
         // ⌘ click on a link opens it
         let at = o.cursor_range.map(|r| r.primary.index.0);
-        if ctx.input(|i| i.modifiers.command) {
-            if let Some((_, d0, d1)) = at.and_then(|at| crate::rich::link_target_at(&text, at)) {
-                open(&text[d0..d1]);
-            }
+        if ctx.input(|i| i.modifiers.command)
+            && let Some((_, d0, d1)) = at.and_then(|at| crate::rich::link_target_at(&text, at))
+        {
+            open(&text[d0..d1]);
         }
     }
 

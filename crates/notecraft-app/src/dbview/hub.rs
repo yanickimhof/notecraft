@@ -433,11 +433,7 @@ fn weekday(lang: Lang, d: jiff::civil::Date) -> &'static str {
     const EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     const FR: [&str; 7] = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
     let n = d.weekday().to_monday_zero_offset().unsigned_abs() as usize;
-    if lang == Lang::Fr {
-        FR[n]
-    } else {
-        EN[n]
-    }
+    if lang == Lang::Fr { FR[n] } else { EN[n] }
 }
 
 /// Give a card the due date `day`, or take it off.

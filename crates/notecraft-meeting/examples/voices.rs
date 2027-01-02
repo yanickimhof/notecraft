@@ -7,7 +7,7 @@ fn main() {
 }
 
 #[cfg(target_os = "macos")]
-use notecraft_meeting::speaker_net::{cosine, SpeakerNet};
+use notecraft_meeting::speaker_net::{SpeakerNet, cosine};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
@@ -20,10 +20,10 @@ fn main() {
     if voices.is_empty() {
         let out = Command::new("say").args(["-v", "?"]).output().expect("say");
         for l in String::from_utf8_lossy(&out.stdout).lines() {
-            if l.contains(" fr_") {
-                if let Some(name) = l.split("  ").next() {
-                    voices.push(name.trim().to_string());
-                }
+            if l.contains(" fr_")
+                && let Some(name) = l.split("  ").next()
+            {
+                voices.push(name.trim().to_string());
             }
         }
     }

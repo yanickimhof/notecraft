@@ -14,7 +14,9 @@ fn put(root: &Path, rel: &str, text: &str) {
 
 fn page(id: &str, title: &str, parent: Option<&str>, body: &str) -> String {
     let parent = parent.unwrap_or("null");
-    format!("---\nformat: 1\nid: {id}\ntitle: {title}\ncreated: 2026-01-01T10:00:00Z\nupdated: 2026-01-01T10:00:00Z\nparent: {parent}\norder: 1.0\n---\n\n{body}\n")
+    format!(
+        "---\nformat: 1\nid: {id}\ntitle: {title}\ncreated: 2026-01-01T10:00:00Z\nupdated: 2026-01-01T10:00:00Z\nparent: {parent}\norder: 1.0\n---\n\n{body}\n"
+    )
 }
 
 /// Every file below `dir` with its bytes.

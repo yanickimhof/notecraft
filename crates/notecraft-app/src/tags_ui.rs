@@ -4,7 +4,7 @@ use crate::app::{NcApp, Target};
 use crate::i18n::tr;
 use crate::theme;
 use eframe::egui::{self, Id, Key, RichText, Sense, Ui, Vec2};
-use notecraft_core::{tags, DocId};
+use notecraft_core::{DocId, tags};
 
 /// Tags shown in the sidebar before "All tags".
 const SIDEBAR_TAGS: usize = 8;

@@ -496,10 +496,10 @@ pub fn plain_text(blocks: &[Block]) -> String {
                 o.push_str(&runs[i].text);
                 i += 1;
             }
-            if let Some(url) = link {
-                if o[start..] != url {
-                    o.push_str(&format!(" ({url})"));
-                }
+            if let Some(url) = link
+                && o[start..] != url
+            {
+                o.push_str(&format!(" ({url})"));
             }
         }
         o
@@ -869,7 +869,9 @@ pub fn to_docx(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Optio
             body.push_str(&para(&styled("Caption"), &docx_run(&cap, &Style::default(), None, None, false)));
         }
     }
-    let mut rels = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+    let mut rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+    );
     for (k, u) in links.iter().enumerate() {
         rels.push_str(&format!(
             "<Relationship Id=\"rIdL{k}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{}\" TargetMode=\"External\"/>",
@@ -959,7 +961,9 @@ mod tests {
     use crate::blocks::from_markdown;
 
     fn sample() -> Vec<Block> {
-        from_markdown("# Title\n\nSome **bold** and [a link](https://example.com) with é and €.\n\n1. one\n2. two\n\n- [x] done\n\n```rust\nfn main() {}\n```\n\n---\n\n> quoted\n")
+        from_markdown(
+            "# Title\n\nSome **bold** and [a link](https://example.com) with é and €.\n\n1. one\n2. two\n\n- [x] done\n\n```rust\nfn main() {}\n```\n\n---\n\n> quoted\n",
+        )
     }
 
     #[test]

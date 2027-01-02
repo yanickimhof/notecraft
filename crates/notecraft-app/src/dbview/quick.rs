@@ -1,12 +1,12 @@
 //! What a typed line sets on a new card, and the priority of cards.
 
-use super::card::{add_label, day_label, new_field, with_time, DUE, LABELS};
+use super::card::{DUE, LABELS, add_label, day_label, new_field, with_time};
 use super::*;
-use crate::capture::{fold, Typed};
+use crate::capture::{Typed, fold};
 
 const LEVEL_COLORS: [&str; 3] = ["red", "orange", "blue"];
 use notecraft_core::kanban::level_named;
-pub(super) use notecraft_core::kanban::{level_of, priority_prop, LEVELS, PRIORITY};
+pub(super) use notecraft_core::kanban::{LEVELS, PRIORITY, level_of, priority_prop};
 
 pub(super) fn level_name(level: u8, lang: Lang) -> &'static str {
     LEVELS[usize::from(level.min(2))][usize::from(lang != Lang::Fr)]

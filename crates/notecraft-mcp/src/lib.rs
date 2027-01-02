@@ -12,11 +12,11 @@ pub mod policy;
 mod tools;
 
 pub use audit::Audit;
-pub use policy::{Class, Policy, Scope, DELETE_TOOLS};
+pub use policy::{Class, DELETE_TOOLS, Policy, Scope};
 pub use tools::WRITE_TOOLS;
 
-use notecraft_core::{blocks, DocId, Workspace};
-use serde_json::{json, Value};
+use notecraft_core::{DocId, Workspace, blocks};
+use serde_json::{Value, json};
 use std::path::Path;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -85,7 +85,7 @@ impl Server {
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("").to_string();
         let params = msg.get("params").cloned().unwrap_or(json!({}));
         let id = msg.get("id").cloned()?; // notifications get no reply
-                                          // pick up edits made by the app, a sync tool or anyone else
+        // pick up edits made by the app, a sync tool or anyone else
         let _ = self.ws.sync_from_disk();
         let reply = match method.as_str() {
             "initialize" => {
@@ -153,13 +153,10 @@ impl Server {
                 // attachments, typed by extension
                 // attachments belong to no page, so a scoped server does not list them
                 let assets = self.ws.root.join(notecraft_core::workspace::ASSETS_DIR);
-                if let Ok(rd) = std::fs::read_dir(assets).map_err(|_| ()).and_then(|r| {
-                    if self.scope.is_active() {
-                        Err(())
-                    } else {
-                        Ok(r)
-                    }
-                }) {
+                if let Ok(rd) = std::fs::read_dir(assets)
+                    .map_err(|_| ())
+                    .and_then(|r| if self.scope.is_active() { Err(()) } else { Ok(r) })
+                {
                     let mut names: Vec<String> = rd
                         .filter_map(|e| e.ok())
                         .map(|e| e.file_name().to_string_lossy().to_string())
@@ -776,9 +773,11 @@ mod tests {
             )
             .0
         );
-        assert!(call(&mut s, "query_rows", json!({"database": "Tasks", "filter": {"Status": "Done"}}))
-            .1
-            .contains("Buy milk"));
+        assert!(
+            call(&mut s, "query_rows", json!({"database": "Tasks", "filter": {"Status": "Done"}}))
+                .1
+                .contains("Buy milk")
+        );
         let (err, msg) = call(&mut s, "add_row", json!({"database": "Tasks", "title": "x", "properties": {"Nope": 1}}));
         assert!(err && msg.contains("Nope"));
         assert!(!call(&mut s, "add_property", json!({"database": "Tasks", "name": "Done", "type": "checkbox"})).0);

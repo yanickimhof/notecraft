@@ -19,9 +19,9 @@ pub mod transcribe;
 pub mod voice;
 pub mod wav;
 
-pub use audio::{input_devices, Recorder, Source};
-pub use models::{WhisperModel, MODELS};
-pub use transcribe::{split_time, time_tag, Event, Transcriber};
+pub use audio::{Recorder, Source, input_devices};
+pub use models::{MODELS, WhisperModel};
+pub use transcribe::{Event, Transcriber, split_time, time_tag};
 
 /// Sample rate Whisper expects.
 pub const SAMPLE_RATE: usize = 16_000;

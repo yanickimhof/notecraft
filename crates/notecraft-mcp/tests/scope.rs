@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use notecraft_mcp::{Policy, Server};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 
 fn call(s: &mut Server, name: &str, args: Value) -> (bool, String) {

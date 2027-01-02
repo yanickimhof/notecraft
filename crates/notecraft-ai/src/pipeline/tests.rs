@@ -650,9 +650,9 @@ fn the_summary_of_every_stretch_follows_the_notes() {
 fn voices_are_matched_to_the_participants_and_the_unsure_ones_stay_marked() {
     let people = vec!["Julie".to_string(), "Marc Roux".to_string(), "Paul".to_string()];
     let v = parse_identification(
-            "Speaker 2 = Marc | high\nSpeaker 3 = Paul | low\nSpeaker 4 = Marc | medium\nSpeaker 5 = Bob | high\nSpeaker 6 = ? | low",
-            &people,
-        );
+        "Speaker 2 = Marc | high\nSpeaker 3 = Paul | low\nSpeaker 4 = Marc | medium\nSpeaker 5 = Bob | high\nSpeaker 6 = ? | low",
+        &people,
+    );
     assert_eq!(
         v,
         vec![

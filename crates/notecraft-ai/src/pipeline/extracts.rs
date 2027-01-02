@@ -214,11 +214,12 @@ pub(super) fn best_line(text: &str, part_lines: &[HashSet<String>]) -> Option<us
 /// "what | when | \"quote\"" into ("what | when", Some("quote")).
 pub(super) fn split_quote(text: &str) -> (String, Option<String>) {
     let fields: Vec<&str> = text.split('|').map(str::trim).collect();
-    if let Some((last, rest)) = fields.split_last() {
-        if !rest.is_empty() && last.starts_with(['"', '“', '«']) {
-            let q = last.trim_matches(|c| matches!(c, '"' | '“' | '”' | '«' | '»')).trim();
-            return (rest.join(" | "), Some(q.to_string()));
-        }
+    if let Some((last, rest)) = fields.split_last()
+        && !rest.is_empty()
+        && last.starts_with(['"', '“', '«'])
+    {
+        let q = last.trim_matches(|c| matches!(c, '"' | '“' | '”' | '«' | '»')).trim();
+        return (rest.join(" | "), Some(q.to_string()));
     }
     (text.trim().to_string(), None)
 }

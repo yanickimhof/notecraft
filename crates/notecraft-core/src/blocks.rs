@@ -566,19 +566,19 @@ fn strip_list_number(s: &str) -> Option<&str> {
 /// `whole_line_link` that also reads a trailing `<!--w:50-->` or `<!--w:50:l-->` (width and place of an image).
 fn whole_line_link_width(s: &str) -> Option<(bool, String, String, u16, u8)> {
     let t = s.trim_end();
-    if let Some(at) = t.rfind("<!--w:") {
-        if let Some(spec) = t[at + 6..].strip_suffix("-->") {
-            let (w, a) = spec.split_once(':').unwrap_or((spec, ""));
-            if let Ok(n) = w.parse::<u16>() {
-                let width = if n == 0 { 0 } else { n.clamp(10, 100) };
-                let align = match a {
-                    "l" => 1,
-                    "r" => 2,
-                    "c" => 3,
-                    _ => 0,
-                };
-                return whole_line_link(t[..at].trim_end()).map(|(x, y, z)| (x, y, z, width, align));
-            }
+    if let Some(at) = t.rfind("<!--w:")
+        && let Some(spec) = t[at + 6..].strip_suffix("-->")
+    {
+        let (w, a) = spec.split_once(':').unwrap_or((spec, ""));
+        if let Ok(n) = w.parse::<u16>() {
+            let width = if n == 0 { 0 } else { n.clamp(10, 100) };
+            let align = match a {
+                "l" => 1,
+                "r" => 2,
+                "c" => 3,
+                _ => 0,
+            };
+            return whole_line_link(t[..at].trim_end()).map(|(x, y, z)| (x, y, z, width, align));
         }
     }
     whole_line_link(s).map(|(a, b, c)| (a, b, c, 0, 0))
@@ -608,13 +608,14 @@ fn is_local_path(url: &str) -> bool {
 
 fn split_icon(s: &str) -> (Option<String>, String) {
     let mut chars = s.chars();
-    if let Some(first) = chars.next() {
-        if !first.is_alphanumeric() && !first.is_ascii() {
-            // take the whole first "word" as the icon (emoji may be several chars)
-            let icon: String = s.split(' ').next().unwrap_or("").to_string();
-            let rest = s[icon.len()..].trim_start().to_string();
-            return (Some(icon), rest);
-        }
+    if let Some(first) = chars.next()
+        && !first.is_alphanumeric()
+        && !first.is_ascii()
+    {
+        // take the whole first "word" as the icon (emoji may be several chars)
+        let icon: String = s.split(' ').next().unwrap_or("").to_string();
+        let rest = s[icon.len()..].trim_start().to_string();
+        return (Some(icon), rest);
     }
     (None, s.to_string())
 }
@@ -727,10 +728,10 @@ pub fn parse_markdown(body: &str) -> Vec<Block> {
                 i += 1;
                 s.push_str(lines[i].trim());
             }
-            if let (Some(a), Some(b)) = (s.find("<summary>"), s.find("</summary>")) {
-                if b > a {
-                    title = s[a + 9..b].to_string();
-                }
+            if let (Some(a), Some(b)) = (s.find("<summary>"), s.find("</summary>"))
+                && b > a
+            {
+                title = s[a + 9..b].to_string();
             }
             // depth: from indentation, ignoring the enclosing details (we are the block)
             let d = ((spaces / 2) as u8).min(MAX_DEPTH).max(details_depth.last().map(|d| d + 1).unwrap_or(0));
@@ -766,21 +767,15 @@ pub fn parse_markdown(body: &str) -> Vec<Block> {
             Some(Block::new(BlockKind::Bookmark { url: url.to_string() }, title.trim()))
         } else if let Some(title) = trimmed.strip_prefix("<!--database:").and_then(|t| t.strip_suffix("-->")) {
             Some(Block::new(BlockKind::Database, title.trim()))
-        } else if let Some(t) = ["- [ ] ", "* [ ] ", "- [ ]", "* [ ]"].iter().find_map(|p| {
-            if trimmed == p.trim_end() {
-                Some("")
-            } else {
-                trimmed.strip_prefix(p)
-            }
-        }) {
+        } else if let Some(t) = ["- [ ] ", "* [ ] ", "- [ ]", "* [ ]"]
+            .iter()
+            .find_map(|p| if trimmed == p.trim_end() { Some("") } else { trimmed.strip_prefix(p) })
+        {
             Some(Block::new(BlockKind::Todo { checked: false }, t))
-        } else if let Some(t) = ["- [x] ", "- [X] ", "* [x] ", "- [x]", "- [X]"].iter().find_map(|p| {
-            if trimmed == p.trim_end() {
-                Some("")
-            } else {
-                trimmed.strip_prefix(p)
-            }
-        }) {
+        } else if let Some(t) = ["- [x] ", "- [X] ", "* [x] ", "- [x]", "- [X]"]
+            .iter()
+            .find_map(|p| if trimmed == p.trim_end() { Some("") } else { trimmed.strip_prefix(p) })
+        {
             Some(Block::new(BlockKind::Todo { checked: true }, t))
         } else if let Some(t) = trimmed
             .strip_prefix("- ")
@@ -821,17 +816,17 @@ pub fn parse_markdown(body: &str) -> Vec<Block> {
                 // a marker at the end of a list item stays that item's own colour
                 let mut callout_color = String::new();
                 let marker_line = rest_lines[..split_at].iter().rposition(|l| !l.trim().is_empty()).unwrap_or(0);
-                if split_at > 0 || split_at == rest_lines.len() {
-                    if let Some(line) = rest_lines.get(marker_line).cloned() {
-                        let t = line.trim_end();
-                        if let Some(body) = t.strip_suffix("-->") {
-                            if let Some(at) = body.rfind("<!--c:") {
-                                let name = &body[at + "<!--c:".len()..];
-                                if is_block_color(name) && (at == 0 || body[..at].ends_with(' ')) {
-                                    callout_color = name.to_string();
-                                    rest_lines[marker_line] = body[..at].trim_end().to_string();
-                                }
-                            }
+                if (split_at > 0 || split_at == rest_lines.len())
+                    && let Some(line) = rest_lines.get(marker_line).cloned()
+                {
+                    let t = line.trim_end();
+                    if let Some(body) = t.strip_suffix("-->")
+                        && let Some(at) = body.rfind("<!--c:")
+                    {
+                        let name = &body[at + "<!--c:".len()..];
+                        if is_block_color(name) && (at == 0 || body[..at].ends_with(' ')) {
+                            callout_color = name.to_string();
+                            rest_lines[marker_line] = body[..at].trim_end().to_string();
                         }
                     }
                 }
@@ -863,13 +858,13 @@ pub fn parse_markdown(body: &str) -> Vec<Block> {
                 // a coloured quote carries its colour as a trailing comment, like any other block
                 let mut text = text;
                 let mut quote_color = String::new();
-                if let Some(body) = text.trim_end().strip_suffix("-->") {
-                    if let Some(at) = body.rfind(" <!--c:") {
-                        let name = &body[at + " <!--c:".len()..];
-                        if is_block_color(name) {
-                            quote_color = name.to_string();
-                            text = body[..at].to_string();
-                        }
+                if let Some(body) = text.trim_end().strip_suffix("-->")
+                    && let Some(at) = body.rfind(" <!--c:")
+                {
+                    let name = &body[at + " <!--c:".len()..];
+                    if is_block_color(name) {
+                        quote_color = name.to_string();
+                        text = body[..at].to_string();
                     }
                 }
                 let mut quote = Block::new(BlockKind::Quote, text).with_depth(depth);
@@ -976,29 +971,28 @@ fn split_images(text: &str) -> (Vec<String>, Vec<Block>) {
                 if let Some((alt, url, mut used)) = link_at(&rest[start + 1..]) {
                     used += start + 1;
                     let mut href = None;
-                    if linked {
-                        if let Some(tail) = rest[used..].strip_prefix("](") {
-                            if let Some(close) = closing_paren(tail) {
-                                href = Some(tail[..close].to_string());
-                                used += 2 + close + 1;
-                            }
-                        }
+                    if linked
+                        && let Some(tail) = rest[used..].strip_prefix("](")
+                        && let Some(close) = closing_paren(tail)
+                    {
+                        href = Some(tail[..close].to_string());
+                        used += 2 + close + 1;
                     }
                     if !linked || href.is_some() {
                         let mut img = Block::new(BlockKind::Image { path: url }, alt);
-                        if let Some(spec) = rest[used..].strip_prefix("<!--w:") {
-                            if let Some(end) = spec.find("-->") {
-                                let (w, a) = spec[..end].split_once(':').unwrap_or((&spec[..end], ""));
-                                if let Ok(n) = w.parse::<u16>() {
-                                    img.width = if n == 0 { 0 } else { n.clamp(10, 100) };
-                                    img.align = match a {
-                                        "l" => 1,
-                                        "r" => 2,
-                                        "c" => 3,
-                                        _ => 0,
-                                    };
-                                    used += 6 + end + 3;
-                                }
+                        if let Some(spec) = rest[used..].strip_prefix("<!--w:")
+                            && let Some(end) = spec.find("-->")
+                        {
+                            let (w, a) = spec[..end].split_once(':').unwrap_or((&spec[..end], ""));
+                            if let Ok(n) = w.parse::<u16>() {
+                                img.width = if n == 0 { 0 } else { n.clamp(10, 100) };
+                                img.align = match a {
+                                    "l" => 1,
+                                    "r" => 2,
+                                    "c" => 3,
+                                    _ => 0,
+                                };
+                                used += 6 + end + 3;
                             }
                         }
                         texts.push(cur.trim().to_string());
@@ -1217,11 +1211,7 @@ pub fn to_markdown(blocks: &[Block]) -> String {
 }
 
 pub(crate) fn link_target(path: &str) -> String {
-    if path.contains(' ') {
-        format!("<{path}>")
-    } else {
-        path.to_string()
-    }
+    if path.contains(' ') { format!("<{path}>") } else { path.to_string() }
 }
 
 /// A paragraph that would otherwise be read back as another block type gets a
@@ -1241,11 +1231,7 @@ fn escape_paragraph(text: &str) -> String {
                 || matches!(t, "---" | "***" | "___" | "-")
                 || strip_list_number(t).is_some()
                 || whole_line_link(t).is_some();
-            if needs {
-                format!("\\{line}")
-            } else {
-                line.to_string()
-            }
+            if needs { format!("\\{line}") } else { line.to_string() }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -1254,15 +1240,14 @@ fn escape_paragraph(text: &str) -> String {
 /// Undo the escaping (and read the `&nbsp;` placeholder of older files) after parsing.
 pub fn normalize_parsed(blocks: &mut [Block]) {
     for b in blocks.iter_mut() {
-        if b.kind.has_rich_text() {
-            if let Some(body) = b.text.strip_suffix("-->") {
-                if let Some(at) = body.rfind(" <!--c:") {
-                    let name = &body[at + " <!--c:".len()..];
-                    if is_block_color(name) {
-                        b.color = name.to_string();
-                        b.text = body[..at].to_string();
-                    }
-                }
+        if b.kind.has_rich_text()
+            && let Some(body) = b.text.strip_suffix("-->")
+            && let Some(at) = body.rfind(" <!--c:")
+        {
+            let name = &body[at + " <!--c:".len()..];
+            if is_block_color(name) {
+                b.color = name.to_string();
+                b.text = body[..at].to_string();
             }
         }
         if b.kind == BlockKind::Paragraph {
@@ -1296,12 +1281,12 @@ pub fn adopt_ids(old: &[Block], new: &mut [Block]) {
     let mut used = vec![false; old.len()];
     let mut adopted = vec![false; new.len()];
     for (i, n) in new.iter_mut().enumerate() {
-        if let Some(o) = old.get(i) {
-            if same(o, n) {
-                n.id = o.id;
-                used[i] = true;
-                adopted[i] = true;
-            }
+        if let Some(o) = old.get(i)
+            && same(o, n)
+        {
+            n.id = o.id;
+            used[i] = true;
+            adopted[i] = true;
         }
     }
     for (i, n) in new.iter_mut().enumerate() {
@@ -1337,10 +1322,10 @@ pub fn merge_blocks(base: &[Block], mine: &[Block], theirs: &[Block]) -> Option<
     }
     // blocks I deleted (they did not touch them)
     for b in base {
-        if !mine.iter().any(|m| m.id == b.id) {
-            if let Some(pos) = in_theirs(b.id, &result) {
-                result.remove(pos);
-            }
+        if !mine.iter().any(|m| m.id == b.id)
+            && let Some(pos) = in_theirs(b.id, &result)
+        {
+            result.remove(pos);
         }
     }
     // blocks I added: after the block that precedes them in my version

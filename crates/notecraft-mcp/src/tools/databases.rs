@@ -100,11 +100,9 @@ pub(super) fn get_database(ws: &mut Workspace, args: &Value, _policy: &Policy, _
     v["total_rows"] = json!(all.len());
     v["truncated"] = json!(all.len() > cap);
     v["rows"] = json!(all.iter().take(cap).map(|r| row_json(ws, &db, r)).collect::<Vec<_>>());
-    v["templates"] = json!(ws.dbs[&db]
-        .templates
-        .values()
-        .map(|t| json!({"id": t.meta.id, "name": t.meta.title}))
-        .collect::<Vec<_>>());
+    v["templates"] = json!(
+        ws.dbs[&db].templates.values().map(|t| json!({"id": t.meta.id, "name": t.meta.title})).collect::<Vec<_>>()
+    );
     Ok(serde_json::to_string_pretty(&v).unwrap_or_default())
 }
 

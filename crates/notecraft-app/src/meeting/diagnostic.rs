@@ -238,11 +238,9 @@ impl NcApp {
         if start {
             self.start_replay(&mut d);
         }
-        if replace {
-            if let Some(r) = d.result.take() {
-                self.replace_transcript(&d.target, d.block, &r.lines);
-                self.notify(self.t("meeting_replay_replaced").to_string());
-            }
+        if replace && let Some(r) = d.result.take() {
+            self.replace_transcript(&d.target, d.block, &r.lines);
+            self.notify(self.t("meeting_replay_replaced").to_string());
         }
         if close || modal.should_close() {
             if let Some(j) = &d.job {

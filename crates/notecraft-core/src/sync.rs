@@ -52,10 +52,11 @@ fn push_md(dir: &Path, out: &mut HashMap<PathBuf, FileStamp>) {
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.filter_map(|e| e.ok()) {
             let p = e.path();
-            if visible(&p) && p.extension().is_some_and(|x| x == "md") {
-                if let Some(s) = FileStamp::of(&p) {
-                    out.insert(p, s);
-                }
+            if visible(&p)
+                && p.extension().is_some_and(|x| x == "md")
+                && let Some(s) = FileStamp::of(&p)
+            {
+                out.insert(p, s);
             }
         }
     }
@@ -187,11 +188,14 @@ pub fn looks_like_conflict_copy(stem: &str) -> bool {
         }
     }
     // "Name 2", "Name 3" (iCloud, kDrive)
-    if let Some((_, tail)) = lower.rsplit_once(' ') {
-        if !tail.is_empty() && tail.len() <= 2 && tail.chars().all(|c| c.is_ascii_digit()) && tail != "0" && tail != "1"
-        {
-            return true;
-        }
+    if let Some((_, tail)) = lower.rsplit_once(' ')
+        && !tail.is_empty()
+        && tail.len() <= 2
+        && tail.chars().all(|c| c.is_ascii_digit())
+        && tail != "0"
+        && tail != "1"
+    {
+        return true;
     }
     false
 }

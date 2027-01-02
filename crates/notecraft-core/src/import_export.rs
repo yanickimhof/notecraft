@@ -29,10 +29,11 @@ pub struct ImportReport {
 /// Exported names may end with a 32-hex id: `Notes 1a2b…`. Drop it.
 pub fn clean_title(name: &str) -> String {
     let name = name.trim();
-    if let Some((head, tail)) = name.rsplit_once(' ') {
-        if tail.len() == 32 && tail.chars().all(|c| c.is_ascii_hexdigit()) {
-            return head.trim().to_string();
-        }
+    if let Some((head, tail)) = name.rsplit_once(' ')
+        && tail.len() == 32
+        && tail.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return head.trim().to_string();
     }
     name.to_string()
 }
@@ -94,11 +95,11 @@ pub fn import_markdown_folder_with(
         let page = ws.page_mut(id)?;
         let mut changed = false;
         for b in page.blocks.iter_mut() {
-            if b.kind.has_rich_text() {
-                if let Some(t) = rewrite_md_links(&b.text, &dir, &titles) {
-                    b.text = t;
-                    changed = true;
-                }
+            if b.kind.has_rich_text()
+                && let Some(t) = rewrite_md_links(&b.text, &dir, &titles)
+            {
+                b.text = t;
+                changed = true;
             }
         }
         if changed {
@@ -225,11 +226,12 @@ fn import_file(
 
 /// Split a leading `# Title` off imported blocks when it repeats the page title.
 pub(crate) fn take_title(blocks: &mut Vec<Block>, title: &mut String, trust_first: bool) {
-    if let Some(first) = blocks.first() {
-        if first.kind == BlockKind::Heading(1) && (trust_first || first.text.trim() == *title) {
-            *title = first.text.trim().to_string();
-            blocks.remove(0);
-        }
+    if let Some(first) = blocks.first()
+        && first.kind == BlockKind::Heading(1)
+        && (trust_first || first.text.trim() == *title)
+    {
+        *title = first.text.trim().to_string();
+        blocks.remove(0);
     }
 }
 
@@ -330,11 +332,11 @@ fn promote_local_files(blocks: &mut [Block], at: Lookup) {
         if b.kind != BlockKind::Paragraph {
             continue;
         }
-        if let Some((name, target)) = lone_link(&b.text) {
-            if attachment_for(at, &target).is_some() {
-                b.kind = BlockKind::File { path: target };
-                b.text = name.trim_start_matches('📎').trim().to_string();
-            }
+        if let Some((name, target)) = lone_link(&b.text)
+            && attachment_for(at, &target).is_some()
+        {
+            b.kind = BlockKind::File { path: target };
+            b.text = name.trim_start_matches('📎').trim().to_string();
         }
     }
 }
@@ -459,14 +461,14 @@ pub(crate) fn import_text(
     let (yaml, body) = frontmatter::split(text);
     let mut title = stem.to_string();
     let mut icon = String::new();
-    if let Some(y) = yaml {
-        if let Ok(v) = serde_yaml_ng::from_str::<serde_json::Value>(y) {
-            if let Some(t) = v.get("title").and_then(|t| t.as_str()) {
-                title = t.to_string();
-            }
-            if let Some(i) = v.get("icon").and_then(|t| t.as_str()) {
-                icon = i.to_string();
-            }
+    if let Some(y) = yaml
+        && let Ok(v) = serde_yaml_ng::from_str::<serde_json::Value>(y)
+    {
+        if let Some(t) = v.get("title").and_then(|t| t.as_str()) {
+            title = t.to_string();
+        }
+        if let Some(i) = v.get("icon").and_then(|t| t.as_str()) {
+            icon = i.to_string();
         }
     }
     // rich Markdown writes tags (`<callout>`, `<table>`…): turn them into what we read first.
@@ -836,11 +838,7 @@ fn write_plan(ws: &Workspace, plan: &Plan, dest: &Path) -> Result<Vec<PathBuf>> 
 pub fn database_csv(ws: &Workspace, db: &str) -> String {
     let d = &ws.dbs[db];
     let q = |s: &str| {
-        if s.contains([',', '"', '\n']) {
-            format!("\"{}\"", s.replace('"', "\"\""))
-        } else {
-            s.to_string()
-        }
+        if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
     };
     let mut out = d.schema.properties.iter().map(|p| q(&p.name)).collect::<Vec<_>>().join(",");
     out.push('\n');
@@ -1024,10 +1022,10 @@ pub fn export_page_as(
 /// (`Workspace::read_asset` finds and decrypts them).
 fn plain_names(mut blocks: Vec<Block>) -> Vec<Block> {
     for b in &mut blocks {
-        if let BlockKind::Image { path } | BlockKind::File { path } = &mut b.kind {
-            if let Some(plain) = path.strip_suffix(crate::vault::FILE_SUFFIX) {
-                *path = plain.to_string();
-            }
+        if let BlockKind::Image { path } | BlockKind::File { path } = &mut b.kind
+            && let Some(plain) = path.strip_suffix(crate::vault::FILE_SUFFIX)
+        {
+            *path = plain.to_string();
         }
     }
     blocks

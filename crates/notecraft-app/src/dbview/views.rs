@@ -113,12 +113,12 @@ impl DbUi {
                             self.col_drag = Some((p.id.clone(), nw));
                             widths[ci] = nw;
                         }
-                        if grip.drag_stopped() {
-                            if let Some((pid, nw)) = self.col_drag.take() {
-                                edit_view(ws, db, &view.id, actions, |v| {
-                                    v.widths.insert(pid, nw);
-                                });
-                            }
+                        if grip.drag_stopped()
+                            && let Some((pid, nw)) = self.col_drag.take()
+                        {
+                            edit_view(ws, db, &view.id, actions, |v| {
+                                v.widths.insert(pid, nw);
+                            });
                         }
                         egui::Popup::menu(&resp)
                             .id(Id::unique(("prop-menu", &p.id)))
@@ -135,10 +135,10 @@ impl DbUi {
                     egui::Popup::menu(&add).id(Id::unique(("add-prop", db))).show(|ui| {
                         ui.label(small(tr(lang, "add_property"), pal));
                         for k in PropKind::ADDABLE {
-                            if ui.button(format!("{}  {}", kind_glyph(k), kind_name(lang, k))).clicked() {
-                                if let Err(e) = ws.add_property(db, kind_name(lang, k), k) {
-                                    actions.push(DbAction::Error(e.to_string()));
-                                }
+                            if ui.button(format!("{}  {}", kind_glyph(k), kind_name(lang, k))).clicked()
+                                && let Err(e) = ws.add_property(db, kind_name(lang, k), k)
+                            {
+                                actions.push(DbAction::Error(e.to_string()));
                             }
                         }
                     });
@@ -423,10 +423,10 @@ impl DbUi {
                     }
                     save_schema(ws, db, actions);
                 }
-                if !text.trim().is_empty() {
-                    if let Err(e) = notecraft_core::formula::check(&text) {
-                        ui.label(RichText::new(e).size(12.0).color(pal.danger));
-                    }
+                if !text.trim().is_empty()
+                    && let Err(e) = notecraft_core::formula::check(&text)
+                {
+                    ui.label(RichText::new(e).size(12.0).color(pal.danger));
                 }
                 ui.add_space(4.0);
                 ui.label(RichText::new(tr(lang, "formula_help")).size(12.0).color(pal.text_faint));
@@ -625,10 +625,10 @@ impl DbUi {
         let rows: Vec<String> = database::query(&ws.dbs[db], view).into_iter().flat_map(|g| g.rows).collect();
         let mut by_day: HashMap<String, Vec<String>> = HashMap::new();
         for rid in rows {
-            if let PropValue::Date(s) = ws.dbs[db].rows[&rid].value(&dprop) {
-                if let Some(day) = s.get(..10) {
-                    by_day.entry(day.to_string()).or_default().push(rid);
-                }
+            if let PropValue::Date(s) = ws.dbs[db].rows[&rid].value(&dprop)
+                && let Some(day) = s.get(..10)
+            {
+                by_day.entry(day.to_string()).or_default().push(rid);
             }
         }
         let weekdays_en = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -1013,10 +1013,10 @@ impl DbUi {
         ));
         egui::Popup::menu(&add).id(Id::unique(("row-add-prop", db))).show(|ui| {
             for k in PropKind::ADDABLE {
-                if ui.button(format!("{}  {}", kind_glyph(k), kind_name(lang, k))).clicked() {
-                    if let Err(e) = ws.add_property(db, kind_name(lang, k), k) {
-                        actions.push(DbAction::Error(e.to_string()));
-                    }
+                if ui.button(format!("{}  {}", kind_glyph(k), kind_name(lang, k))).clicked()
+                    && let Err(e) = ws.add_property(db, kind_name(lang, k), k)
+                {
+                    actions.push(DbAction::Error(e.to_string()));
                 }
             }
         });

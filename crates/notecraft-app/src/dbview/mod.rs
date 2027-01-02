@@ -2,12 +2,12 @@
 //! table / board / list views, cell editors and the property list shown on
 //! top of a row page.
 
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::theme::Palette;
 use crate::widgets::{chip, status_chip};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Id, RichText, Sense, Stroke, Ui, Vec2};
 use notecraft_core::database::{
-    self, FilterMode, FilterOp, PropKind, PropValue, Property, SelectOption, Sort, StatusGroup, View, ViewKind, COLORS,
+    self, COLORS, FilterMode, FilterOp, PropKind, PropValue, Property, SelectOption, Sort, StatusGroup, View, ViewKind,
 };
 use notecraft_core::{DocId, Workspace};
 use std::collections::HashMap;
@@ -287,15 +287,15 @@ fn filter_group_ui(
         *changed = true;
     }
     ui.horizontal(|ui| {
-        if ui.button(format!("+  {}", tr(lang, "add_filter"))).clicked() {
-            if let Some(p) = props.first() {
-                group.rules.push(database::Filter {
-                    prop: p.id.clone(),
-                    op: FilterOp::for_kind(p.kind)[0],
-                    value: String::new(),
-                });
-                *changed = true;
-            }
+        if ui.button(format!("+  {}", tr(lang, "add_filter"))).clicked()
+            && let Some(p) = props.first()
+        {
+            group.rules.push(database::Filter {
+                prop: p.id.clone(),
+                op: FilterOp::for_kind(p.kind)[0],
+                value: String::new(),
+            });
+            *changed = true;
         }
         if depth < 2 && ui.button(format!("+  {}", tr(lang, "add_filter_group"))).clicked() {
             let mut sub = database::FilterGroup::default();
@@ -582,10 +582,10 @@ impl DbUi {
                     }
                 }
             }
-            if let Some((pid, key)) = group {
-                if let Some(p) = props.iter().find(|p| p.id == pid) {
-                    row.set_value(p, group_value(p, key));
-                }
+            if let Some((pid, key)) = group
+                && let Some(p) = props.iter().find(|p| p.id == pid)
+            {
+                row.set_value(p, group_value(p, key));
             }
         }
         crate::disk::kept(ws.save_row(db, &rid));
@@ -686,11 +686,11 @@ impl DbUi {
                 sorts.remove(k);
                 changed = true;
             }
-            if ui.button(format!("+  {}", tr(lang, "add_sort"))).clicked() {
-                if let Some(p) = props.iter().find(|p| !sorts.iter().any(|s| s.prop == p.id)) {
-                    sorts.push(Sort { prop: p.id.clone(), descending: false });
-                    changed = true;
-                }
+            if ui.button(format!("+  {}", tr(lang, "add_sort"))).clicked()
+                && let Some(p) = props.iter().find(|p| !sorts.iter().any(|s| s.prop == p.id))
+            {
+                sorts.push(Sort { prop: p.id.clone(), descending: false });
+                changed = true;
             }
             if changed {
                 edit_view(ws, db, &view.id, actions, |vv| vv.sorts = sorts.clone());

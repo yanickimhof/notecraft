@@ -3,9 +3,9 @@
 //! The record of what is published lives in the app data folder, never inside the notes, so a
 //! shared or exported workspace carries no trace of it and no secret address.
 
-use notecraft_ai::publish::{worker_version, Cloudflare, PubError, Setup};
+use notecraft_ai::publish::{Cloudflare, PubError, Setup, worker_version};
 use notecraft_core::publications::backup_path;
-use notecraft_core::publish_html::{render_page, Cover, Hooks, NavLink, Options};
+use notecraft_core::publish_html::{Cover, Hooks, NavLink, Options, render_page};
 use notecraft_core::{DocId, Workspace};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -392,10 +392,10 @@ fn collect(
         slug: if parent.is_none() { String::new() } else { slugify(&page.meta.title, id) },
     });
     for item in ws.children(Some(id)) {
-        if let DocId::Page(cid) = item.doc {
-            if !ws.pages.get(&cid).map(|p| p.meta.archived).unwrap_or(true) {
-                collect(ws, &cid, Some(id), depth + 1, out, skipped);
-            }
+        if let DocId::Page(cid) = item.doc
+            && !ws.pages.get(&cid).map(|p| p.meta.archived).unwrap_or(true)
+        {
+            collect(ws, &cid, Some(id), depth + 1, out, skipped);
         }
     }
 }
@@ -509,11 +509,7 @@ pub fn build(
         let link = |t: &str| if preview { None } else { titles.get(t).cloned() };
         let db = |_: &str| None;
         let diagram = |kind: &str, src: &str| -> Option<String> {
-            if kind == "equation" {
-                crate::svg_export::equation(src)
-            } else {
-                crate::svg_export::diagram(src)
-            }
+            if kind == "equation" { crate::svg_export::equation(src) } else { crate::svg_export::diagram(src) }
         };
         let mut hooks = Hooks { image: &mut image, link: &link, database: &db, diagram: &diagram };
         let html = render_page(&opts, &p.blocks, &mut hooks).into_bytes();

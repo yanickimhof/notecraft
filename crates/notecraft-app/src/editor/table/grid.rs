@@ -268,10 +268,10 @@ impl EditorState {
                                         .data(|d| d.get_temp::<String>(raw_id))
                                         .filter(|r| r.trim() == body.as_str())
                                         .unwrap_or_else(|| body.clone());
-                                    if self.table_focus == Some((bid, ri, ci)) {
-                                        if let Some((a, b)) = self.table_range_set.take() {
-                                            set_cursor(ui.ctx(), cid, Caret::Select(a, b), buf.chars().count());
-                                        }
+                                    if self.table_focus == Some((bid, ri, ci))
+                                        && let Some((a, b)) = self.table_range_set.take()
+                                    {
+                                        set_cursor(ui.ctx(), cid, Caret::Select(a, b), buf.chars().count());
                                     }
                                     let o = egui::TextEdit::multiline(&mut buf)
                                         .desired_rows(1)
@@ -328,24 +328,24 @@ impl EditorState {
                                             got.open = Some(buf[d0..d1].to_string());
                                         }
                                     }
-                                    if resp.has_focus() {
-                                        if let Some(r) = o.cursor_range {
-                                            let here = o.galley.pos_from_cursor(r.primary);
-                                            let first = here.min.y <= 1.0;
-                                            let last = here.max.y >= o.galley.rect.max.y - 1.0;
-                                            let collapsed = r.primary.index.0 == r.secondary.index.0;
-                                            let start = collapsed && r.primary.index.0 == 0;
-                                            let end = collapsed && r.primary.index.0 >= o.galley.text().chars().count();
-                                            let n = o.galley.text().chars().count();
-                                            let at_start = r.primary.index.0 == 0;
-                                            let at_end = r.primary.index.0 >= n;
-                                            ui.data_mut(|d| {
-                                                d.insert_temp(
-                                                    Id::unique(("table-edge", bid)),
-                                                    (cid, first, last, start, end, at_start, at_end),
-                                                )
-                                            });
-                                        }
+                                    if resp.has_focus()
+                                        && let Some(r) = o.cursor_range
+                                    {
+                                        let here = o.galley.pos_from_cursor(r.primary);
+                                        let first = here.min.y <= 1.0;
+                                        let last = here.max.y >= o.galley.rect.max.y - 1.0;
+                                        let collapsed = r.primary.index.0 == r.secondary.index.0;
+                                        let start = collapsed && r.primary.index.0 == 0;
+                                        let end = collapsed && r.primary.index.0 >= o.galley.text().chars().count();
+                                        let n = o.galley.text().chars().count();
+                                        let at_start = r.primary.index.0 == 0;
+                                        let at_end = r.primary.index.0 >= n;
+                                        ui.data_mut(|d| {
+                                            d.insert_temp(
+                                                Id::unique(("table-edge", bid)),
+                                                (cid, first, last, start, end, at_start, at_end),
+                                            )
+                                        });
                                     }
                                     let buf = buf.replace('\r', "");
                                     ui.data_mut(|d| d.insert_temp(raw_id, buf.clone()));

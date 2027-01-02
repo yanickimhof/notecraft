@@ -5,7 +5,7 @@ use super::NcApp;
 use crate::editor::date_text;
 use crate::i18n::Lang;
 use notecraft_core::blocks::{self, Block};
-use notecraft_core::{workspace::SearchResult, DocId, Workspace};
+use notecraft_core::{DocId, Workspace, workspace::SearchResult};
 
 /// Titles under which the templates page is recognised, in either language.
 fn is_templates_title(t: &str) -> bool {
@@ -158,11 +158,7 @@ fn root_texts(fr: bool) -> (&'static str, &'static str) {
 /// Title and text of the example transcription template.
 fn transcription_example(fr: bool) -> (&'static str, &'static str) {
     let text = notecraft_ai::note_structure_text("summary");
-    if fr {
-        ("Exemple : résumé général", text)
-    } else {
-        ("Example: general summary", text)
-    }
+    if fr { ("Exemple : résumé général", text) } else { ("Example: general summary", text) }
 }
 
 /// Writes the example templates: one page template and one transcription template, nothing more. They go only
@@ -230,10 +226,11 @@ impl NcApp {
         if ws.rename(&doc, title).is_err() {
             return;
         }
-        if let Some(p) = ws.pages.get_mut(&g) {
-            if p.blocks.len() == 1 && OLD_GROUP_INTROS.iter().any(|o| p.blocks[0].text.starts_with(o)) {
-                p.blocks = vec![Block::paragraph(intro)];
-            }
+        if let Some(p) = ws.pages.get_mut(&g)
+            && p.blocks.len() == 1
+            && OLD_GROUP_INTROS.iter().any(|o| p.blocks[0].text.starts_with(o))
+        {
+            p.blocks = vec![Block::paragraph(intro)];
         }
         crate::disk::kept(ws.save_page(&g));
     }
@@ -264,10 +261,10 @@ impl NcApp {
             Ok(example) => {
                 self.prefs.meeting.notes_seeded = true;
                 // the default choice becomes the example page, so that the menu shows it as selected
-                if let Some(id) = example {
-                    if self.prefs.meeting.template == "summary" {
-                        self.prefs.meeting.template = format!("page:{id}");
-                    }
+                if let Some(id) = example
+                    && self.prefs.meeting.template == "summary"
+                {
+                    self.prefs.meeting.template = format!("page:{id}");
                 }
             }
             Err(e) => {

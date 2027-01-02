@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// What the worker reports back.
 #[derive(Debug, Clone, PartialEq)]
@@ -155,11 +155,7 @@ impl Transcriber {
 pub fn time_tag(secs: f32) -> String {
     let t = secs.max(0.0) as u64;
     let (h, m, s) = (t / 3600, t / 60 % 60, t % 60);
-    if h > 0 {
-        format!("[{h}:{m:02}:{s:02}]")
-    } else {
-        format!("[{m:02}:{s:02}]")
-    }
+    if h > 0 { format!("[{h}:{m:02}:{s:02}]") } else { format!("[{m:02}:{s:02}]") }
 }
 
 /// A transcript line into (its time tag, the rest): "[12:31] Me : hi" gives (Some("[12:31]"), "Me : hi").
@@ -559,11 +555,7 @@ pub fn context_prompt(vocabulary: &str, previous: &str) -> String {
         let chars: Vec<char> = previous.trim().chars().collect();
         let start = chars.len().saturating_sub(MAX_CONTEXT_CHARS);
         let tail: String = chars[start..].iter().collect();
-        if start > 0 {
-            tail.split_once(' ').map_or(tail.clone(), |(_, rest)| rest.to_string())
-        } else {
-            tail
-        }
+        if start > 0 { tail.split_once(' ').map_or(tail.clone(), |(_, rest)| rest.to_string()) } else { tail }
     };
     match (vocabulary.is_empty(), tail.is_empty()) {
         (_, true) => vocabulary.to_string(),
@@ -656,11 +648,7 @@ pub fn names_in(text: &str, max: usize) -> Vec<String> {
 
 /// Why a piece of text was thrown away, for the trace: "loop" (the same words over and over) or "noise".
 fn drop_reason(text: &str) -> &'static str {
-    if is_looping(text) {
-        "loop"
-    } else {
-        "noise"
-    }
+    if is_looping(text) { "loop" } else { "noise" }
 }
 
 /// Whisper sometimes gets stuck and repeats the same words; such text is never real speech.
@@ -747,7 +735,7 @@ fn worker(
                 Err(e) => {
                     return fail(format!(
                         "could not load the speech model ({gpu_err}; processor: {e}). Delete the model in Settings and download it again, or choose a smaller one"
-                    ))
+                    ));
                 }
             }
         }
@@ -783,10 +771,11 @@ fn worker(
         // a voice with enough speech that sounds like someone of the voice book is offered their name once
         if !book.entries.is_empty() {
             for (i, v, secs) in diarizer.voices() {
-                if secs >= 6.0 && offered.insert(i) {
-                    if let Some((name, c)) = book.recognise(&v, &among) {
-                        let _ = etx.send(Event::Suggest(i + 1, name.to_string(), c));
-                    }
+                if secs >= 6.0
+                    && offered.insert(i)
+                    && let Some((name, c)) = book.recognise(&v, &among)
+                {
+                    let _ = etx.send(Event::Suggest(i + 1, name.to_string(), c));
                 }
             }
         }
@@ -806,14 +795,13 @@ fn worker(
                 let _ = etx.send(Event::Speakers(map));
                 // what this meeting taught about the voice of the person recording, kept for the next ones;
                 // only from a call, where the other people have their own track and cannot be taken for them
-                if learn && diarizer.remote_seen {
-                    if let Some((v, _, secs)) = diarizer.me() {
-                        if let Some(new) = crate::voice::learn(known_voice.as_ref(), v, secs) {
-                            if crate::voice::save(&new).is_ok() {
-                                let _ = etx.send(Event::Note(format!("voice learnt ({secs:.0} s)")));
-                            }
-                        }
-                    }
+                if learn
+                    && diarizer.remote_seen
+                    && let Some((v, _, secs)) = diarizer.me()
+                    && let Some(new) = crate::voice::learn(known_voice.as_ref(), v, secs)
+                    && crate::voice::save(&new).is_ok()
+                {
+                    let _ = etx.send(Event::Note(format!("voice learnt ({secs:.0} s)")));
                 }
                 let _ = etx.send(Event::Done);
             }
@@ -887,10 +875,10 @@ fn worker(
                             .collect();
                         let before = pick.current.clone();
                         pick.next(&scores);
-                        if let (Some(a), Some(b)) = (before, pick.current.as_deref()) {
-                            if a != b {
-                                let _ = etx.send(Event::Note(format!("language {a} -> {b} {}", time_tag(start))));
-                            }
+                        if let (Some(a), Some(b)) = (before, pick.current.as_deref())
+                            && a != b
+                        {
+                            let _ = etx.send(Event::Note(format!("language {a} -> {b} {}", time_tag(start))));
                         }
                     }
                 }

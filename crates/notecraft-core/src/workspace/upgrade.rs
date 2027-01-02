@@ -12,7 +12,7 @@ use super::loading::{is_hidden, load_pages};
 use super::{DBS_DIR, PAGES_DIR};
 use crate::fsutil::rel_string;
 use crate::page::Page;
-use crate::{frontmatter, layout, sync, Error, Result};
+use crate::{Error, Result, frontmatter, layout, sync};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -40,11 +40,11 @@ fn locked_upgrade(root: &Path, data_dir: &Path) -> Result<()> {
     let lock = fs::File::create(data_dir.join("upgrade.lock"))?;
     lock.lock()?;
     recover(root)?;
-    if needed(root) {
-        if let Err(e) = run(root, data_dir) {
-            recover(root)?;
-            return Err(e);
-        }
+    if needed(root)
+        && let Err(e) = run(root, data_dir)
+    {
+        recover(root)?;
+        return Err(e);
     }
     Ok(())
 }
@@ -176,10 +176,10 @@ fn run(root: &Path, data_dir: &Path) -> Result<()> {
     for f in files.iter().filter(|f| f.ends_with(".md")) {
         let text = fs::read(root.join(f))?;
         let text = String::from_utf8_lossy(&text);
-        if let (Some(yaml), _) = frontmatter::split(&text) {
-            if frontmatter::declared_format(yaml) > crate::FORMAT_VERSION {
-                return Ok(()); // written by a newer version: leave it all alone
-            }
+        if let (Some(yaml), _) = frontmatter::split(&text)
+            && frontmatter::declared_format(yaml) > crate::FORMAT_VERSION
+        {
+            return Ok(()); // written by a newer version: leave it all alone
         }
     }
     let before = stamps(root, &files);

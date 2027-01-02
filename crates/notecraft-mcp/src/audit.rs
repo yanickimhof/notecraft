@@ -6,7 +6,7 @@
 //! The journal is append-only from the server's point of view and lives where a client that
 //! only reaches the notes folder cannot rewrite it.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
 

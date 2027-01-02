@@ -7,8 +7,8 @@
 //!
 //! The model is passed in as a closure, so the whole thing is testable without a model.
 
-use crate::prompts::{Prompt, FORMAT};
 use crate::AiError;
+use crate::prompts::{FORMAT, Prompt};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -388,14 +388,14 @@ const FILLERS: &[&str] = &[
 /// "[12:31] Name : text" into (Some("[12:31]"), "Name : text"). A line without a time comes back whole.
 pub fn split_time(line: &str) -> (Option<&str>, &str) {
     let t = line.trim_start();
-    if t.starts_with('[') {
-        if let Some(end) = t.find(']') {
-            let inner = &t[1..end];
-            let parts: Vec<&str> = inner.split(':').collect();
-            let digits = |p: &&str| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit());
-            if (parts.len() == 2 || parts.len() == 3) && parts.iter().all(digits) {
-                return (Some(&t[..=end]), t[end + 1..].trim_start());
-            }
+    if t.starts_with('[')
+        && let Some(end) = t.find(']')
+    {
+        let inner = &t[1..end];
+        let parts: Vec<&str> = inner.split(':').collect();
+        let digits = |p: &&str| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit());
+        if (parts.len() == 2 || parts.len() == 3) && parts.iter().all(digits) {
+            return (Some(&t[..=end]), t[end + 1..].trim_start());
         }
     }
     (None, line)
@@ -556,7 +556,10 @@ fn page_notes_block(req: &NotesRequest) -> String {
     if n.trim().is_empty() {
         String::new()
     } else {
-        format!("\nWritten on the page before the meeting (agenda, attendees, background; use it for participants and context):\n<page_notes>\n{}\n</page_notes>\n", n.trim())
+        format!(
+            "\nWritten on the page before the meeting (agenda, attendees, background; use it for participants and context):\n<page_notes>\n{}\n</page_notes>\n",
+            n.trim()
+        )
     }
 }
 
@@ -1194,11 +1197,11 @@ fn ground_owner_line(line: &str, transcript: &str, nobody: &str) -> Option<Strin
     let (a, b) = *clock_tags(line).first()?;
     let at = clock_secs(&line[a..b])?;
     // the model often starts with the word "Action": the person comes after it
-    if let Some((label, rest)) = body.split_once(" \u{2014} ") {
-        if ["action", "tache", "task"].contains(&fold(label.trim().trim_matches('*')).as_str()) {
-            let plain = format!("{}{rest}", &line[..body_at]);
-            return Some(ground_owner_line(&plain, transcript, nobody).unwrap_or(plain));
-        }
+    if let Some((label, rest)) = body.split_once(" \u{2014} ")
+        && ["action", "tache", "task"].contains(&fold(label.trim().trim_matches('*')).as_str())
+    {
+        let plain = format!("{}{rest}", &line[..body_at]);
+        return Some(ground_owner_line(&plain, transcript, nobody).unwrap_or(plain));
     }
     let owner = body.split_once(" \u{2014} ")?.0.trim().trim_matches('*');
     let words: Vec<String> = owner.split_whitespace().map(fold).filter(|w| w.chars().count() >= 3).collect();
@@ -1296,10 +1299,11 @@ pub fn tidy_speakers(transcript: &str, vocabulary: &str) -> String {
             .map(|(_, n)| n);
         let Some(name) = call else { continue };
         let answer = lines.iter().skip(i + 1).take(3).filter_map(|n| n.who.as_ref()).find(|w| *w != me);
-        if let Some(w) = answer {
-            if is_numbered(w) && !noise.contains(w) {
-                *votes.entry((name, w.clone())).or_default() += 1;
-            }
+        if let Some(w) = answer
+            && is_numbered(w)
+            && !noise.contains(w)
+        {
+            *votes.entry((name, w.clone())).or_default() += 1;
         }
     }
     let mut rename: HashMap<String, String> = HashMap::new();

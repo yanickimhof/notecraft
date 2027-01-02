@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::fsutil::percent_decode;
-use crate::vault::{VaultKey, FILE_SUFFIX};
+use crate::vault::{FILE_SUFFIX, VaultKey};
 use std::collections::HashSet;
 
 /// What encrypting a page, or a page and its sub-pages, would touch or has touched.
@@ -416,11 +416,12 @@ impl Workspace {
         let theirs = fs::read_to_string(on_disk).is_ok_and(|t| is_encrypted_file(&t));
         let original = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?.clone();
         let mut mine = original.clone();
-        if theirs && !mine.meta.encrypted {
-            if let Some(pass) = self.vault_pass.clone() {
-                mine.meta.encrypted = true;
-                mine.key = Some(self.session_key(&pass)?);
-            }
+        if theirs
+            && !mine.meta.encrypted
+            && let Some(pass) = self.vault_pass.clone()
+        {
+            mine.meta.encrypted = true;
+            mine.key = Some(self.session_key(&pass)?);
         }
         if !mine.meta.encrypted || mine.key.is_none() {
             return mine.render();
@@ -1174,11 +1175,7 @@ impl Workspace {
     pub fn name(&self) -> String {
         let name = self.root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Workspace".into());
         // the folder is ASCII (NoteCraft); the name shown is the brand spelling
-        if name.eq_ignore_ascii_case("notecraft") {
-            "NøteCraft".to_string()
-        } else {
-            name
-        }
+        if name.eq_ignore_ascii_case("notecraft") { "NøteCraft".to_string() } else { name }
     }
 
     pub(super) fn all_docs(&self) -> Vec<DocId> {

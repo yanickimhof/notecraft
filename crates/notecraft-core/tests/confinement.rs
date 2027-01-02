@@ -3,7 +3,7 @@
 //! imports, with pictures in sub-folders, keep working.
 #![allow(clippy::unwrap_used)]
 
-use notecraft_core::{blocks::Block, BlockKind, DocId, Workspace};
+use notecraft_core::{BlockKind, DocId, Workspace, blocks::Block};
 use std::fs;
 use std::path::{Path, PathBuf};
 

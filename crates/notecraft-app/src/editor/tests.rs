@@ -572,9 +572,13 @@ fn frame_budget(n: usize, big: f64, m: usize, small: f64, plain: f64) -> Result<
     let vs_plain = big / plain.max(0.05);
     let growth = (big / small.max(0.05)) / (n as f64 / m as f64);
     if vs_plain > MAX_VS_PLAIN {
-        Err(format!("{n} blocks took {big:.1} ms per frame, {vs_plain:.0} times egui drawing as many plain lines ({plain:.1} ms; at most {MAX_VS_PLAIN})"))
+        Err(format!(
+            "{n} blocks took {big:.1} ms per frame, {vs_plain:.0} times egui drawing as many plain lines ({plain:.1} ms; at most {MAX_VS_PLAIN})"
+        ))
     } else if growth > MAX_GROWTH {
-        Err(format!("the frame time grows faster than the page: {m} blocks {small:.1} ms, {n} blocks {big:.1} ms ({growth:.1} times linear; at most {MAX_GROWTH})"))
+        Err(format!(
+            "the frame time grows faster than the page: {m} blocks {small:.1} ms, {n} blocks {big:.1} ms ({growth:.1} times linear; at most {MAX_GROWTH})"
+        ))
     } else {
         Ok(())
     }
@@ -594,7 +598,9 @@ fn a_page_of_a_thousand_blocks_draws_in_reasonable_time() {
         let (n, first, avg, big) = frame_times(200, 6);
         let (m, _, _, small) = frame_times(25, 6);
         let plain = plain_frame_ms(n, 6);
-        eprintln!("{n} blocks: first frame {first:.1} ms, then {avg:.1} ms on average, {big:.1} ms at best; {m} blocks {small:.1} ms; {n} plain lines {plain:.1} ms");
+        eprintln!(
+            "{n} blocks: first frame {first:.1} ms, then {avg:.1} ms on average, {big:.1} ms at best; {m} blocks {small:.1} ms; {n} plain lines {plain:.1} ms"
+        );
         match frame_budget(n, big, m, small, plain) {
             Ok(()) => return,
             Err(e) => miss = e,

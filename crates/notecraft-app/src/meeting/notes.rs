@@ -102,14 +102,14 @@ impl NcApp {
             self.meeting.error = Some(self.t("meeting_notes_lockdown").into());
             return;
         }
-        if let Engine::Ollama { model, .. } = &mut engine {
-            if model.trim().is_empty() {
-                match notecraft_ai::pick_chat_model(&self.ai.models) {
-                    Some(m) => *model = m,
-                    None => {
-                        self.meeting.error = Some(self.t("meeting_no_ai_model").into());
-                        return;
-                    }
+        if let Engine::Ollama { model, .. } = &mut engine
+            && model.trim().is_empty()
+        {
+            match notecraft_ai::pick_chat_model(&self.ai.models) {
+                Some(m) => *model = m,
+                None => {
+                    self.meeting.error = Some(self.t("meeting_no_ai_model").into());
+                    return;
                 }
             }
         }
@@ -206,10 +206,10 @@ impl NcApp {
 
     pub(super) fn close_transcript(&mut self, target: &Target, block: u64) {
         self.edit_page(target, |b| {
-            if let Some(i) = b.iter().position(|x| x.id == block) {
-                if let Some(j) = locate(b, i).transcript {
-                    b[j].kind = BlockKind::Toggle { open: false };
-                }
+            if let Some(i) = b.iter().position(|x| x.id == block)
+                && let Some(j) = locate(b, i).transcript
+            {
+                b[j].kind = BlockKind::Toggle { open: false };
             }
         });
     }

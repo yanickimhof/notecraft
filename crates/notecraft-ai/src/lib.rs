@@ -20,11 +20,11 @@ pub mod update;
 pub mod webpage;
 
 pub use prompts::{
-    build_notes_prompt, build_prompt, meeting_date_from_title, note_structure_text, notes_structure, AiAction, Prompt,
-    DATE_UNKNOWN, MAX_CHARS, NOTE_TEMPLATES,
+    AiAction, DATE_UNKNOWN, MAX_CHARS, NOTE_TEMPLATES, Prompt, build_notes_prompt, build_prompt,
+    meeting_date_from_title, note_structure_text, notes_structure,
 };
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const DEFAULT_OLLAMA_URL: &str = "http://localhost:11434";
@@ -170,7 +170,7 @@ impl Engine {
 }
 
 pub use notecraft_net::is_local_url;
-use notecraft_net::{ureq, Blocked, Client, Purpose};
+use notecraft_net::{Blocked, Client, Purpose, ureq};
 
 /// Lets the app talk to an Ollama that is not on this Mac (off by default).
 pub fn set_allow_remote_ollama(on: bool) {
@@ -222,7 +222,10 @@ impl std::fmt::Display for AiError {
                 write!(f, "Ollama isn't running at {url}. Open the Ollama app (or run `ollama serve`) and try again.")
             }
             AiError::ModelMissing { model, installed } if installed.is_empty() => {
-                write!(f, "The model \"{model}\" isn't installed and Ollama has no models yet. Install one yourself, e.g. `ollama pull llama3.2`.")
+                write!(
+                    f,
+                    "The model \"{model}\" isn't installed and Ollama has no models yet. Install one yourself, e.g. `ollama pull llama3.2`."
+                )
             }
             AiError::ModelMissing { model, installed } => {
                 write!(f, "The model \"{model}\" isn't installed. Installed: {}.", installed.join(", "))
@@ -250,11 +253,7 @@ struct Net {
 
 impl Net {
     fn refused(&self, b: Blocked, url: &str) -> AiError {
-        if self.local {
-            AiError::RemoteBlocked(url.trim().to_string())
-        } else {
-            AiError::Network(b.to_string())
-        }
+        if self.local { AiError::RemoteBlocked(url.trim().to_string()) } else { AiError::Network(b.to_string()) }
     }
 
     fn get(&self, url: &str) -> Result<ureq::RequestBuilder<ureq::typestate::WithoutBody>, AiError> {
@@ -1127,7 +1126,11 @@ mod tests {
                 }
                 let _ = tx.send(format!("{head}\r\n{}", String::from_utf8_lossy(&buf)));
                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-                let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
             }
         });
         (url, rx)

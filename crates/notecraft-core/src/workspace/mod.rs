@@ -187,10 +187,8 @@ impl Workspace {
         profile("load databases", t0);
         let current =
             !warnings.iter().any(|w| w.starts_with(crate::UPGRADE_FAILED) || w.starts_with(crate::NEWER_FORMAT));
-        if current {
-            if let Err(e) = marker::write(&root) {
-                warnings.push(format!("format marker: {e}"));
-            }
+        if current && let Err(e) = marker::write(&root) {
+            warnings.push(format!("format marker: {e}"));
         }
         let waiting = sync::pending_downloads(&root);
         if waiting > 0 {
@@ -457,14 +455,13 @@ impl Workspace {
         // top level: also orphans whose parent no longer exists
         if parent.is_none() {
             for (id, p) in &self.pages {
-                if let Some(pp) = &p.meta.parent {
-                    if !self.pages.contains_key(pp)
-                        && !self.dbs.contains_key(pp)
-                        && p.meta.trashed.is_none()
-                        && !p.meta.archived
-                    {
-                        docs.push(DocId::Page(id.clone()));
-                    }
+                if let Some(pp) = &p.meta.parent
+                    && !self.pages.contains_key(pp)
+                    && !self.dbs.contains_key(pp)
+                    && p.meta.trashed.is_none()
+                    && !p.meta.archived
+                {
+                    docs.push(DocId::Page(id.clone()));
                 }
             }
         }
@@ -807,11 +804,9 @@ impl Workspace {
             let p = self.pages.get(id).ok_or_else(|| Error::NotFound(id.into()))?;
             (self.page_path(p), p.path.clone(), p.render()?)
         };
-        if !force {
-            if let Some(on_disk) = self.changed_underneath(current.as_deref()) {
-                let text = self.conflict_text(id, &on_disk).unwrap_or(text);
-                return self.divert_to_conflict_copy(&DocId::Page(id.into()), &on_disk, &text);
-            }
+        if !force && let Some(on_disk) = self.changed_underneath(current.as_deref()) {
+            let text = self.conflict_text(id, &on_disk).unwrap_or(text);
+            return self.divert_to_conflict_copy(&DocId::Page(id.into()), &on_disk, &text);
         }
         if let Some(old) = current.filter(|old| old != &target && old.exists()) {
             self.move_page_files(&old, &target)?;
@@ -836,11 +831,9 @@ impl Workspace {
             let d = self.dbs.get(id).ok_or_else(|| Error::NotFound(id.into()))?;
             (self.db_dir(&d.schema), d.dir.join("schema.json"))
         };
-        if !force {
-            if let Some(on_disk) = self.changed_underneath(Some(&current)) {
-                let json = serde_json::to_string_pretty(&self.dbs[id].schema)?;
-                return self.divert_to_conflict_copy(&DocId::Database(id.into()), &on_disk, &format!("{json}\n"));
-            }
+        if !force && let Some(on_disk) = self.changed_underneath(Some(&current)) {
+            let json = serde_json::to_string_pretty(&self.dbs[id].schema)?;
+            return self.divert_to_conflict_copy(&DocId::Database(id.into()), &on_disk, &format!("{json}\n"));
         }
         self.ensure_inside(&target.join("schema.json"))?;
         self.ensure_inside(&target.join("rows"))?;
@@ -849,10 +842,10 @@ impl Workspace {
         if moved {
             fs::rename(&d.dir, &target)?;
             for r in d.rows.values_mut().chain(d.templates.values_mut()) {
-                if let Some(p) = &r.path {
-                    if let Ok(rel) = p.strip_prefix(&d.dir) {
-                        r.path = Some(target.join(rel));
-                    }
+                if let Some(p) = &r.path
+                    && let Ok(rel) = p.strip_prefix(&d.dir)
+                {
+                    r.path = Some(target.join(rel));
                 }
             }
         }
@@ -889,20 +882,19 @@ impl Workspace {
             let r = d.rows.get(row).ok_or_else(|| Error::NotFound(row.into()))?;
             (Self::row_path(&d.dir, "rows", r), r.path.clone(), r.render()?)
         };
-        if !force {
-            if let Some(on_disk) = self.changed_underneath(current.as_deref()) {
-                return self.divert_to_conflict_copy(&DocId::Row(db.into(), row.into()), &on_disk, &text);
-            }
+        if !force && let Some(on_disk) = self.changed_underneath(current.as_deref()) {
+            return self.divert_to_conflict_copy(&DocId::Row(db.into(), row.into()), &on_disk, &text);
         }
         self.write_text(&target, &text)?;
         let d = self.dbs.get_mut(db).ok_or_else(|| Error::NotFound(db.into()))?;
         let r = d.rows.get_mut(row).ok_or_else(|| Error::NotFound(row.into()))?;
         let mut removed = None;
-        if let Some(old) = &r.path {
-            if old != &target && old.exists() {
-                let _ = fs::remove_file(old);
-                removed = Some(old.clone());
-            }
+        if let Some(old) = &r.path
+            && old != &target
+            && old.exists()
+        {
+            let _ = fs::remove_file(old);
+            removed = Some(old.clone());
         }
         r.path = Some(target.clone());
         if let Some(old) = removed {
@@ -1016,26 +1008,27 @@ impl Workspace {
         for d in all {
             match &d {
                 DocId::Page(id) => {
-                    if let Some(p) = self.pages.remove(id) {
-                        if let Some(path) = p.path {
-                            let _ = fs::remove_file(&path);
-                            self.prune_folders(Some(&path.with_extension("")));
-                            self.prune_folders(path.parent());
-                        }
+                    if let Some(p) = self.pages.remove(id)
+                        && let Some(path) = p.path
+                    {
+                        let _ = fs::remove_file(&path);
+                        self.prune_folders(Some(&path.with_extension("")));
+                        self.prune_folders(path.parent());
                     }
                 }
                 DocId::Database(id) => {
-                    if let Some(db) = self.dbs.remove(id) {
-                        if db.dir.starts_with(self.root.join(DBS_DIR)) && db.dir.exists() {
-                            fs::remove_dir_all(&db.dir)?;
-                        }
+                    if let Some(db) = self.dbs.remove(id)
+                        && db.dir.starts_with(self.root.join(DBS_DIR))
+                        && db.dir.exists()
+                    {
+                        fs::remove_dir_all(&db.dir)?;
                     }
                 }
                 DocId::Row(db, r) => {
-                    if let Some(row) = self.dbs.get_mut(db).and_then(|d| d.rows.remove(r)) {
-                        if let Some(path) = row.path {
-                            let _ = fs::remove_file(path);
-                        }
+                    if let Some(row) = self.dbs.get_mut(db).and_then(|d| d.rows.remove(r))
+                        && let Some(path) = row.path
+                    {
+                        let _ = fs::remove_file(path);
                     }
                 }
             }
@@ -1131,11 +1124,11 @@ impl Workspace {
 
     pub fn delete_template(&mut self, db: &str, tpl: &str) -> Result<()> {
         self.ensure_unlocked(&DocId::Database(db.to_string()))?;
-        if let Some(t) = self.dbs.get_mut(db).and_then(|d| d.templates.remove(tpl)) {
-            if let Some(p) = t.path {
-                let _ = fs::remove_file(&p);
-                self.stamps.remove(&p);
-            }
+        if let Some(t) = self.dbs.get_mut(db).and_then(|d| d.templates.remove(tpl))
+            && let Some(p) = t.path
+        {
+            let _ = fs::remove_file(&p);
+            self.stamps.remove(&p);
         }
         Ok(())
     }
@@ -1254,11 +1247,7 @@ impl Workspace {
     /// [`Self::display_value`] without formatting markers, for CSV files and other programs.
     pub fn plain_value(&self, db: &str, row: &Row, prop: &Property) -> String {
         let shown = self.display_value(db, row, prop);
-        if prop.kind == PropKind::Text {
-            crate::inline::plain(&shown)
-        } else {
-            shown
-        }
+        if prop.kind == PropKind::Text { crate::inline::plain(&shown) } else { shown }
     }
 
     // ----------------------------------------------------------------- search

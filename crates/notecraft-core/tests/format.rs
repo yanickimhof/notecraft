@@ -1,7 +1,7 @@
 //! File format versioning: files carry `format:`, newer ones are read but never rewritten.
 #![allow(clippy::unwrap_used)]
 
-use notecraft_core::{DocId, Error, Workspace, FORMAT_VERSION};
+use notecraft_core::{DocId, Error, FORMAT_VERSION, Workspace};
 use std::fs;
 
 fn open(dir: &tempfile::TempDir) -> Workspace {

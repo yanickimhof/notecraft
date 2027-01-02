@@ -3,7 +3,7 @@
 //! page, or rewriting it through the MCP server, never alters it. Ignored by default, so that a run
 //! without a workspace is reported as ignored and not as passed. It reads the files, never writes.
 
-use notecraft_core::blocks::{from_markdown, to_markdown, Block};
+use notecraft_core::blocks::{Block, from_markdown, to_markdown};
 
 fn strip(b: &[Block]) -> Vec<(String, String, u8, String)> {
     b.iter().map(|x| (format!("{:?}", x.kind), x.text.clone(), x.depth, x.color.clone())).collect()

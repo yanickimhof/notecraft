@@ -115,22 +115,14 @@ impl Rat {
     }
     /// The number, in brackets when it is negative (for use inside a product or a power).
     fn paren(self) -> String {
-        if self.is_neg() {
-            format!("({})", self.latex())
-        } else {
-            self.latex()
-        }
+        if self.is_neg() { format!("({})", self.latex()) } else { self.latex() }
     }
 }
 
 fn decimal(x: f64) -> String {
     let s = format!("{x:.4}");
     let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
-    if s == "-0" || s.is_empty() {
-        "0".into()
-    } else {
-        s
-    }
+    if s == "-0" || s.is_empty() { "0".into() } else { s }
 }
 
 // ------------------------------------------------------------------ polynomials
@@ -158,11 +150,7 @@ impl Poly {
         self.0.get(k).copied().unwrap_or(Rat::ZERO)
     }
     fn as_const(&self) -> Option<Rat> {
-        if self.0.len() <= 1 {
-            Some(self.coef(0))
-        } else {
-            None
-        }
+        if self.0.len() <= 1 { Some(self.coef(0)) } else { None }
     }
     fn add(&self, o: &Poly) -> Res<Poly> {
         let n = self.0.len().max(o.0.len());
@@ -240,11 +228,7 @@ impl Poly {
                 out.push_str(&body);
             }
         }
-        if out.is_empty() {
-            "0".into()
-        } else {
-            out
-        }
+        if out.is_empty() { "0".into() } else { out }
     }
 }
 
@@ -379,11 +363,7 @@ impl Reader<'_> {
         }
     }
     fn expect(&mut self, t: &Tok) -> Res<()> {
-        if self.eat(t) {
-            Ok(())
-        } else {
-            Err(SolveError::Unsupported)
-        }
+        if self.eat(t) { Ok(()) } else { Err(SolveError::Unsupported) }
     }
     fn starts_atom(&self) -> bool {
         matches!(self.peek(), Some(Tok::Num(_) | Tok::Var(_) | Tok::LParen | Tok::LBrace | Tok::Frac))
@@ -708,11 +688,7 @@ fn quadratic(p: &Poly, left: &Poly, right: &Poly, v: char, w: &Words, mut steps:
                 let re = b.neg().div(two_a)?;
                 let k = s.div(two_a.abs())?;
                 let imag = if k == Rat::ONE { "i".to_string() } else { format!("{}i", k.latex()) };
-                if re.is_zero() {
-                    format!("{v} = \\pm {imag}")
-                } else {
-                    format!("{v} = {} \\pm {imag}", re.latex())
-                }
+                if re.is_zero() { format!("{v} = \\pm {imag}") } else { format!("{v} = {} \\pm {imag}", re.latex()) }
             }
             None => format!("{v} = \\frac{{{} \\pm i\\sqrt{{{}}}}}{{{}}}", b.neg().latex(), im.latex(), two_a.latex()),
         };

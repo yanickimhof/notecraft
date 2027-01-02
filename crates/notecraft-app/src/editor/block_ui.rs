@@ -217,15 +217,15 @@ impl EditorState {
     }
 
     pub(super) fn apply_focus_request(&mut self, ctx: &egui::Context, b: &Block, id: Id) {
-        if let Some((fb, caret)) = self.focus {
-            if fb == b.id {
-                ctx.memory_mut(|m| m.request_focus(id));
-                set_cursor(ctx, id, caret, char_len(&b.text));
-                self.clear_focus();
-                self.focused_block = Some(b.id);
-                self.selected = None;
-                self.sel_anchor = None;
-            }
+        if let Some((fb, caret)) = self.focus
+            && fb == b.id
+        {
+            ctx.memory_mut(|m| m.request_focus(id));
+            set_cursor(ctx, id, caret, char_len(&b.text));
+            self.clear_focus();
+            self.focused_block = Some(b.id);
+            self.selected = None;
+            self.sel_anchor = None;
         }
     }
 
@@ -252,36 +252,38 @@ impl EditorState {
         let ctx = ui.ctx().clone();
         let was_focused = ctx.memory(|m| m.has_focus(id));
         // a paragraph that is only a page mention renders as a page link block
-        if !was_focused && blocks[i].kind == BlockKind::Paragraph && self.focus.map(|f| f.0) != Some(bid) {
-            if let Some(title) = sole_mention(&blocks[i].text) {
-                let target = env.titles.get(&title.to_lowercase()).cloned();
-                let (icon, color) = match &target {
-                    Some((DocId::Database(_), icon)) => {
-                        (if icon.is_empty() { "🗂".to_string() } else { icon.clone() }, pal.text)
-                    }
-                    Some((_, icon)) => (if icon.is_empty() { "📄".to_string() } else { icon.clone() }, pal.text),
-                    None => ("📄".to_string(), pal.text_faint),
-                };
-                let resp = ui.add(
-                    egui::Button::new(crate::widgets::icon_title(&icon, title, theme::BODY_SIZE, color))
-                        .min_size(Vec2::new(0.0, theme::BODY_SIZE * 1.5)),
-                );
-                let resp = resp.on_hover_text(if target.is_some() {
-                    tr(env.lang, "click_open")
-                } else {
-                    tr(env.lang, "missing_page")
-                });
-                if resp.clicked() {
-                    match target {
-                        Some((doc, _)) => out.actions.push(Action::Navigate(doc)),
-                        None => out.actions.push(Action::CreateMentioned(title.to_string())),
-                    }
+        if !was_focused
+            && blocks[i].kind == BlockKind::Paragraph
+            && self.focus.map(|f| f.0) != Some(bid)
+            && let Some(title) = sole_mention(&blocks[i].text)
+        {
+            let target = env.titles.get(&title.to_lowercase()).cloned();
+            let (icon, color) = match &target {
+                Some((DocId::Database(_), icon)) => {
+                    (if icon.is_empty() { "🗂".to_string() } else { icon.clone() }, pal.text)
                 }
-                if resp.secondary_clicked() {
-                    self.request_focus(bid, Caret::End);
+                Some((_, icon)) => (if icon.is_empty() { "📄".to_string() } else { icon.clone() }, pal.text),
+                None => ("📄".to_string(), pal.text_faint),
+            };
+            let resp = ui.add(
+                egui::Button::new(crate::widgets::icon_title(&icon, title, theme::BODY_SIZE, color))
+                    .min_size(Vec2::new(0.0, theme::BODY_SIZE * 1.5)),
+            );
+            let resp = resp.on_hover_text(if target.is_some() {
+                tr(env.lang, "click_open")
+            } else {
+                tr(env.lang, "missing_page")
+            });
+            if resp.clicked() {
+                match target {
+                    Some((doc, _)) => out.actions.push(Action::Navigate(doc)),
+                    None => out.actions.push(Action::CreateMentioned(title.to_string())),
                 }
-                return resp;
             }
+            if resp.secondary_clicked() {
+                self.request_focus(bid, Caret::End);
+            }
+            return resp;
         }
         self.apply_focus_request(&ctx, &blocks[i], id);
         let focused_now = ctx.memory(|m| m.has_focus(id)) || was_focused;
@@ -300,10 +302,10 @@ impl EditorState {
             .lock_focus(true)
             .return_key(Some(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)))
             .layouter(&mut layouter);
-        if before.is_empty() {
-            if let Some(ph) = placeholder(&blocks[i].kind, focused_now, env.lang) {
-                te = te.hint_text(RichText::new(ph).size(base.size).color(pal.text_faint));
-            }
+        if before.is_empty()
+            && let Some(ph) = placeholder(&blocks[i].kind, focused_now, env.lang)
+        {
+            te = te.hint_text(RichText::new(ph).size(base.size).color(pal.text_faint));
         }
         let o = te.show(ui);
         paint_underlines(ui.painter(), &o, &blocks[i].text, pal, base.color);
@@ -344,42 +346,42 @@ impl EditorState {
             }
         }
         // ⌘ click on a link opens it
-        if resp.clicked() && ctx.input(|i| i.modifiers.command) {
-            if let Some(r) = o.cursor_range {
-                if let Some((_, d0, d1)) = link_target_at(&blocks[i].text, r.primary.index.0) {
-                    out.actions.push(open_link(&blocks[i].text[d0..d1]));
-                }
-            }
+        if resp.clicked()
+            && ctx.input(|i| i.modifiers.command)
+            && let Some(r) = o.cursor_range
+            && let Some((_, d0, d1)) = link_target_at(&blocks[i].text, r.primary.index.0)
+        {
+            out.actions.push(open_link(&blocks[i].text[d0..d1]));
         }
         if resp.drag_started() {
             self.drag_origin = Some(bid);
         }
-        if let Some((gb, x, bottom, fr)) = self.goal {
-            if gb == bid {
-                if resp.has_focus() {
-                    let y = if bottom { o.galley.rect.height() - 2.0 } else { 2.0 };
-                    let c = o.galley.cursor_from_pos(egui::vec2(x, y));
-                    set_cursor(&ctx, id, Caret::At(c.index.0), char_len(&blocks[i].text));
-                    ctx.request_repaint();
-                    self.goal = None;
-                } else if self.frame > fr + 3 {
-                    self.goal = None;
-                }
+        if let Some((gb, x, bottom, fr)) = self.goal
+            && gb == bid
+        {
+            if resp.has_focus() {
+                let y = if bottom { o.galley.rect.height() - 2.0 } else { 2.0 };
+                let c = o.galley.cursor_from_pos(egui::vec2(x, y));
+                set_cursor(&ctx, id, Caret::At(c.index.0), char_len(&blocks[i].text));
+                ctx.request_repaint();
+                self.goal = None;
+            } else if self.frame > fr + 3 {
+                self.goal = None;
             }
         }
         // clicking a link or mention: a page link opens, a web link opens with Cmd (a card shows it otherwise)
-        if resp.clicked() {
-            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                let c = o.galley.cursor_from_pos(pos - o.galley_pos);
-                if let Some(style) = inline::link_at(&blocks[i].text, c.index.0) {
-                    if let Some(m) = style.mention {
-                        match env.titles.get(&m.to_lowercase()) {
-                            Some((doc, _)) => out.actions.push(Action::Navigate(doc.clone())),
-                            None => out.actions.push(Action::CreateMentioned(m)),
-                        }
-                    } else if let (Some(url), true) = (style.link, ui.input(|i| i.modifiers.command)) {
-                        out.actions.push(open_link(&url));
+        if resp.clicked()
+            && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+        {
+            let c = o.galley.cursor_from_pos(pos - o.galley_pos);
+            if let Some(style) = inline::link_at(&blocks[i].text, c.index.0) {
+                if let Some(m) = style.mention {
+                    match env.titles.get(&m.to_lowercase()) {
+                        Some((doc, _)) => out.actions.push(Action::Navigate(doc.clone())),
+                        None => out.actions.push(Action::CreateMentioned(m)),
                     }
+                } else if let (Some(url), true) = (style.link, ui.input(|i| i.modifiers.command)) {
+                    out.actions.push(open_link(&url));
                 }
             }
         }
@@ -395,10 +397,11 @@ impl EditorState {
                 let line = blocks[i].text.chars().take(caret).enumerate().filter(|(_, c)| *c == '\n').last();
                 let line = line.map(|(n, _)| n + 1).unwrap_or(0);
                 let rest = |t: &str| t.chars().skip(line).collect::<String>();
-                if let Some((kind, strip)) = blocks::markdown_shortcut(&rest(&blocks[i].text)) {
-                    if caret == line + strip && blocks::markdown_shortcut(&rest(&before)).is_none() {
-                        self.pending_shortcut = Some((bid, kind, line, strip));
-                    }
+                if let Some((kind, strip)) = blocks::markdown_shortcut(&rest(&blocks[i].text))
+                    && caret == line + strip
+                    && blocks::markdown_shortcut(&rest(&before)).is_none()
+                {
+                    self.pending_shortcut = Some((bid, kind, line, strip));
                 }
             }
             match slash_query(&blocks[i].text, caret) {

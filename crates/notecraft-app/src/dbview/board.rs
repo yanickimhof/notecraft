@@ -10,20 +10,12 @@ const CARD_WIDTH: f32 = 236.0;
 
 /// The ground of a column of cards.
 pub(super) fn column_fill(pal: &Palette) -> Color32 {
-    if pal.dark {
-        Color32::from_rgb(0x20, 0x20, 0x20)
-    } else {
-        Color32::from_rgb(0xF6, 0xF5, 0xF4)
-    }
+    if pal.dark { Color32::from_rgb(0x20, 0x20, 0x20) } else { Color32::from_rgb(0xF6, 0xF5, 0xF4) }
 }
 
 /// A card sits above its column: lighter than it in both themes.
 pub(super) fn card_fill(pal: &Palette) -> Color32 {
-    if pal.dark {
-        Color32::from_rgb(0x2A, 0x2A, 0x2A)
-    } else {
-        pal.popup_bg
-    }
+    if pal.dark { Color32::from_rgb(0x2A, 0x2A, 0x2A) } else { pal.popup_bg }
 }
 
 /// A card let go over a column.
@@ -257,18 +249,18 @@ impl DbUi {
                                 // a card scrolled out of sight only keeps its place: large boards stay fluid
                                 let size_id = id.with("size");
                                 let size: Option<Vec2> = ui.data(|d| d.get_temp(size_id));
-                                if let Some(size) = size.filter(|_| !dragging) {
-                                    if !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size)) {
-                                        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                                        places.push((rid.clone(), rect));
-                                        let chosen = self.cursor.as_ref().is_some_and(|(d, r)| d == db && r == rid);
-                                        if chosen && self.cursor_reveal {
-                                            self.cursor_reveal = false;
-                                            ui.scroll_to_rect(rect, None);
-                                        }
-                                        ui.add_space(4.0);
-                                        continue;
+                                if let Some(size) = size.filter(|_| !dragging)
+                                    && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size))
+                                {
+                                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                                    places.push((rid.clone(), rect));
+                                    let chosen = self.cursor.as_ref().is_some_and(|(d, r)| d == db && r == rid);
+                                    if chosen && self.cursor_reveal {
+                                        self.cursor_reveal = false;
+                                        ui.scroll_to_rect(rect, None);
                                     }
+                                    ui.add_space(4.0);
+                                    continue;
                                 }
                                 let body = |ui: &mut Ui| {
                                     let r = egui::Frame::NONE
@@ -491,12 +483,12 @@ impl DbUi {
                             }
                             if self.composer.as_ref() == Some(&column) {
                                 let mut wanted = self.composer_field(ui, pal, lang).map(|title| (title, None));
-                                if self.composer.is_some() {
-                                    if let Some(picked) = self.composer_extras(ui, ws, db, pal, lang) {
-                                        let title = std::mem::take(&mut self.composer_text).trim().to_string();
-                                        wanted = Some((title, Some(picked)));
-                                        self.composer = None;
-                                    }
+                                if self.composer.is_some()
+                                    && let Some(picked) = self.composer_extras(ui, ws, db, pal, lang)
+                                {
+                                    let title = std::mem::take(&mut self.composer_text).trim().to_string();
+                                    wanted = Some((title, Some(picked)));
+                                    self.composer = None;
                                 }
                                 if let Some((title, template)) = wanted {
                                     let group = Some((gprop.id.clone(), g.key.clone()));
@@ -588,11 +580,11 @@ impl DbUi {
         for rid in to_archive {
             super::card::set_archived(ws, db, &rid, true, actions);
         }
-        if let Some((moved, before)) = moved_column {
-            if before.as_deref() != Some(moved.as_str()) {
-                let columns = database::move_card(&keys, &keys, &moved, before.as_deref());
-                edit_view(ws, db, &view.id, actions, |v| v.columns = columns);
-            }
+        if let Some((moved, before)) = moved_column
+            && before.as_deref() != Some(moved.as_str())
+        {
+            let columns = database::move_card(&keys, &keys, &moved, before.as_deref());
+            edit_view(ws, db, &view.id, actions, |v| v.columns = columns);
         }
         let Some(Drop { row: rid, key, column, before }) = dropped_card else { return };
         if view.sorts.is_empty() && before.as_deref() != Some(rid.as_str()) {

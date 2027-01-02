@@ -2,10 +2,10 @@
 //! app's own blocks so each line is also an example. English or French.
 #![allow(clippy::unwrap_used)] // the tour is built from ids it has just created
 
-use crate::blocks::{from_markdown, Block, BlockKind};
+use crate::Result;
+use crate::blocks::{Block, BlockKind, from_markdown};
 use crate::database::{PropKind, PropValue, View, ViewKind};
 use crate::workspace::Workspace;
-use crate::Result;
 
 const LOGO: &[u8] = include_bytes!("../../../assets/icon-1024.png");
 
@@ -514,14 +514,15 @@ mod tests {
             assert!(has(|k| matches!(k, BlockKind::Toggle { .. })));
             assert!(has(|k| matches!(k, BlockKind::Callout { .. })));
             assert!(has(|k| matches!(k, BlockKind::Code { lang } if lang == "mermaid")));
-            assert!(blocks
-                .iter()
-                .any(|b| matches!(&b.kind, BlockKind::Image { path } if ws.root.join(path).is_file())));
-            assert!(!ws
-                .backlinks(
+            assert!(
+                blocks.iter().any(|b| matches!(&b.kind, BlockKind::Image { path } if ws.root.join(path).is_file()))
+            );
+            assert!(
+                !ws.backlinks(
                     &ws.resolve_title(if fr { "Une page dans la page" } else { "A page inside a page" }).unwrap()
                 )
-                .is_empty());
+                .is_empty()
+            );
         }
     }
 }

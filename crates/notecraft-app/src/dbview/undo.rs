@@ -79,10 +79,10 @@ impl DbUi {
         }
         ctx.request_repaint_after(kept.saturating_sub(age));
         // a repeating card is dated for the next time as soon as it is completed, and says so
-        if matches!(&undo.what, Kept::Card(before) if !before.meta.repeat.is_empty()) {
-            if let Err(e) = crate::tasks::renew(ws, &undo.db) {
-                actions.push(DbAction::Error(e.to_string()));
-            }
+        if matches!(&undo.what, Kept::Card(before) if !before.meta.repeat.is_empty())
+            && let Err(e) = crate::tasks::renew(ws, &undo.db)
+        {
+            actions.push(DbAction::Error(e.to_string()));
         }
         let mut said = tr(lang, undo.said).to_string();
         if let Some(day) = next_time(ws, undo) {
@@ -107,10 +107,8 @@ impl DbUi {
                     });
                 });
             });
-        if back {
-            if let Some(undo) = self.undo.take() {
-                take_back(ws, undo, actions);
-            }
+        if back && let Some(undo) = self.undo.take() {
+            take_back(ws, undo, actions);
         }
     }
 }
@@ -137,10 +135,10 @@ fn take_back(ws: &mut Workspace, undo: Undo, actions: &mut Vec<DbAction>) {
     };
     let rid = before.meta.id.clone();
     let doc = DocId::Row(db.clone(), rid.clone());
-    if ws.dbs.get(&db).and_then(|d| d.rows.get(&rid)).is_some_and(|r| r.meta.trashed.is_some()) {
-        if let Err(e) = ws.restore(&doc) {
-            actions.push(DbAction::Error(e.to_string()));
-        }
+    if ws.dbs.get(&db).and_then(|d| d.rows.get(&rid)).is_some_and(|r| r.meta.trashed.is_some())
+        && let Err(e) = ws.restore(&doc)
+    {
+        actions.push(DbAction::Error(e.to_string()));
     }
     let Some(row) = ws.dbs.get_mut(&db).and_then(|d| d.rows.get_mut(&rid)) else { return };
     row.meta.properties = before.meta.properties;
@@ -174,12 +172,12 @@ fn restore_board(ws: &mut Workspace, db: &str, before: database::Database, actio
     d.schema = before.schema;
     let mut cards = Vec::new();
     for (id, was) in before.rows {
-        if let Some(row) = d.rows.get_mut(&id) {
-            if row.meta.properties != was.meta.properties {
-                row.meta.properties = was.meta.properties;
-                row.touch();
-                cards.push(id);
-            }
+        if let Some(row) = d.rows.get_mut(&id)
+            && row.meta.properties != was.meta.properties
+        {
+            row.meta.properties = was.meta.properties;
+            row.touch();
+            cards.push(id);
         }
     }
     let mut templates = Vec::new();

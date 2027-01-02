@@ -1,0 +1,4 @@
+# one compiler for every machine that builds NoteCraft
+[toolchain]
+channel = "1.101"
+components = ["rustfmt", "clippy"]

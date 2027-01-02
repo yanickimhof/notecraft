@@ -78,17 +78,17 @@ pub fn suggest(lines: &[String], known: &[String]) -> Vec<(String, String)> {
             vote(who, n, w);
         }
         let (next, previous) = called(text);
-        if let (Some(n), Some((other, _))) = (next, turns.get(i + 1)) {
-            if other != who {
-                let w = weight(&n);
-                vote(other, n, w);
-            }
+        if let (Some(n), Some((other, _))) = (next, turns.get(i + 1))
+            && other != who
+        {
+            let w = weight(&n);
+            vote(other, n, w);
         }
-        if let (Some(n), Some(j)) = (previous, i.checked_sub(1)) {
-            if turns[j].0 != *who {
-                let w = weight(&n);
-                vote(turns[j].0, n, w);
-            }
+        if let (Some(n), Some(j)) = (previous, i.checked_sub(1))
+            && turns[j].0 != *who
+        {
+            let w = weight(&n);
+            vote(turns[j].0, n, w);
         }
     }
     // names already used by a speaker that is not numbered (someone renamed) are taken

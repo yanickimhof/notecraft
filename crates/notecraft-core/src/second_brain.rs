@@ -1,9 +1,9 @@
 //! The "second brain" starter: a small tree of pages (how it works, inbox, projects,
 //! areas, references, context for an assistant, weekly review) created on demand.
 
+use crate::Result;
 use crate::import_export::replace_page_body;
 use crate::workspace::Workspace;
-use crate::Result;
 use std::path::Path;
 
 const PAGES: [&str; 7] = [

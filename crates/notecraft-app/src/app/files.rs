@@ -96,10 +96,10 @@ impl NcApp {
         self.importing = None;
         match done {
             Ok((source, rep)) => {
-                if let Some(ws) = self.ws.as_mut() {
-                    if let Err(e) = ws.sync_from_disk() {
-                        self.notify_error("import", &e);
-                    }
+                if let Some(ws) = self.ws.as_mut()
+                    && let Err(e) = ws.sync_from_disk()
+                {
+                    self.notify_error("import", &e);
                 }
                 let msg = format!(
                     "{} {}",

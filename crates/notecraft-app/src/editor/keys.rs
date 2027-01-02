@@ -52,40 +52,40 @@ impl EditorState {
         let id = text_id(bid);
         let consume = |m: Modifiers, k: Key| ctx.input_mut(|inp| inp.consume_key(m, k));
         // slash menu navigation
-        if let Some(slash) = self.slash.clone() {
-            if slash.block == bid {
-                let items = filter_items(&slash.query, &slash.mode);
-                if consume(Modifiers::NONE, Key::Escape) {
-                    // close the menu, keep the typed text and the caret
-                    if slash.mode == SlashMode::Insert {
-                        self.dismissed_slash = Some((bid, slash.start));
-                    }
+        if let Some(slash) = self.slash.clone()
+            && slash.block == bid
+        {
+            let items = filter_items(&slash.query, &slash.mode);
+            if consume(Modifiers::NONE, Key::Escape) {
+                // close the menu, keep the typed text and the caret
+                if slash.mode == SlashMode::Insert {
+                    self.dismissed_slash = Some((bid, slash.start));
+                }
+                self.slash = None;
+                let caret = cursor_range(ctx, id).map(|c| c.1).unwrap_or(char_len(&blocks[i].text));
+                self.request_focus(bid, Caret::At(caret));
+                return true;
+            }
+            let n = items.len().max(1);
+            if consume(Modifiers::NONE, Key::ArrowDown) {
+                if let Some(s) = &mut self.slash {
+                    s.selected = (s.selected.min(n - 1) + 1) % n;
+                }
+                return true;
+            }
+            if consume(Modifiers::NONE, Key::ArrowUp) {
+                if let Some(s) = &mut self.slash {
+                    s.selected = (s.selected.min(n - 1) + n - 1) % n;
+                }
+                return true;
+            }
+            if consume(Modifiers::NONE, Key::Enter) || consume(Modifiers::NONE, Key::Tab) {
+                if let Some(item) = items.get(slash.selected.min(items.len().saturating_sub(1))) {
+                    self.apply_slash(blocks, i, item.key, &slash, env, out);
+                } else {
                     self.slash = None;
-                    let caret = cursor_range(ctx, id).map(|c| c.1).unwrap_or(char_len(&blocks[i].text));
-                    self.request_focus(bid, Caret::At(caret));
-                    return true;
                 }
-                let n = items.len().max(1);
-                if consume(Modifiers::NONE, Key::ArrowDown) {
-                    if let Some(s) = &mut self.slash {
-                        s.selected = (s.selected.min(n - 1) + 1) % n;
-                    }
-                    return true;
-                }
-                if consume(Modifiers::NONE, Key::ArrowUp) {
-                    if let Some(s) = &mut self.slash {
-                        s.selected = (s.selected.min(n - 1) + n - 1) % n;
-                    }
-                    return true;
-                }
-                if consume(Modifiers::NONE, Key::Enter) || consume(Modifiers::NONE, Key::Tab) {
-                    if let Some(item) = items.get(slash.selected.min(items.len().saturating_sub(1))) {
-                        self.apply_slash(blocks, i, item.key, &slash, env, out);
-                    } else {
-                        self.slash = None;
-                    }
-                    return true;
-                }
+                return true;
             }
         }
         false

@@ -2,7 +2,7 @@
 //! Markdown file per row. Also the query engine (filter, sort, group).
 
 use crate::blocks::{self, Block, BlockKind};
-use crate::{frontmatter, Result};
+use crate::{Result, frontmatter};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -465,10 +465,10 @@ impl Schema {
         }
         let mut v: Vec<&Property> = view.visible.iter().filter_map(|id| self.prop(id)).collect();
         // the title is always shown
-        if let Some(t) = self.title_prop() {
-            if !v.iter().any(|p| p.id == t.id) {
-                v.insert(0, t);
-            }
+        if let Some(t) = self.title_prop()
+            && !v.iter().any(|p| p.id == t.id)
+        {
+            v.insert(0, t);
         }
         v
     }
@@ -613,7 +613,7 @@ impl PropValue {
     pub fn from_json(kind: PropKind, v: Option<&Value>) -> PropValue {
         let v = match v {
             None | Some(Value::Null) => {
-                return if kind == PropKind::Checkbox { PropValue::Checkbox(false) } else { PropValue::Empty }
+                return if kind == PropKind::Checkbox { PropValue::Checkbox(false) } else { PropValue::Empty };
             }
             Some(v) => v,
         };
@@ -993,10 +993,10 @@ pub fn group_prop<'a>(schema: &'a Schema, view: &View) -> Option<&'a Property> {
     ) {
         return None;
     }
-    if let Some(id) = &view.group_by {
-        if let Some(p) = schema.prop(id) {
-            return Some(p);
-        }
+    if let Some(id) = &view.group_by
+        && let Some(p) = schema.prop(id)
+    {
+        return Some(p);
     }
     if view.kind == ViewKind::Board {
         return schema
@@ -1074,11 +1074,7 @@ pub struct NumberStat {
 
 impl NumberStat {
     pub fn average(&self) -> f64 {
-        if self.filled == 0 {
-            0.0
-        } else {
-            self.sum / self.filled as f64
-        }
+        if self.filled == 0 { 0.0 } else { self.sum / self.filled as f64 }
     }
 }
 

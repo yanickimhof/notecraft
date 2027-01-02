@@ -4,10 +4,10 @@
 #![allow(clippy::unwrap_used)]
 
 use notecraft_core::{
-    blocks, formula, frontmatter, import_csv, import_zip, page::Page, publish_html, render, Workspace,
+    Workspace, blocks, formula, frontmatter, import_csv, import_zip, page::Page, publish_html, render,
 };
 use std::fs;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 struct Rng(u64);

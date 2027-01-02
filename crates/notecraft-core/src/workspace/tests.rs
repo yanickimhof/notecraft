@@ -411,7 +411,7 @@ fn nested_filter_groups_combine_with_and_or_and_old_files_still_load() {
 
 #[test]
 fn dashboard_totals_follow_the_view_filters() {
-    use crate::database::{dashboard_data, Filter, FilterOp, View};
+    use crate::database::{Filter, FilterOp, View, dashboard_data};
     let (_dir, mut w) = ws();
     let db = w.create_database(None, "Sales").unwrap();
     let amount = w.add_property(&db, "Amount", PropKind::Number).unwrap();

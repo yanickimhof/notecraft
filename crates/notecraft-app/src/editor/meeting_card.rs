@@ -243,10 +243,11 @@ pub(super) fn meeting_card(
     ctx.data_mut(|d| d.insert_temp(Id::unique("meeting-card-rect"), (bid, r.response.rect, pass)));
     let dropped: Option<(u64, std::path::PathBuf)> =
         ctx.data_mut(|d| d.remove_temp(Id::unique("meeting-capture-drop")));
-    if let Some((b, path)) = dropped {
-        if b == bid && act.is_none() {
-            act = Some(crate::meeting::MeetingAction::ReadCaptureFile(bid, path));
-        }
+    if let Some((b, path)) = dropped
+        && b == bid
+        && act.is_none()
+    {
+        act = Some(crate::meeting::MeetingAction::ReadCaptureFile(bid, path));
     }
     if let Some(a) = act {
         out.actions.push(Action::Meeting(a));

@@ -3,8 +3,8 @@
 use crate::app::{NcApp, Target};
 use crate::i18n::tr;
 use eframe::egui::{self, Align2, FontId, RichText, Sense, Stroke, Vec2};
-use notecraft_core::graph::{self, LinkGraph};
 use notecraft_core::DocId;
+use notecraft_core::graph::{self, LinkGraph};
 
 /// A graph being shown: what links to what, where each node sits, and how the view is moved.
 pub struct GraphState {
@@ -134,10 +134,10 @@ pub(crate) fn graph_ui(
     if hovered.is_some() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if resp.clicked() {
-        if let Some(h) = hovered {
-            go = Some(st.graph.nodes[h].clone());
-        }
+    if resp.clicked()
+        && let Some(h) = hovered
+    {
+        go = Some(st.graph.nodes[h].clone());
     }
     (go, rect)
 }
@@ -148,8 +148,8 @@ mod tests {
     use crate::i18n::Lang;
     use crate::theme::Palette;
     use egui_kittest::Harness;
-    use notecraft_core::blocks::Block;
     use notecraft_core::Workspace;
+    use notecraft_core::blocks::Block;
 
     type St = (GraphState, Option<DocId>, egui::Rect);
 

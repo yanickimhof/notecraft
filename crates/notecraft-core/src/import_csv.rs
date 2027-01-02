@@ -197,44 +197,47 @@ pub fn parse_date(raw: &str) -> Option<String> {
     let numeric: Vec<&str> = s.splitn(2, ['T', ' ']).collect();
     for sep in ['-', '/'] {
         let parts: Vec<&str> = numeric[0].split(sep).collect();
-        if parts.len() == 3 && parts[0].len() == 4 {
-            if let (Ok(y), Ok(m), Ok(d)) = (parts[0].parse(), parts[1].parse(), parts[2].parse()) {
-                return with_time((y, m, d), numeric.get(1).copied().unwrap_or(""));
-            }
+        if parts.len() == 3
+            && parts[0].len() == 4
+            && let (Ok(y), Ok(m), Ok(d)) = (parts[0].parse(), parts[1].parse(), parts[2].parse())
+        {
+            return with_time((y, m, d), numeric.get(1).copied().unwrap_or(""));
         }
     }
     // 23.11.2026 (day first)
     let parts: Vec<&str> = numeric[0].split('.').collect();
-    if parts.len() == 3 && parts[2].len() == 4 {
-        if let (Ok(d), Ok(m), Ok(y)) = (parts[0].parse(), parts[1].parse(), parts[2].parse()) {
-            return with_time((y, m, d), numeric.get(1).copied().unwrap_or(""));
-        }
+    if parts.len() == 3
+        && parts[2].len() == 4
+        && let (Ok(d), Ok(m), Ok(y)) = (parts[0].parse(), parts[1].parse(), parts[2].parse())
+    {
+        return with_time((y, m, d), numeric.get(1).copied().unwrap_or(""));
     }
     // 23/11/2026 only when the day cannot be a month
     let parts: Vec<&str> = numeric[0].split('/').collect();
-    if parts.len() == 3 && parts[2].len() == 4 {
-        if let (Ok(a), Ok(b), Ok(y)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>(), parts[2].parse::<i32>()) {
-            if a > 12 && b <= 12 {
-                return with_time((y, b, a), numeric.get(1).copied().unwrap_or(""));
-            }
-            if b > 12 && a <= 12 {
-                return with_time((y, a, b), numeric.get(1).copied().unwrap_or(""));
-            }
+    if parts.len() == 3
+        && parts[2].len() == 4
+        && let (Ok(a), Ok(b), Ok(y)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>(), parts[2].parse::<i32>())
+    {
+        if a > 12 && b <= 12 {
+            return with_time((y, b, a), numeric.get(1).copied().unwrap_or(""));
+        }
+        if b > 12 && a <= 12 {
+            return with_time((y, a, b), numeric.get(1).copied().unwrap_or(""));
         }
     }
     // November 23, 2026 [9:00 AM]   |   Nov 23 2026   |   23 novembre 2026 [14:30]   |   23 Nov 2026
     let words: Vec<&str> = s.split([' ', ',']).filter(|w| !w.is_empty()).collect();
     if words.len() >= 3 {
         let rest = |from: usize| words[from..].join(" ");
-        if let Some(m) = month_number(words[0]) {
-            if let (Some(d), Ok(y)) = (day_number(words[1]), words[2].parse::<i32>()) {
-                return with_time((y, m, d), &rest(3));
-            }
+        if let Some(m) = month_number(words[0])
+            && let (Some(d), Ok(y)) = (day_number(words[1]), words[2].parse::<i32>())
+        {
+            return with_time((y, m, d), &rest(3));
         }
-        if let Some(m) = month_number(words[1]) {
-            if let (Some(d), Ok(y)) = (day_number(words[0]), words[2].parse::<i32>()) {
-                return with_time((y, m, d), &rest(3));
-            }
+        if let Some(m) = month_number(words[1])
+            && let (Some(d), Ok(y)) = (day_number(words[0]), words[2].parse::<i32>())
+        {
+            return with_time((y, m, d), &rest(3));
         }
     }
     None

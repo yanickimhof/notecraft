@@ -165,10 +165,10 @@ impl OpenCopies {
         let sealed = file_digest(&ws.root.join(rel)).unwrap_or_default();
         // asked again while the first copy is there: the same one, never a second to diverge
         let open = self.files.iter().find(|f| f.root == ws.root && f.rel == rel && f.path.exists());
-        if let Some(f) = open {
-            if f.sealed == sealed || !untouched(&f.path, f.hash) {
-                return Ok(f.path.clone());
-            }
+        if let Some(f) = open
+            && (f.sealed == sealed || !untouched(&f.path, f.hash))
+        {
+            return Ok(f.path.clone());
         }
         let (name, bytes) = ws.read_sealed_asset(rel)?;
         let dir = match &self.dir {
@@ -260,11 +260,11 @@ impl OpenCopies {
             unsaved.push(f.path.clone());
             true
         });
-        if self.files.is_empty() {
-            if let Some(dir) = self.dir.take() {
-                // only when empty: nothing is ever swept away with it
-                let _ = std::fs::remove_dir(dir);
-            }
+        if self.files.is_empty()
+            && let Some(dir) = self.dir.take()
+        {
+            // only when empty: nothing is ever swept away with it
+            let _ = std::fs::remove_dir(dir);
         }
         unsaved
     }

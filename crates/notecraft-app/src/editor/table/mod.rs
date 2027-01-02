@@ -88,18 +88,18 @@ impl EditorState {
             (add_row, selected_now) = self.cell_keys(&ctx, &g, at);
         }
         // formatting shortcuts act on the text selected in a cell, or on every selected cell
-        if focused.is_some() || g.selected.is_some() {
-            if let Some(kind) = crate::rich::style_shortcut(&ctx) {
-                structural = true;
-                let f = crate::rich::Format::Style(kind);
-                self.apply_cell_format(&ctx, &mut cells, bid, focused, &g.selected_cells(), f);
-            }
+        if (focused.is_some() || g.selected.is_some())
+            && let Some(kind) = crate::rich::style_shortcut(&ctx)
+        {
+            structural = true;
+            let f = crate::rich::Format::Style(kind);
+            self.apply_cell_format(&ctx, &mut cells, bid, focused, &g.selected_cells(), f);
         }
         // ⌘K on a selection asks for a link address
-        if let Some((r, c)) = focused {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
-                self.edit_cell_link(&ctx, &cells, bid, r, c);
-            }
+        if let Some((r, c)) = focused
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K))
+        {
+            self.edit_cell_link(&ctx, &cells, bid, r, c);
         }
         structural |= self.selection_keys(&ctx, &g, focused, &mut cells);
         self.track_cell(&ctx, bid, focused, selected_now);

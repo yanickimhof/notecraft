@@ -4,14 +4,14 @@
 //! itself is written by `krilla`.
 
 use crate::blocks::Block;
-use crate::render::{column_weights, css_color, css_colors, image_size, items, Cell, Item, Kind, Marker, Run};
+use crate::render::{Cell, Item, Kind, Marker, Run, column_weights, css_color, css_colors, image_size, items};
 use krilla::color::rgb;
 use krilla::geom::{PathBuilder, Point, Rect, Size};
 use krilla::metadata::Metadata;
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, Stroke};
 use krilla::text::{Font as KFont, TextDirection};
-use krilla::{action, annotation, Data, Document};
+use krilla::{Data, Document, action, annotation};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
@@ -270,10 +270,10 @@ impl Layout {
                 self.cur.push(Cmd::Rect { x: x - 11.0, y: top, w: 2.5, h: lead, color: bar });
             }
             let base = top + lead * 0.5 + size * 0.34;
-            if k == 0 {
-                if let Some(m) = &deco.marker {
-                    self.marker(m, x, base, size, top, lead);
-                }
+            if k == 0
+                && let Some(m) = &deco.marker
+            {
+                self.marker(m, x, base, size, top, lead);
             }
             self.line(line, x, top, size, lead);
             self.y += lead;
@@ -744,15 +744,15 @@ pub fn to_pdf(title: &str, blocks: &[Block], read_asset: &dyn Fn(&str) -> Option
         FONT_DATA.iter().filter_map(|(f, d)| KFont::new(Arc::new(d.to_vec()).into(), 0).map(|k| (*f, k))).collect();
     let used = |f: F| l.pages.iter().flatten().any(|c| matches!(c, Cmd::Text { f: used, .. } if *used == f));
     let footer = segments(&title.chars().take(60).collect::<String>(), F::Regular, false);
-    if used(F::Wide) || footer.iter().any(|(f, _)| *f == F::Wide) {
-        if let Some(k) = WIDE_DATA.as_ref().and_then(|d| KFont::new(Arc::new(d.clone()).into(), 0)) {
-            fonts.insert(F::Wide, k);
-        }
+    if (used(F::Wide) || footer.iter().any(|(f, _)| *f == F::Wide))
+        && let Some(k) = WIDE_DATA.as_ref().and_then(|d| KFont::new(Arc::new(d.clone()).into(), 0))
+    {
+        fonts.insert(F::Wide, k);
     }
-    if used(F::Emoji) {
-        if let Some(k) = std::fs::read(EMOJI_FONT).ok().and_then(|d| KFont::new(Arc::new(d).into(), 0)) {
-            fonts.insert(F::Emoji, k);
-        }
+    if used(F::Emoji)
+        && let Some(k) = std::fs::read(EMOJI_FONT).ok().and_then(|d| KFont::new(Arc::new(d).into(), 0))
+    {
+        fonts.insert(F::Emoji, k);
     }
     let mut doc = Document::new();
     let total = l.pages.len();

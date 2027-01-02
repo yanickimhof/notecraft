@@ -4,7 +4,7 @@
 use crate::app::{NcApp, Target};
 use crate::i18n::tr;
 use eframe::egui::{
-    self, text::LayoutJob, Color32, CornerRadius, FontId, Id, Key, Modifiers, RichText, Sense, TextFormat, Vec2,
+    self, Color32, CornerRadius, FontId, Id, Key, Modifiers, RichText, Sense, TextFormat, Vec2, text::LayoutJob,
 };
 use notecraft_core::DocId;
 
@@ -238,10 +238,8 @@ impl NcApp {
         if area.response.clicked_elsewhere() {
             clicked_outside = true;
         }
-        if enter {
-            if let Some(r) = results.get(finder.selected) {
-                chosen = Some((r.doc.clone(), r.title.clone()));
-            }
+        if enter && let Some(r) = results.get(finder.selected) {
+            chosen = Some((r.doc.clone(), r.title.clone()));
         }
         if let Some((doc, title)) = chosen {
             match finder.mode.clone() {
@@ -250,10 +248,10 @@ impl NcApp {
                 FinderMode::Link { target, block, at } => {
                     if let Some(ws) = self.ws.as_mut() {
                         let key = target.key();
-                        if let Some(blocks) = NcApp::blocks_mut(ws, &target) {
-                            if self.editor.insert_text(&key, blocks, block, at, &format!("[[{title}]]")) {
-                                self.mark_dirty();
-                            }
+                        if let Some(blocks) = NcApp::blocks_mut(ws, &target)
+                            && self.editor.insert_text(&key, blocks, block, at, &format!("[[{title}]]"))
+                        {
+                            self.mark_dirty();
                         }
                     }
                 }

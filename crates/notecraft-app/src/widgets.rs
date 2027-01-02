@@ -1,6 +1,6 @@
 //! Small reusable widgets: emoji picker, option chips, subtle buttons.
 
-use crate::theme::{Palette, EMOJI};
+use crate::theme::{EMOJI, Palette};
 use eframe::egui::{self, Color32, CornerRadius, Id, RichText, Sense, Stroke, Ui, Vec2};
 
 /// A flat button that only shows a background when hovered.
@@ -211,11 +211,7 @@ pub fn relative_time(rfc3339: &str, lang: crate::i18n::Lang) -> String {
     } else {
         return t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string();
     };
-    if fr {
-        format!("il y a {n} {unit_fr}")
-    } else {
-        format!("{n} {unit_en} ago")
-    }
+    if fr { format!("il y a {n} {unit_fr}") } else { format!("{n} {unit_en} ago") }
 }
 
 /// A rounded panel that groups related settings.
@@ -368,10 +364,10 @@ fn paint_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
                 .map(|i| c_in + Vec2::angled(phi + PI - PI + TAU * i as f32 / 48.0) * r_in)
                 .filter(|q| (*q - c).length() < r_out)
                 .collect();
-            if let (Some(last), Some(a), Some(b)) = (outer.last(), inner.first(), inner.last()) {
-                if (*b - *last).length() < (*a - *last).length() {
-                    inner.reverse();
-                }
+            if let (Some(last), Some(a), Some(b)) = (outer.last(), inner.first(), inner.last())
+                && (*b - *last).length() < (*a - *last).length()
+            {
+                inner.reverse();
             }
             let mut pts = outer;
             pts.extend(inner);

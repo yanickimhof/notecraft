@@ -146,11 +146,7 @@ pub fn save_key(p: Provider, key: &str) -> Result<(), String> {
         return Err("the key is empty".into());
     }
     store::set(p.account(), key).map_err(|e| {
-        if cfg!(any(target_os = "macos", windows)) {
-            e
-        } else {
-            format!("{e}; set {} instead", p.env_var())
-        }
+        if cfg!(any(target_os = "macos", windows)) { e } else { format!("{e}; set {} instead", p.env_var()) }
     })
 }
 

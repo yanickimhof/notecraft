@@ -26,11 +26,7 @@ pub struct ChatModel {
 impl ChatModel {
     /// The note in the language of the app (the English one when there is no French one).
     pub fn note(&self, french: bool) -> &str {
-        if french && !self.note_fr.is_empty() {
-            &self.note_fr
-        } else {
-            &self.note
-        }
+        if french && !self.note_fr.is_empty() { &self.note_fr } else { &self.note }
     }
 }
 

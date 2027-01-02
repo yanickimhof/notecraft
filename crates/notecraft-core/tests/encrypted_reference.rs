@@ -5,7 +5,7 @@
 //! passphrase are made up for the test. Never regenerate these files to make this test pass.
 #![allow(clippy::unwrap_used)]
 
-use notecraft_core::{blocks, vault, Workspace};
+use notecraft_core::{Workspace, blocks, vault};
 use std::path::{Path, PathBuf};
 
 const PASS: &str = "reference passphrase for tests";

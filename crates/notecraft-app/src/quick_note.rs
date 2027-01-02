@@ -4,8 +4,8 @@
 use crate::app::NcApp;
 use crate::i18n::tr;
 use eframe::egui::{self, Key, Modifiers, TextEdit};
-use notecraft_core::blocks::{Block, BlockKind};
 use notecraft_core::DocId;
+use notecraft_core::blocks::{Block, BlockKind};
 
 /// The Inbox lines for a note: the first line is stamped, further lines are nested under it.
 pub fn note_blocks(stamp: &str, text: &str) -> Vec<Block> {

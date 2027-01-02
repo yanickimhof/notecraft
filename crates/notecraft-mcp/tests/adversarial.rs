@@ -4,8 +4,8 @@
 #![allow(clippy::unwrap_used)]
 
 use notecraft_mcp::{Policy, Server};
-use serde_json::{json, Value};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use serde_json::{Value, json};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const SECRET: &str = "ZEBRA-SECRET-4711";
 

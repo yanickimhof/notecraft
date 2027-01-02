@@ -14,7 +14,7 @@ pub enum TrayAction {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::TrayAction;
-    use std::sync::mpsc::{channel, Receiver};
+    use std::sync::mpsc::{Receiver, channel};
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 

@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use notecraft_mcp::{Policy, Server};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn server(dir: &std::path::Path, policy: Policy) -> Server {
     Server::open_at(&dir.join("notes"), &dir.join("index/index.db"), policy).unwrap()

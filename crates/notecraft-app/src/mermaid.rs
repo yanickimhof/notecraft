@@ -96,11 +96,7 @@ pub fn parse(src: &str) -> Option<Graph> {
             }
         }
     }
-    if g.nodes.is_empty() {
-        None
-    } else {
-        Some(g)
-    }
+    if g.nodes.is_empty() { None } else { Some(g) }
 }
 
 struct Scan {

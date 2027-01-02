@@ -35,11 +35,7 @@ fn filters() -> &'static Vec<Vec<f32>> {
                     .map(|k| {
                         let x = mel(k as f32 * nyq / bins as f32);
                         if x > left && x < right {
-                            if x <= centre {
-                                (x - left) / (centre - left)
-                            } else {
-                                (right - x) / (right - centre)
-                            }
+                            if x <= centre { (x - left) / (centre - left) } else { (right - x) / (right - centre) }
                         } else {
                             0.0
                         }

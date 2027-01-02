@@ -5,9 +5,9 @@
 mod ai;
 mod meeting;
 use crate::ai_panel::EngineChoice;
-use crate::app::{reveal, NcApp, SHORTCUTS};
+use crate::app::{NcApp, SHORTCUTS, reveal};
 use crate::app_icon::IconStyle;
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::mcp_setup::{self, DesktopState};
 use crate::theme::ThemeChoice;
 use crate::widgets::{card, hint, row_divider, section, setting_row, status_pill, toggle};
@@ -246,7 +246,7 @@ impl NcApp {
 
     /// The one page people open: a few lines, then the rest one level down.
     fn page_main(&mut self, ui: &mut Ui) {
-        use crate::widgets::{cycle, nav_row, srow, text_link, Glyph};
+        use crate::widgets::{Glyph, cycle, nav_row, srow, text_link};
         let pal = self.pal;
         let lang = self.prefs.lang;
         self.ai_poll(ui);

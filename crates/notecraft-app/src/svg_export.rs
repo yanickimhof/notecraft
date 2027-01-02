@@ -5,7 +5,7 @@
 //! what the editor shows without shipping any script. Colours follow the page theme through CSS
 //! variables.
 
-use eframe::egui::{self, epaint::ColorMode, Color32, Pos2, Shape};
+use eframe::egui::{self, Color32, Pos2, Shape, epaint::ColorMode};
 
 const INK: Color32 = Color32::from_rgb(10, 10, 10);
 const LINE: Color32 = Color32::from_rgb(20, 20, 20);
@@ -180,7 +180,9 @@ mod tests {
             let d2 =
                 super::diagram("graph LR\n  A[Idée] --> B[Note] --> C[Page structurée] --> D[Publication]").unwrap();
             let e2 = super::equation("\\frac{a}{b} + \\sqrt{x^2}").unwrap();
-            let page = format!("<body style=\"background:#fff;color:#2c2c2b;--text:#2c2c2b;--text2:#7d7a75;--bg:#fff;--code:#f4f3f3\">{d2}<br>{e2}<br>{e}</body>");
+            let page = format!(
+                "<body style=\"background:#fff;color:#2c2c2b;--text:#2c2c2b;--text2:#7d7a75;--bg:#fff;--code:#f4f3f3\">{d2}<br>{e2}<br>{e}</body>"
+            );
             std::fs::write(format!("{dir}/svg.html"), page).unwrap();
         }
     }

@@ -2,10 +2,10 @@
 //! screenshots and for tests.
 #![allow(clippy::unwrap_used)] // the sample workspace is built from ids it has just created
 
+use crate::Result;
 use crate::blocks::{Block, BlockKind};
 use crate::database::{PropKind, PropValue, SelectOption, View, ViewKind};
 use crate::workspace::{DocId, Workspace};
-use crate::Result;
 
 /// Fill an (empty) workspace with sample content. Does nothing if it already has pages.
 pub fn populate(ws: &mut Workspace) -> Result<()> {

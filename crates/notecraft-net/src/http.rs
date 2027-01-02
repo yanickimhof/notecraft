@@ -6,10 +6,10 @@
 //! must see it. [`Client::get_following`] follows redirects and checks every hop; a plain `get` returns
 //! the 3xx answer as it is.
 
-use crate::{check, host_of, resolve_location, Blocked, Purpose};
+use crate::{Blocked, Purpose, check, host_of, resolve_location};
+use ureq::RequestBuilder;
 use ureq::config::ConfigBuilder;
 use ureq::typestate::{AgentScope, WithBody, WithoutBody};
-use ureq::RequestBuilder;
 
 /// The most redirects [`Client::get_following`] follows.
 const MAX_HOPS: usize = 5;

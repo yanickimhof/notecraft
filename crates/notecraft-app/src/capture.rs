@@ -2,8 +2,8 @@
 //! priority, in French or English. Days and hours are only read at the start or the end of the
 //! line, so that "the report of Friday" keeps its words.
 
-use jiff::civil::{Date, Weekday};
 use jiff::Span;
+use jiff::civil::{Date, Weekday};
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Typed {

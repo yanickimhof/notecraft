@@ -77,11 +77,11 @@ pub fn prepare(painter: &Painter, src: &str) -> Option<Drawn> {
         let laid = mermaid::layout(painter, &g);
         return Some(Drawn::Flow(g, laid));
     }
-    if let Some(flow) = state_as_flowchart(src) {
-        if let Some(g) = mermaid::parse(&flow) {
-            let laid = mermaid::layout(painter, &g);
-            return Some(Drawn::Flow(g, laid));
-        }
+    if let Some(flow) = state_as_flowchart(src)
+        && let Some(g) = mermaid::parse(&flow)
+    {
+        let laid = mermaid::layout(painter, &g);
+        return Some(Drawn::Flow(g, laid));
     }
     let d = parse(src)?;
     let size = measure(painter, &d);
@@ -119,11 +119,7 @@ fn state_as_flowchart(src: &str) -> Option<String> {
         let from = from.trim();
         let node = |s: &str, as_target: bool| -> String {
             if s == "[*]" {
-                if as_target {
-                    "end_state((◉))".to_string()
-                } else {
-                    "start_state((●))".to_string()
-                }
+                if as_target { "end_state((◉))".to_string() } else { "start_state((●))".to_string() }
             } else {
                 let id: String = s.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect();
                 format!("{id}([{s}])")
@@ -155,18 +151,15 @@ fn parse_pie(src: &str) -> Option<Pie> {
             pie.show_data = true;
         } else if let Some((label, value)) = l.rsplit_once(':') {
             let label = label.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
-            if let Ok(v) = value.trim().parse::<f64>() {
-                if v >= 0.0 && !label.is_empty() {
-                    pie.slices.push((label, v));
-                }
+            if let Ok(v) = value.trim().parse::<f64>()
+                && v >= 0.0
+                && !label.is_empty()
+            {
+                pie.slices.push((label, v));
             }
         }
     }
-    if pie.slices.is_empty() {
-        None
-    } else {
-        Some(pie)
-    }
+    if pie.slices.is_empty() { None } else { Some(pie) }
 }
 
 const ARROWS: [(&str, bool, Head); 8] = [
@@ -252,11 +245,7 @@ fn parse_sequence(src: &str) -> Option<Sequence> {
         let (f, t) = (part(&mut seq, from, None), part(&mut seq, to, None));
         seq.items.push(Item::Msg { from: f, to: t, text: text.trim().to_string(), dashed, head: h });
     }
-    if seq.parts.is_empty() {
-        None
-    } else {
-        Some(seq)
-    }
+    if seq.parts.is_empty() { None } else { Some(seq) }
 }
 
 const FONT: f32 = 13.0;

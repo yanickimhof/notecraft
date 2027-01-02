@@ -18,7 +18,7 @@
 mod clean;
 use notecraft_meeting::replay::{self, Options, Progress};
 use notecraft_meeting::wav::WavWriter;
-use notecraft_meeting::{lines, WhisperModel, SAMPLE_RATE};
+use notecraft_meeting::{SAMPLE_RATE, WhisperModel, lines};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;

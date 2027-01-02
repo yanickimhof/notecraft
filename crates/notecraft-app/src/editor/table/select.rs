@@ -26,34 +26,36 @@ impl EditorState {
             (i.pointer.primary_pressed(), i.pointer.primary_down(), i.modifiers.shift, i.pointer.interact_pos())
         });
         let on_bar = self.table_bar_rect.zip(pos).is_some_and(|(r, p)| r.contains(p));
-        if pressed && !on_bar {
-            if let Some(at) = pos.and_then(hit) {
-                self.table_caret = (!shift).then_some((bid, at.0, at.1));
-                match self.table_last.filter(|l| l.0 == bid) {
-                    Some((_, lr, lc)) if shift => self.select_cells(ctx, bid, (lr, lc), at),
-                    _ => {
-                        self.table_press = Some((bid, at.0, at.1));
-                        if self.table_sel.is_some_and(|s| s.0 == bid) {
-                            self.table_sel = None;
-                        }
+        if pressed
+            && !on_bar
+            && let Some(at) = pos.and_then(hit)
+        {
+            self.table_caret = (!shift).then_some((bid, at.0, at.1));
+            match self.table_last.filter(|l| l.0 == bid) {
+                Some((_, lr, lc)) if shift => self.select_cells(ctx, bid, (lr, lc), at),
+                _ => {
+                    self.table_press = Some((bid, at.0, at.1));
+                    if self.table_sel.is_some_and(|s| s.0 == bid) {
+                        self.table_sel = None;
                     }
                 }
             }
         }
         if down {
-            if let (Some((pb, pr, pc)), Some(at)) = (self.table_press, pos.and_then(hit)) {
-                if pb == bid && (pr, pc) != at {
-                    self.select_cells(ctx, bid, (pr, pc), at);
-                }
+            if let (Some((pb, pr, pc)), Some(at)) = (self.table_press, pos.and_then(hit))
+                && pb == bid
+                && (pr, pc) != at
+            {
+                self.select_cells(ctx, bid, (pr, pc), at);
             }
         } else if self.table_press.is_some_and(|p| p.0 == bid) {
             self.table_press = None;
         }
         // an Escape inside a cell selects that cell
-        if let Some((r, c)) = focused {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-                self.select_cells(ctx, bid, (r, c), (r, c));
-            }
+        if let Some((r, c)) = focused
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.select_cells(ctx, bid, (r, c), (r, c));
         }
     }
 

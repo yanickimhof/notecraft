@@ -210,14 +210,14 @@ fn tokenize(text: &str) -> Vec<Tok> {
             line_start = false;
             continue;
         }
-        if c == b'<' {
-            if let Some((tok, len)) = parse_tag(&text[i..]) {
-                flush(&mut buf, &mut out);
-                out.push(tok);
-                i += len;
-                line_start = false;
-                continue;
-            }
+        if c == b'<'
+            && let Some((tok, len)) = parse_tag(&text[i..])
+        {
+            flush(&mut buf, &mut out);
+            out.push(tok);
+            i += len;
+            line_start = false;
+            continue;
         }
         let Some(ch) = text[i..].chars().next() else { break };
         buf.push(ch);
@@ -427,11 +427,7 @@ fn wrap(open: &str, close: &str, inner: &str) -> String {
 }
 
 fn link_target(path: &str) -> String {
-    if path.contains(' ') || path.contains(')') {
-        format!("<{path}>")
-    } else {
-        path.to_string()
-    }
+    if path.contains(' ') || path.contains(')') { format!("<{path}>") } else { path.to_string() }
 }
 
 /// A display name for a file: the caption, else the `name=` of a file reference, else the last path part.
@@ -449,11 +445,7 @@ fn file_name(source: &str, caption: &str) -> String {
     let path = source.split(['?', '#']).next().unwrap_or(source);
     let last = path.rsplit('/').next().unwrap_or(path);
     let name = crate::import_export::percent_decode(last);
-    if name.is_empty() {
-        "file".to_string()
-    } else {
-        name
-    }
+    if name.is_empty() { "file".to_string() } else { name }
 }
 
 fn inline(name: &str, attrs: &BTreeMap<String, String>, children: &[Node], cx: &mut Ctx) -> String {
@@ -548,29 +540,30 @@ fn color_suffix_lines(s: &str) -> String {
         }
         let t = l.trim_end();
         // `{color="x"} <!--c:y-->`: the block already carries a colour, the literal suffix is dropped
-        if !in_fence && t.ends_with("-->") {
-            if let Some(at) = t.rfind(" {color=\"") {
-                if let Some(end) = t[at..].find("\"} <!--c:") {
-                    out.push(format!("{}{}", &t[..at], &t[at + end + 2..]));
-                    continue;
-                }
-            }
+        if !in_fence
+            && t.ends_with("-->")
+            && let Some(at) = t.rfind(" {color=\"")
+            && let Some(end) = t[at..].find("\"} <!--c:")
+        {
+            out.push(format!("{}{}", &t[..at], &t[at + end + 2..]));
+            continue;
         }
-        if !in_fence && t.ends_with("\"}") {
-            if let Some(at) = t.rfind(" {color=\"") {
-                let name = &t[at + " {color=\"".len()..t.len() - 2];
-                let name = match name.strip_suffix("_bg") {
-                    Some(b) => format!("bg-{b}"),
-                    None => name.to_string(),
-                };
-                let head = t[..at].to_string();
-                if crate::blocks::is_block_color(&name) {
-                    out.push(format!("{head} <!--c:{name}-->"));
-                } else {
-                    out.push(head);
-                }
-                continue;
+        if !in_fence
+            && t.ends_with("\"}")
+            && let Some(at) = t.rfind(" {color=\"")
+        {
+            let name = &t[at + " {color=\"".len()..t.len() - 2];
+            let name = match name.strip_suffix("_bg") {
+                Some(b) => format!("bg-{b}"),
+                None => name.to_string(),
+            };
+            let head = t[..at].to_string();
+            if crate::blocks::is_block_color(&name) {
+                out.push(format!("{head} <!--c:{name}-->"));
+            } else {
+                out.push(head);
             }
+            continue;
         }
         out.push(l.to_string());
     }
@@ -620,11 +613,7 @@ fn quote_lines(s: &str) -> Vec<String> {
 }
 
 fn add_suffix_last_line(s: String, suffix: &str) -> String {
-    if suffix.is_empty() {
-        s
-    } else {
-        format!("{}{suffix}", s.trim_end())
-    }
+    if suffix.is_empty() { s } else { format!("{}{suffix}", s.trim_end()) }
 }
 
 fn list_item(li: &Node, marker: &str, cx: &mut Ctx) -> String {
@@ -658,10 +647,11 @@ fn table(children: &[Node], cx: &mut Ctx) -> String {
             if name == "td" || name == "th" {
                 let mut text = single_line(&render(children, cx));
                 // a text colour on a cell keeps showing; background colours have no cell equivalent
-                if let Some(col) = attr(cell_attrs, "color").filter(|c| !c.ends_with("_bg") && *c != "default") {
-                    if !text.is_empty() && !text.contains("<span") {
-                        text = format!("<span style=\"color:{col}\">{text}</span>");
-                    }
+                if let Some(col) = attr(cell_attrs, "color").filter(|c| !c.ends_with("_bg") && *c != "default")
+                    && !text.is_empty()
+                    && !text.contains("<span")
+                {
+                    text = format!("<span style=\"color:{col}\">{text}</span>");
                 }
                 row.push(text.replace('|', "\\|"));
             }
@@ -830,11 +820,7 @@ fn block(name: &str, attrs: &BTreeMap<String, String>, children: &[Node], cx: &m
                     .trim()
                     .to_string(),
             );
-            if url.is_empty() {
-                format!("📄 {title}")
-            } else {
-                format!("📄 [{title}]({url})")
-            }
+            if url.is_empty() { format!("📄 {title}") } else { format!("📄 [{title}]({url})") }
         }
         "database" | "data-source" => {
             let title = single_line(&render(children, cx));
@@ -854,11 +840,7 @@ fn block(name: &str, attrs: &BTreeMap<String, String>, children: &[Node], cx: &m
         "meeting-notes-section-notes" | "meeting-notes-section-summary" => {
             let t = render(children, cx).trim_matches('\n').to_string();
             // an empty notes section is exported as a lone empty paragraph
-            if t.trim() == "&nbsp;" {
-                String::new()
-            } else {
-                t
-            }
+            if t.trim() == "&nbsp;" { String::new() } else { t }
         }
         "meeting-notes-section-transcript" => {
             let t = dedent(render(children, cx).trim_matches('\n'));
@@ -873,10 +855,10 @@ fn block(name: &str, attrs: &BTreeMap<String, String>, children: &[Node], cx: &m
         "columns" => {
             let mut cols = Vec::new();
             for c in children {
-                if let Node::Tag { name, children, .. } = c {
-                    if name == "column" {
-                        cols.push(dedent(render(children, cx).trim_matches('\n')));
-                    }
+                if let Node::Tag { name, children, .. } = c
+                    && name == "column"
+                {
+                    cols.push(dedent(render(children, cx).trim_matches('\n')));
                 }
             }
             if cols.is_empty() {
@@ -888,10 +870,10 @@ fn block(name: &str, attrs: &BTreeMap<String, String>, children: &[Node], cx: &m
             cx.lose("tabs turned into toggles");
             let mut out = Vec::new();
             for c in children {
-                if let Node::Tag { name, children, .. } = c {
-                    if name == "tab" {
-                        out.push(block("toggle", &BTreeMap::new(), children, cx));
-                    }
+                if let Node::Tag { name, children, .. } = c
+                    && name == "tab"
+                {
+                    out.push(block("toggle", &BTreeMap::new(), children, cx));
                 }
             }
             out.join("\n\n")
@@ -1094,7 +1076,9 @@ mod tests {
 
     #[test]
     fn coloured_list_items_keep_their_children_and_colour() {
-        let md = conv("<ul>\n<li color=\"blue_bg\">\n<b>A1. Question</b>\n\n- À écouter : réponse\n</li>\n<li>\nB\n</li>\n</ul>\n");
+        let md = conv(
+            "<ul>\n<li color=\"blue_bg\">\n<b>A1. Question</b>\n\n- À écouter : réponse\n</li>\n<li>\nB\n</li>\n</ul>\n",
+        );
         let b = blocks::from_markdown(&md);
         assert_eq!(b.len(), 3, "{md}");
         assert_eq!(b[0].kind, BlockKind::Bulleted);
@@ -1145,7 +1129,9 @@ mod tests {
 
     #[test]
     fn inline_styles_colours_mentions_and_dates() {
-        let md = conv("Du <b>gras</b>, <i>italique</i>, <s>barré</s>, <u>souligné</u>, <span color=\"red\">rouge</span>, <span color=\"yellow_bg\">fond</span>, <mention url=\"https://example.com/Plan-0123456789abcdef0123456789abcdef\">Plan</mention> le <date start=\"2026-11-23\" />.\n");
+        let md = conv(
+            "Du <b>gras</b>, <i>italique</i>, <s>barré</s>, <u>souligné</u>, <span color=\"red\">rouge</span>, <span color=\"yellow_bg\">fond</span>, <mention url=\"https://example.com/Plan-0123456789abcdef0123456789abcdef\">Plan</mention> le <date start=\"2026-11-23\" />.\n",
+        );
         assert_eq!(
             md.trim(),
             "Du **gras**, *italique*, ~~barré~~, <u>souligné</u>, <span style=\"color:red\">rouge</span>, fond, [Plan](https://example.com/Plan-0123456789abcdef0123456789abcdef) le 2026-11-23."
@@ -1169,7 +1155,9 @@ mod tests {
 
     #[test]
     fn code_is_left_alone_and_unknown_tags_stay_text() {
-        let md = conv("<callout icon=\"💡\">\nok\n</callout>\n\n```html\n<callout icon=\"x\">no</callout>\n```\n\nUn <foo> inconnu et `<b>code</b>`.\n");
+        let md = conv(
+            "<callout icon=\"💡\">\nok\n</callout>\n\n```html\n<callout icon=\"x\">no</callout>\n```\n\nUn <foo> inconnu et `<b>code</b>`.\n",
+        );
         assert!(md.contains("<callout icon=\"x\">no</callout>"), "{md}");
         assert!(md.contains("`<b>code</b>`") && md.contains("<foo>"), "{md}");
     }

@@ -6,8 +6,8 @@
 //! guessed, and the Worker answers 404 for anything else. The API token comes from the Keychain.
 
 use super::Timeouts;
-use notecraft_net::{ureq, Blocked, Client, Purpose};
-use serde_json::{json, Value};
+use notecraft_net::{Blocked, Client, Purpose, ureq};
+use serde_json::{Value, json};
 use std::fmt;
 
 const API: &str = "https://api.cloudflare.com/client/v4";
@@ -316,11 +316,7 @@ impl Cloudflare {
         );
         all_keys(
             |cursor| {
-                if cursor.is_empty() {
-                    self.get(&base)
-                } else {
-                    self.get(&format!("{base}&cursor={}", enc(cursor)))
-                }
+                if cursor.is_empty() { self.get(&base) } else { self.get(&format!("{base}&cursor={}", enc(cursor))) }
             },
         )
     }

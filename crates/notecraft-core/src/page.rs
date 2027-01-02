@@ -2,7 +2,7 @@
 
 use crate::blocks::{self, Block};
 use crate::vault::VaultKey;
-use crate::{frontmatter, Result};
+use crate::{Result, frontmatter};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 

@@ -33,9 +33,9 @@ fn dropping_a_block_beside_another_makes_columns() {
     let n = v.len();
     move_range(&mut v, c_pos, c_pos + 1, n);
     tidy_columns(&mut v);
-    assert!(v
-        .iter()
-        .all(|x| !matches!(x.kind, BlockKind::ColumnsStart | BlockKind::ColumnBreak | BlockKind::ColumnsEnd)));
+    assert!(
+        v.iter().all(|x| !matches!(x.kind, BlockKind::ColumnsStart | BlockKind::ColumnBreak | BlockKind::ColumnsEnd))
+    );
     assert_eq!(v.len(), 3);
 }
 

@@ -84,11 +84,7 @@ impl NcApp {
                 // the person recording is heard at once: the microphone is loud and the Mac plays much less
                 if s.split {
                     let rms = |v: &[f32]| {
-                        if v.is_empty() {
-                            0.0
-                        } else {
-                            (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt()
-                        }
+                        if v.is_empty() { 0.0 } else { (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt() }
                     };
                     let (m, y) = (rms(&mic), rms(&sys));
                     if m > 0.015 && m > 2.0 * y {
@@ -158,20 +154,22 @@ impl NcApp {
                     Event::Failed(e) => failed = Some(e),
                 }
             }
-            if !s.finishing && s.started.elapsed() > Duration::from_secs(5) && s.loudest == 0.0 {
-                if let Some(r) = &s.recorder {
-                    let (cb, peak) = r.stats();
-                    // Nobody may be speaking yet in a call: system audio alone is only a problem when it is dead.
-                    if r.source() != notecraft_meeting::Source::System || cb == 0 {
-                        notecraft_core::log::error(&format!(
-                            "meeting: silent source {:?} {:?}: {cb} callbacks, peak {peak}, status {:?}",
-                            r.source(),
-                            s.device,
-                            permission::status()
-                        ));
-                        let dead_system = r.source().uses_system() && r.system_callbacks() == 0;
-                        failed = Some(String::from(if dead_system { "silent_system" } else { "silent" }));
-                    }
+            if !s.finishing
+                && s.started.elapsed() > Duration::from_secs(5)
+                && s.loudest == 0.0
+                && let Some(r) = &s.recorder
+            {
+                let (cb, peak) = r.stats();
+                // Nobody may be speaking yet in a call: system audio alone is only a problem when it is dead.
+                if r.source() != notecraft_meeting::Source::System || cb == 0 {
+                    notecraft_core::log::error(&format!(
+                        "meeting: silent source {:?} {:?}: {cb} callbacks, peak {peak}, status {:?}",
+                        r.source(),
+                        s.device,
+                        permission::status()
+                    ));
+                    let dead_system = r.source().uses_system() && r.system_callbacks() == 0;
+                    failed = Some(String::from(if dead_system { "silent_system" } else { "silent" }));
                 }
             }
             (s.target.clone(), s.block)

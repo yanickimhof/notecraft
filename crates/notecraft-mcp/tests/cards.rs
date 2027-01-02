@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use notecraft_mcp::{Policy, Server};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn server(dir: &std::path::Path) -> Server {
     let policy = Policy { allow_delete: true, ..Policy::default() };

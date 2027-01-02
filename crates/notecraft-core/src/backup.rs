@@ -8,7 +8,7 @@
 //!
 //! The work needs only paths, so it can run on a background thread without the workspace.
 
-use crate::snapshot::{list_snapshots_in, write_snapshot, SnapshotInfo};
+use crate::snapshot::{SnapshotInfo, list_snapshots_in, write_snapshot};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -134,28 +134,28 @@ fn prune_auto_at(base: &Path, now: i64) -> usize {
         // what only this snapshot holds goes to the next newer one (the newest is never removed)
         let orphans: Vec<&String> =
             info.files.iter().filter(|f| !all[pos..].iter().any(|(_, n)| n.files.contains(f))).collect();
-        if !orphans.is_empty() {
-            if let Some((_, next)) = all.get_mut(pos) {
-                // ids and paths come from manifests: every one stays below the snapshots folder
-                let from = crate::fsutil::confined(base, &format!("{}/files", info.id));
-                let to = crate::fsutil::confined(base, &format!("{}/files", next.id));
-                if let (Some(from), Some(to)) = (from, to) {
-                    for rel in orphans {
-                        let (Some(src), Some(dest)) =
-                            (crate::fsutil::confined_file(&from, rel), crate::fsutil::confined(&to, rel))
-                        else {
-                            continue;
-                        };
-                        if let Some(parent) = dest.parent() {
-                            let _ = fs::create_dir_all(parent);
-                        }
-                        if fs::copy(src, &dest).is_ok() {
-                            next.files.push(rel.clone());
-                        }
+        if !orphans.is_empty()
+            && let Some((_, next)) = all.get_mut(pos)
+        {
+            // ids and paths come from manifests: every one stays below the snapshots folder
+            let from = crate::fsutil::confined(base, &format!("{}/files", info.id));
+            let to = crate::fsutil::confined(base, &format!("{}/files", next.id));
+            if let (Some(from), Some(to)) = (from, to) {
+                for rel in orphans {
+                    let (Some(src), Some(dest)) =
+                        (crate::fsutil::confined_file(&from, rel), crate::fsutil::confined(&to, rel))
+                    else {
+                        continue;
+                    };
+                    if let Some(parent) = dest.parent() {
+                        let _ = fs::create_dir_all(parent);
                     }
-                    if let Ok(bytes) = serde_json::to_vec_pretty(&*next) {
-                        let _ = fs::write(to.with_file_name("manifest.json"), bytes);
+                    if fs::copy(src, &dest).is_ok() {
+                        next.files.push(rel.clone());
                     }
+                }
+                if let Ok(bytes) = serde_json::to_vec_pretty(&*next) {
+                    let _ = fs::write(to.with_file_name("manifest.json"), bytes);
                 }
             }
         }
@@ -208,12 +208,12 @@ pub fn purge_pages(base: &Path, page_ids: &[String]) {
             continue;
         }
         let manifest = dir.join("manifest.json");
-        if let Ok(text) = std::fs::read_to_string(&manifest) {
-            if let Ok(mut info) = serde_json::from_str::<crate::snapshot::SnapshotInfo>(&text) {
-                info.files.retain(|f| !gone.contains(f));
-                if let Ok(json) = serde_json::to_string_pretty(&info) {
-                    let _ = std::fs::write(&manifest, json);
-                }
+        if let Ok(text) = std::fs::read_to_string(&manifest)
+            && let Ok(mut info) = serde_json::from_str::<crate::snapshot::SnapshotInfo>(&text)
+        {
+            info.files.retain(|f| !gone.contains(f));
+            if let Ok(json) = serde_json::to_string_pretty(&info) {
+                let _ = std::fs::write(&manifest, json);
             }
         }
     }
@@ -236,12 +236,12 @@ pub fn purge_files(base: &Path, rels: &[String]) {
             continue;
         }
         let manifest = dir.join("manifest.json");
-        if let Ok(text) = std::fs::read_to_string(&manifest) {
-            if let Ok(mut info) = serde_json::from_str::<crate::snapshot::SnapshotInfo>(&text) {
-                info.files.retain(|f| !gone.contains(f));
-                if let Ok(json) = serde_json::to_string_pretty(&info) {
-                    let _ = std::fs::write(&manifest, json);
-                }
+        if let Ok(text) = std::fs::read_to_string(&manifest)
+            && let Ok(mut info) = serde_json::from_str::<crate::snapshot::SnapshotInfo>(&text)
+        {
+            info.files.retain(|f| !gone.contains(f));
+            if let Ok(json) = serde_json::to_string_pretty(&info) {
+                let _ = std::fs::write(&manifest, json);
             }
         }
     }

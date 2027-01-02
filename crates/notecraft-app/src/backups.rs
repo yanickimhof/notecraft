@@ -1,6 +1,6 @@
 //! Scheduled backups (settings section) and the version history of a page.
 
-use crate::app::{reveal, NcApp};
+use crate::app::{NcApp, reveal};
 use crate::i18n::tr;
 use crate::widgets;
 use eframe::egui::{self, Id, RichText, Ui};
@@ -128,10 +128,8 @@ impl NcApp {
             let ctx = ui.ctx().clone();
             self.poll_backup(&ctx, true);
         }
-        if open {
-            if let Some(ws) = &self.ws {
-                reveal(&ws.snapshot_dir());
-            }
+        if open && let Some(ws) = &self.ws {
+            reveal(&ws.snapshot_dir());
         }
         ui.add_space(10.0);
         let Some(ws) = &self.ws else { return };

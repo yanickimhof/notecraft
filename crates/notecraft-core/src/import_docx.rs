@@ -2,7 +2,7 @@
 //! bulleted and numbered lists (nested), tables and images.
 
 use crate::blocks;
-use crate::import_export::{localize_assets, take_title, ImportReport, Lookup};
+use crate::import_export::{ImportReport, Lookup, localize_assets, take_title};
 use crate::workspace::Workspace;
 use crate::{Error, Result};
 use std::collections::BTreeMap;

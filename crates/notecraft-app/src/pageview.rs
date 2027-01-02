@@ -1,7 +1,7 @@
 //! The main area: cover, icon, title, backlinks, row properties, the block
 //! editor, and database views.
 
-use crate::app::{title_map, NcApp, Target};
+use crate::app::{NcApp, Target, title_map};
 use crate::editor::Env;
 use crate::i18n::tr;
 use crate::theme::{self, COVERS};
@@ -149,11 +149,11 @@ impl NcApp {
         let label = self.t("template_restore").to_string();
         ui.horizontal(|ui| {
             ui.add_space(GUTTER);
-            if crate::widgets::text_link(ui, &pal, &label).clicked() {
-                if let Some(b) = self.ws.as_mut().and_then(|w| w.blocks_mut(&doc)) {
-                    *b = vec![notecraft_core::Block::paragraph(notecraft_ai::note_structure_text(key))];
-                    self.mark_dirty();
-                }
+            if crate::widgets::text_link(ui, &pal, &label).clicked()
+                && let Some(b) = self.ws.as_mut().and_then(|w| w.blocks_mut(&doc))
+            {
+                *b = vec![notecraft_core::Block::paragraph(notecraft_ai::note_structure_text(key))];
+                self.mark_dirty();
             }
         });
     }
@@ -222,18 +222,18 @@ impl NcApp {
             if let Some((base, _)) = crate::sealed::picture(&ws.root, cover) {
                 // cover the banner: scale to fill, crop the overflow around the centre
                 let mut uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                if let Ok(poll) = base.load_for_size(ui.ctx(), rect.size()) {
-                    if let Some(sz) = poll.size() {
-                        if sz.x > 0.0 && sz.y > 0.0 {
-                            let scale = (rect.width() / sz.x).max(rect.height() / sz.y);
-                            let fw = (rect.width() / (sz.x * scale)).min(1.0);
-                            let fh = (rect.height() / (sz.y * scale)).min(1.0);
-                            uv = egui::Rect::from_min_max(
-                                egui::pos2((1.0 - fw) / 2.0, (1.0 - fh) / 2.0),
-                                egui::pos2((1.0 + fw) / 2.0, (1.0 + fh) / 2.0),
-                            );
-                        }
-                    }
+                if let Ok(poll) = base.load_for_size(ui.ctx(), rect.size())
+                    && let Some(sz) = poll.size()
+                    && sz.x > 0.0
+                    && sz.y > 0.0
+                {
+                    let scale = (rect.width() / sz.x).max(rect.height() / sz.y);
+                    let fw = (rect.width() / (sz.x * scale)).min(1.0);
+                    let fh = (rect.height() / (sz.y * scale)).min(1.0);
+                    uv = egui::Rect::from_min_max(
+                        egui::pos2((1.0 - fw) / 2.0, (1.0 - fh) / 2.0),
+                        egui::pos2((1.0 + fw) / 2.0, (1.0 + fh) / 2.0),
+                    );
                 }
                 base.uv(uv).fit_to_exact_size(rect.size()).maintain_aspect_ratio(false).paint_at(ui, rect);
             } else {
@@ -258,16 +258,13 @@ impl NcApp {
             if child.add(style_btn(self.t("remove"))).clicked() {
                 new_cover = Some(String::new());
             }
-            if child.add(style_btn(self.t("cover_image"))).clicked() {
-                if let Some(p) =
+            if child.add(style_btn(self.t("cover_image"))).clicked()
+                && let Some(p) =
                     rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"]).pick_file()
-                {
-                    if let Some(ws) = self.ws.as_mut() {
-                        if let Ok(rel) = ws.add_asset(&p) {
-                            new_cover = Some(rel);
-                        }
-                    }
-                }
+                && let Some(ws) = self.ws.as_mut()
+                && let Ok(rel) = ws.add_asset(&p)
+            {
+                new_cover = Some(rel);
             }
             let change = child.add(style_btn(self.t("change_cover")));
             let gallery = egui::Popup::menu(&change).show(|ui| {
@@ -397,16 +394,14 @@ impl NcApp {
                 }
             }
         });
-        if let (Some(i), Some(d)) = (&set_icon, &doc) {
-            if let Some(ws) = self.ws.as_mut() {
-                crate::disk::kept(ws.set_icon(d, i));
-            }
+        if let (Some(i), Some(d)) = (&set_icon, &doc)
+            && let Some(ws) = self.ws.as_mut()
+        {
+            crate::disk::kept(ws.set_icon(d, i));
         }
-        if add_cover {
-            if let (Some(d), Some(ws)) = (&doc, self.ws.as_mut()) {
-                let n = (title.chars().count() * 3 + 1) % COVERS.len();
-                crate::disk::kept(ws.set_cover(d, &format!("gradient:{n}")));
-            }
+        if add_cover && let (Some(d), Some(ws)) = (&doc, self.ws.as_mut()) {
+            let n = (title.chars().count() * 3 + 1) % COVERS.len();
+            crate::disk::kept(ws.set_cover(d, &format!("gradient:{n}")));
         }
         // title
         self.title_ui(ui, target, &title);
@@ -544,27 +539,27 @@ impl NcApp {
             }
             self.mark_dirty();
         }
-        if resp.lost_focus() || enter {
-            if let Some((t, old)) = self.title_before.take() {
-                if t == *target && old != text {
-                    self.flush_save();
-                    if let Some(ws) = self.ws.as_mut() {
-                        if let Err(e) = ws.title_changed(&old, &text) {
-                            self.notify(e.to_string());
-                        }
-                    }
-                }
+        if (resp.lost_focus() || enter)
+            && let Some((t, old)) = self.title_before.take()
+            && t == *target
+            && old != text
+        {
+            self.flush_save();
+            if let Some(ws) = self.ws.as_mut()
+                && let Err(e) = ws.title_changed(&old, &text)
+            {
+                self.notify(e.to_string());
             }
         }
         if enter {
             ui.memory_mut(|m| m.surrender_focus(id));
-            if let Some(ws) = self.ws.as_mut() {
-                if let Some(blocks) = NcApp::blocks_mut(ws, target) {
-                    if blocks.is_empty() {
-                        blocks.push(notecraft_core::Block::paragraph(""));
-                    }
-                    self.editor.focus_first(blocks);
+            if let Some(ws) = self.ws.as_mut()
+                && let Some(blocks) = NcApp::blocks_mut(ws, target)
+            {
+                if blocks.is_empty() {
+                    blocks.push(notecraft_core::Block::paragraph(""));
                 }
+                self.editor.focus_first(blocks);
             }
         }
     }
@@ -661,18 +656,18 @@ impl NcApp {
             // Read-only: the editor works on a throwaway copy, so nothing typed or dragged can reach the page.
             let mut shadow = blocks.clone();
             let _ = self.editor.show(ui, &mut shadow, &env);
-            if let Some(ws) = self.ws.as_mut() {
-                if let Some(b) = NcApp::blocks_mut(ws, target) {
-                    *b = blocks;
-                }
+            if let Some(ws) = self.ws.as_mut()
+                && let Some(b) = NcApp::blocks_mut(ws, target)
+            {
+                *b = blocks;
             }
             return;
         }
         let out = self.editor.show(ui, &mut blocks, &env);
-        if let Some(ws) = self.ws.as_mut() {
-            if let Some(b) = NcApp::blocks_mut(ws, target) {
-                *b = blocks;
-            }
+        if let Some(ws) = self.ws.as_mut()
+            && let Some(b) = NcApp::blocks_mut(ws, target)
+        {
+            *b = blocks;
         }
         let embedded = db_actions.take();
         if !embedded.is_empty() {

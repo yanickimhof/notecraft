@@ -5,8 +5,8 @@
 //! page on screen. The module only builds text: images and links to other pages are resolved by
 //! the caller through [`Hooks`], which keeps the network and the files out of here.
 
-use crate::blocks::{column_layout, table_cells, Block, BlockKind, BLOCK_COLORS};
-use crate::render::{escape, runs_of, Run};
+use crate::blocks::{BLOCK_COLORS, Block, BlockKind, column_layout, table_cells};
+use crate::render::{Run, escape, runs_of};
 
 /// A link shown above or below the page (breadcrumb, sub page).
 #[derive(Debug, Clone, PartialEq)]

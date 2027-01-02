@@ -133,10 +133,10 @@ pub(super) fn add_on(
             return None;
         }
     };
-    if let Some(p) = status_of(&ws.dbs[&db].schema).cloned() {
-        if let Some(first) = p.options.first() {
-            set_row_value(ws, &db, &rid, &p, PropValue::Select(first.name.clone()), actions);
-        }
+    if let Some(p) = status_of(&ws.dbs[&db].schema).cloned()
+        && let Some(first) = p.options.first()
+    {
+        set_row_value(ws, &db, &rid, &p, PropValue::Select(first.name.clone()), actions);
     }
     let day = typed.day.unwrap_or(day);
     super::quick::apply(ws, &db, &rid, &typed, Some(day), lang, actions);
@@ -333,11 +333,12 @@ impl DbUi {
         let named = read.board.take();
         let said = understood(&read, today, pal, lang);
         ui.horizontal_wrapped(|ui| {
-            if said.is_empty() && named.is_none() {
-                if let Some(note) = &self.today_note {
-                    ui.label(RichText::new(note).size(13.0).color(pal.text_secondary));
-                    return;
-                }
+            if said.is_empty()
+                && named.is_none()
+                && let Some(note) = &self.today_note
+            {
+                ui.label(RichText::new(note).size(13.0).color(pal.text_secondary));
+                return;
             }
             // where the task goes stays in sight while it is typed
             if let Some(current) = inbox_of(ws, &self.task_inbox) {

@@ -3,27 +3,27 @@
 //! drop reordering and undo/redo. Anything that needs the workspace
 //! (creating pages, picking files, navigating) is returned as an [`Action`].
 
-use crate::i18n::{tr, Lang};
-use crate::rich::{link_target_at, normalize_url, BarMenu, LinkEdit};
+use crate::i18n::{Lang, tr};
+use crate::rich::{BarMenu, LinkEdit, link_target_at, normalize_url};
 use crate::theme::{self, Palette};
 use crate::widgets;
 use eframe::egui::{
-    self, text::CCursor, text::CCursorRange, text::LayoutJob, Align2, Color32, CornerRadius, FontId, Id, Key,
-    KeyboardShortcut, Modifiers, Rect, RichText, Sense, Stroke, TextFormat, Ui, Vec2,
+    self, Align2, Color32, CornerRadius, FontId, Id, Key, KeyboardShortcut, Modifiers, Rect, RichText, Sense, Stroke,
+    TextFormat, Ui, Vec2, text::CCursor, text::CCursorRange, text::LayoutJob,
 };
+use notecraft_core::DocId;
 use notecraft_core::blocks::{self, Block, BlockKind, MAX_DEPTH};
 use notecraft_core::database::ViewKind;
 use notecraft_core::history::History;
 use notecraft_core::inline;
-use notecraft_core::DocId;
 use slash_items::kind_for;
-pub use slash_items::{filter_items, slash_query, SLASH_ITEMS};
+pub use slash_items::{SLASH_ITEMS, filter_items, slash_query};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
+pub(crate) use text_paint::{Base, inline_job, paint_underlines};
 use text_paint::{base_for, placeholder};
-pub(crate) use text_paint::{inline_job, paint_underlines, Base};
 use text_util::*;
 
 /// Frames to wait before a delayed focus request is applied.
@@ -58,11 +58,7 @@ pub struct Slash {
 /// workspace.
 fn open_link(address: &str) -> Action {
     let url = normalize_url(&address.replace("%20", " "));
-    if url.contains("://") || url.starts_with("mailto:") {
-        Action::OpenUrl(url)
-    } else {
-        Action::OpenFile(url)
-    }
+    if url.contains("://") || url.starts_with("mailto:") { Action::OpenUrl(url) } else { Action::OpenFile(url) }
 }
 
 /// Something the app must do with the workspace.
@@ -390,10 +386,10 @@ fn cached_layout<T: Send + Sync + 'static>(
     text.hash(&mut h);
     ctx.pixels_per_point().to_bits().hash(&mut h);
     let key = h.finish();
-    if let Some((k, v)) = ctx.data(|d| d.get_temp::<(u64, Arc<T>)>(id)) {
-        if k == key {
-            return v;
-        }
+    if let Some((k, v)) = ctx.data(|d| d.get_temp::<(u64, Arc<T>)>(id))
+        && k == key
+    {
+        return v;
     }
     let v = Arc::new(build());
     ctx.data_mut(|d| d.insert_temp(id, (key, v.clone())));
@@ -583,10 +579,10 @@ impl EditorState {
 
     fn focus_after_history(&mut self, before: &[Block], after: &[Block]) {
         let changed = after.iter().find(|b| !before.iter().any(|o| o == *b)).or_else(|| after.last());
-        if let Some(b) = changed {
-            if b.kind.has_rich_text() || matches!(b.kind, BlockKind::Code { .. }) {
-                self.request_focus(b.id, Caret::End);
-            }
+        if let Some(b) = changed
+            && (b.kind.has_rich_text() || matches!(b.kind, BlockKind::Code { .. }))
+        {
+            self.request_focus(b.id, Caret::End);
         }
     }
 
@@ -637,11 +633,11 @@ impl EditorState {
         let ctx = ui.ctx().clone();
         self.frame = ctx.cumulative_frame_nr();
         while let Ok((bid, url, title)) = self.title_rx.try_recv() {
-            if let Some(b) = blocks.iter_mut().find(|b| b.id == bid) {
-                if matches!(&b.kind, BlockKind::Bookmark { url: u } if *u == url) {
-                    b.text = title;
-                    out.changed = true;
-                }
+            if let Some(b) = blocks.iter_mut().find(|b| b.id == bid)
+                && matches!(&b.kind, BlockKind::Bookmark { url: u } if *u == url)
+            {
+                b.text = title;
+                out.changed = true;
             }
         }
         if self.crop_window(&ctx, blocks, env) {
@@ -662,14 +658,15 @@ impl EditorState {
         }
         // Esc in the slash menu: close it, keep the text and keep the caret in
         // the block (even if egui already released the focus for Escape).
-        if let Some(slash) = self.slash.clone() {
-            if slash.mode == SlashMode::Insert && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-                self.dismissed_slash = Some((slash.block, slash.start));
-                self.slash = None;
-                if let Some(b) = blocks.iter().find(|b| b.id == slash.block) {
-                    let caret = cursor_range(&ctx, text_id(b.id)).map(|c| c.1).unwrap_or(char_len(&b.text));
-                    self.request_focus(b.id, Caret::At(caret));
-                }
+        if let Some(slash) = self.slash.clone()
+            && slash.mode == SlashMode::Insert
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.dismissed_slash = Some((slash.block, slash.start));
+            self.slash = None;
+            if let Some(b) = blocks.iter().find(|b| b.id == slash.block) {
+                let caret = cursor_range(&ctx, text_id(b.id)).map(|c| c.1).unwrap_or(char_len(&b.text));
+                self.request_focus(b.id, Caret::At(caret));
             }
         }
         // egui moves the focus on its own when an arrow key arrives while no field has it, which would
@@ -768,83 +765,81 @@ impl EditorState {
         }
 
         // drag and drop of blocks: between two blocks, or on the right edge of one to make columns
-        if let Some(payload) = egui::DragAndDrop::payload::<DragBlock>(&ctx) {
-            if let Some(pointer) = ctx.pointer_interact_pos() {
-                let from_idx = blocks.iter().position(|b| b.id == payload.0);
-                let moving =
-                    from_idx.map(|f| self.multi_range(blocks, f).unwrap_or((f, blocks::subtree_end(blocks, f))));
-                // the right edge of a block (a column's edge in columns) is a side drop
-                let side = rects
+        if let Some(payload) = egui::DragAndDrop::payload::<DragBlock>(&ctx)
+            && let Some(pointer) = ctx.pointer_interact_pos()
+        {
+            let from_idx = blocks.iter().position(|b| b.id == payload.0);
+            let moving = from_idx.map(|f| self.multi_range(blocks, f).unwrap_or((f, blocks::subtree_end(blocks, f))));
+            // the right edge of a block (a column's edge in columns) is a side drop
+            let side = rects
+                .iter()
+                .find(|(_, r)| {
+                    pointer.y >= r.min.y
+                        && pointer.y <= r.max.y
+                        && pointer.x >= r.max.x - 80.0
+                        && pointer.x <= r.max.x + 10.0
+                })
+                .map(|(i, r)| (*i, *r))
+                .filter(|(i, _)| {
+                    moving.is_some_and(|(a, b)| !(a..b).contains(i))
+                        && !matches!(
+                            blocks[*i].kind,
+                            BlockKind::ColumnsStart | BlockKind::ColumnBreak | BlockKind::ColumnsEnd
+                        )
+                        && !moving.is_some_and(|(a, b)| b - a > 1)
+                });
+            let target = rects.iter().find(|(_, r)| pointer.y < r.center().y).map(|(i, _)| *i).unwrap_or(blocks.len());
+            if let Some((_, r)) = side {
+                ui.painter().line_segment(
+                    [egui::pos2(r.max.x - 2.0, r.min.y), egui::pos2(r.max.x - 2.0, r.max.y)],
+                    Stroke::new(3.0, env.pal.drop),
+                );
+            } else {
+                let y = rects
                     .iter()
-                    .find(|(_, r)| {
-                        pointer.y >= r.min.y
-                            && pointer.y <= r.max.y
-                            && pointer.x >= r.max.x - 80.0
-                            && pointer.x <= r.max.x + 10.0
-                    })
-                    .map(|(i, r)| (*i, *r))
-                    .filter(|(i, _)| {
-                        moving.is_some_and(|(a, b)| !(a..b).contains(i))
-                            && !matches!(
-                                blocks[*i].kind,
-                                BlockKind::ColumnsStart | BlockKind::ColumnBreak | BlockKind::ColumnsEnd
-                            )
-                            && !moving.is_some_and(|(a, b)| b - a > 1)
-                    });
-                let target =
-                    rects.iter().find(|(_, r)| pointer.y < r.center().y).map(|(i, _)| *i).unwrap_or(blocks.len());
-                if let Some((_, r)) = side {
-                    ui.painter().line_segment(
-                        [egui::pos2(r.max.x - 2.0, r.min.y), egui::pos2(r.max.x - 2.0, r.max.y)],
-                        Stroke::new(3.0, env.pal.drop),
-                    );
-                } else {
-                    let y = rects
-                        .iter()
-                        .find(|(i, _)| *i == target)
-                        .map(|(_, r)| r.min.y - 1.0)
-                        .or_else(|| rects.last().map(|(_, r)| r.max.y + 1.0))
-                        .unwrap_or(pointer.y);
-                    let x0 = rects.first().map(|(_, r)| r.min.x + gutter).unwrap_or(pointer.x);
-                    ui.painter().line_segment(
-                        [egui::pos2(x0, y), egui::pos2(x0 + full_width - gutter, y)],
-                        Stroke::new(3.0, env.pal.drop),
-                    );
-                }
-                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-                if ctx.input(|i| i.pointer.any_released()) {
-                    if let Some(from) = from_idx {
-                        let before = blocks.clone();
-                        let multi = self.multi_range(blocks, from);
-                        let mut moved = None;
-                        if let Some((onto, _)) = side {
-                            moved = blocks::drop_beside(blocks, from, onto);
-                        } else if let Some((lo, hi)) = multi {
-                            blocks::move_range(blocks, lo, hi, target);
-                            blocks::tidy_columns(blocks);
-                        } else {
-                            let at = blocks::move_block(blocks, from, target);
-                            blocks::tidy_columns(blocks);
-                            moved = blocks.get(at).map(|b| b.id);
-                        }
-                        if *blocks != before {
-                            self.record(env.key, &before, None);
-                            out.changed = true;
-                            if multi.is_none() {
-                                self.sel_anchor = None;
-                                self.selected = moved;
-                            }
+                    .find(|(i, _)| *i == target)
+                    .map(|(_, r)| r.min.y - 1.0)
+                    .or_else(|| rects.last().map(|(_, r)| r.max.y + 1.0))
+                    .unwrap_or(pointer.y);
+                let x0 = rects.first().map(|(_, r)| r.min.x + gutter).unwrap_or(pointer.x);
+                ui.painter().line_segment(
+                    [egui::pos2(x0, y), egui::pos2(x0 + full_width - gutter, y)],
+                    Stroke::new(3.0, env.pal.drop),
+                );
+            }
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            if ctx.input(|i| i.pointer.any_released()) {
+                if let Some(from) = from_idx {
+                    let before = blocks.clone();
+                    let multi = self.multi_range(blocks, from);
+                    let mut moved = None;
+                    if let Some((onto, _)) = side {
+                        moved = blocks::drop_beside(blocks, from, onto);
+                    } else if let Some((lo, hi)) = multi {
+                        blocks::move_range(blocks, lo, hi, target);
+                        blocks::tidy_columns(blocks);
+                    } else {
+                        let at = blocks::move_block(blocks, from, target);
+                        blocks::tidy_columns(blocks);
+                        moved = blocks.get(at).map(|b| b.id);
+                    }
+                    if *blocks != before {
+                        self.record(env.key, &before, None);
+                        out.changed = true;
+                        if multi.is_none() {
+                            self.sel_anchor = None;
+                            self.selected = moved;
                         }
                     }
-                    egui::DragAndDrop::clear_payload(&ctx);
                 }
+                egui::DragAndDrop::clear_payload(&ctx);
             }
         }
 
-        if let Some((bid, kind, line, strip)) = self.pending_shortcut.take() {
-            if let Some(i) = blocks.iter().position(|b| b.id == bid) {
-                deferred.push(Deferred::Shortcut(i, kind, line, strip));
-            }
+        if let Some((bid, kind, line, strip)) = self.pending_shortcut.take()
+            && let Some(i) = blocks.iter().position(|b| b.id == bid)
+        {
+            deferred.push(Deferred::Shortcut(i, kind, line, strip));
         }
         // files being dragged over the window: a line shows where they will land (after the block under the
         // pointer once it moves, otherwise after the block with the caret)
@@ -932,11 +927,7 @@ impl EditorState {
     /// Block after which dropped files go: the one under the pointer if it moved during the drag,
     /// otherwise the one with the caret.
     pub fn drop_hint(&self) -> Option<usize> {
-        if self.drop_by_pointer {
-            self.insert_hint.or(self.caret_hint)
-        } else {
-            self.caret_hint.or(self.insert_hint)
-        }
+        if self.drop_by_pointer { self.insert_hint.or(self.caret_hint) } else { self.caret_hint.or(self.insert_hint) }
     }
 }
 

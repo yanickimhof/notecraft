@@ -6,13 +6,13 @@ use crate::app::NcApp;
 use crate::i18n::tr;
 use eframe::egui::{self, RichText, Ui};
 use notecraft_ai::catalog::{Catalog, EmbModel};
-use notecraft_ai::{AiError, Timeouts, EMBEDDING_MODELS};
+use notecraft_ai::{AiError, EMBEDDING_MODELS, Timeouts};
 use notecraft_core::semantic::Pending;
 use notecraft_core::workspace::SearchResult;
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 /// Saved with the preferences.
@@ -209,15 +209,15 @@ impl NcApp {
     /// Called every frame: keeps the vectors up to date in the background, a few notes at a time.
     pub fn poll_semantic(&mut self, ctx: &egui::Context) {
         self.poll_catalog(ctx);
-        if let Some(rx) = &self.semantic.models_rx {
-            if let Ok(r) = rx.try_recv() {
-                self.semantic.models_rx = None;
-                match r {
-                    Ok(list) => self.semantic.installed = Some(list),
-                    Err(e) => {
-                        self.semantic.installed = Some(vec![]);
-                        self.semantic.error = Some(e.to_string());
-                    }
+        if let Some(rx) = &self.semantic.models_rx
+            && let Ok(r) = rx.try_recv()
+        {
+            self.semantic.models_rx = None;
+            match r {
+                Ok(list) => self.semantic.installed = Some(list),
+                Err(e) => {
+                    self.semantic.installed = Some(vec![]);
+                    self.semantic.error = Some(e.to_string());
                 }
             }
         }
@@ -361,11 +361,7 @@ impl NcApp {
                 ctx.request_repaint_after(TYPING_PAUSE);
             }
         }
-        if self.semantic.found_for == q {
-            self.semantic.found.clone()
-        } else {
-            vec![]
-        }
+        if self.semantic.found_for == q { self.semantic.found.clone() } else { vec![] }
     }
 
     /// "Search by meaning" in the settings: switch, state of the notes, and the models to choose from.

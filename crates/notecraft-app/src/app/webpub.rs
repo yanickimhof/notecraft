@@ -350,10 +350,10 @@ impl NcApp {
             notecraft_core::log::error(&m);
             self.notify(m);
         }
-        if let Some(ws) = &self.ws {
-            if self.pubs.adopt(&ws.root.display().to_string(), |id| ws.pages.contains_key(id)) > 0 {
-                self.save_pubs();
-            }
+        if let Some(ws) = &self.ws
+            && self.pubs.adopt(&ws.root.display().to_string(), |id| ws.pages.contains_key(id)) > 0
+        {
+            self.save_pubs();
         }
         let Some(rx) = &self.publishing else { return };
         let msg = match rx.try_recv() {
@@ -368,16 +368,16 @@ impl NcApp {
         let pending = self.pub_pending.take();
         // the workspace the upload started in, even if another one is open now
         let key = pending.as_ref().and_then(|p| p.ws.clone()).unwrap_or_else(|| self.ws_key());
-        if matches!(msg, Msg::Failed(_) | Msg::NeedSubdomain { .. }) {
-            if let Some(p) = pending.filter(|p| p.new) {
-                match &p.ws {
-                    Some(ws) => self.pubs.remove(ws, &p.target),
-                    None => {
-                        self.pubs.files.remove(&p.target);
-                    }
+        if matches!(msg, Msg::Failed(_) | Msg::NeedSubdomain { .. })
+            && let Some(p) = pending.filter(|p| p.new)
+        {
+            match &p.ws {
+                Some(ws) => self.pubs.remove(ws, &p.target),
+                None => {
+                    self.pubs.files.remove(&p.target);
                 }
-                self.save_pubs();
             }
+            self.save_pubs();
         }
         match msg {
             Msg::Published { root, entry, setup, leftover } => {
@@ -543,7 +543,7 @@ impl NcApp {
 
     /// The question itself: unpublish and go on, or keep the page as it is.
     pub fn pub_guard_window(&mut self, ctx: &egui::Context) {
-        use crate::icons::{paint, Icon};
+        use crate::icons::{Icon, paint};
         let Some(mut g) = self.pub_guard.take() else { return };
         let pal = self.pal;
         let lang = self.prefs.lang;
@@ -717,17 +717,18 @@ impl NcApp {
             self.pub_retry_file = None;
             return;
         }
-        if create && self.publishing.is_none() {
-            if let Some(token) = keychain::load_item(keychain::PUBLISH_TOKEN_ACCOUNT) {
-                let (account, name) = (dlg.account.clone(), dlg.input.trim().to_string());
-                let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let _ = tx.send(publish::run_set_subdomain(&token, &account, &name));
-                });
-                self.publishing = Some(rx);
-                dlg.busy = true;
-                dlg.error.clear();
-            }
+        if create
+            && self.publishing.is_none()
+            && let Some(token) = keychain::load_item(keychain::PUBLISH_TOKEN_ACCOUNT)
+        {
+            let (account, name) = (dlg.account.clone(), dlg.input.trim().to_string());
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(publish::run_set_subdomain(&token, &account, &name));
+            });
+            self.publishing = Some(rx);
+            dlg.busy = true;
+            dlg.error.clear();
         }
         self.subdomain = Some(dlg);
     }

@@ -88,16 +88,16 @@ impl EditorState {
                         if h.drag_started() {
                             size_began = true;
                         }
-                        if h.dragged() {
-                            if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-                                let w = match blocks_align {
-                                    2 => resp.rect.max.x - p.x,
-                                    3 => 2.0 * (p.x - resp.rect.center().x),
-                                    _ => p.x - resp.rect.min.x,
-                                };
-                                let pct = (w / width * 100.0).round().clamp(10.0, 100.0) as u16;
-                                new_width = Some(pct);
-                            }
+                        if h.dragged()
+                            && let Some(p) = ui.input(|i| i.pointer.interact_pos())
+                        {
+                            let w = match blocks_align {
+                                2 => resp.rect.max.x - p.x,
+                                3 => 2.0 * (p.x - resp.rect.center().x),
+                                _ => p.x - resp.rect.min.x,
+                            };
+                            let pct = (w / width * 100.0).round().clamp(10.0, 100.0) as u16;
+                            new_width = Some(pct);
                         }
                         if h.double_clicked() {
                             new_width = Some(0);
@@ -159,14 +159,13 @@ impl EditorState {
                                                 .button(tr(env.lang, "img_read"))
                                                 .on_hover_text(tr(env.lang, "img_read_tip"))
                                                 .clicked()
+                                            && let Some(file) = notecraft_core::fsutil::confined_file(env.root, path)
                                         {
-                                            if let Some(file) = notecraft_core::fsutil::confined_file(env.root, path) {
-                                                let (tx, ctx2) = (self.ocr_tx.clone(), ui.ctx().clone());
-                                                std::thread::spawn(move || {
-                                                    let _ = tx.send((bid, notecraft_meeting::ocr::read_text(&file)));
-                                                    ctx2.request_repaint();
-                                                });
-                                            }
+                                            let (tx, ctx2) = (self.ocr_tx.clone(), ui.ctx().clone());
+                                            std::thread::spawn(move || {
+                                                let _ = tx.send((bid, notecraft_meeting::ocr::read_text(&file)));
+                                                ctx2.request_repaint();
+                                            });
                                         }
                                         if ui.button(tr(env.lang, "img_replace")).clicked() {
                                             out.actions.push(Action::PickFile { index: i, replace: true, image: true });
@@ -250,19 +249,19 @@ impl EditorState {
             ui.ctx().memory_mut(|m| m.surrender_focus(text_id(bid)));
             out.changed = true;
         }
-        if let Some(a) = new_align {
-            if blocks[i].align != a {
-                let snap = blocks.to_vec();
-                self.record(env.key, &snap, None);
-                blocks[i].align = a;
-                out.changed = true;
-            }
+        if let Some(a) = new_align
+            && blocks[i].align != a
+        {
+            let snap = blocks.to_vec();
+            self.record(env.key, &snap, None);
+            blocks[i].align = a;
+            out.changed = true;
         }
-        if let Some(w) = new_width {
-            if blocks[i].width != w {
-                blocks[i].width = w;
-                out.changed = true;
-            }
+        if let Some(w) = new_width
+            && blocks[i].width != w
+        {
+            blocks[i].width = w;
+            out.changed = true;
         }
         r.response
     }

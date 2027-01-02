@@ -3,7 +3,7 @@
 
 use crate::blocks::{Block, BlockKind};
 use crate::cards::CARD_URL;
-use crate::database::{self, PropKind, PropValue, Property, SelectOption, StatusGroup, ViewKind, COLORS};
+use crate::database::{self, COLORS, PropKind, PropValue, Property, SelectOption, StatusGroup, ViewKind};
 use crate::workspace::{DocId, Workspace};
 
 pub const LABELS: [&str; 2] = ["Étiquettes", "Labels"];
@@ -92,11 +92,7 @@ pub fn level_of(schema: &database::Schema, row: &database::Row) -> Option<u8> {
     let p = priority_prop(schema)?;
     let chosen = row.value(p).display();
     let at = p.options.iter().position(|o| o.name == chosen)?;
-    if p.options.iter().any(|o| level_named(&o.name).is_some()) {
-        level_named(&chosen)
-    } else {
-        Some(at.min(2) as u8)
-    }
+    if p.options.iter().any(|o| level_named(&o.name).is_some()) { level_named(&chosen) } else { Some(at.min(2) as u8) }
 }
 
 pub const DEPENDS: [&str; 2] = ["Dépend de", "Depends on"];
@@ -142,11 +138,7 @@ pub fn waits_for(ws: &Workspace, db: &str, from: &str, to: &str) -> bool {
 /// is the last of a shorter month, otherwise the day itself (the person may have moved it).
 pub fn anchor(day: jiff::civil::Date, stored: u8) -> u8 {
     let own = day.day().unsigned_abs();
-    if day.day() == day.days_in_month() && stored > own {
-        stored
-    } else {
-        own
-    }
+    if day.day() == day.days_in_month() && stored > own { stored } else { own }
 }
 
 /// The same day one step later; `None` for an unknown rhythm. `wanted` is the day a month aims at.
@@ -417,10 +409,10 @@ fn set_roles(ws: &mut Workspace, db: &str, rid: &str, roles: Roles) -> crate::Re
     let mut values: Vec<(Property, PropValue)> = Vec::new();
     if let Some(p) = schema.properties.iter().find(|p| p.kind == PropKind::Status) {
         let wanted = roles.group.unwrap_or(StatusGroup::ToDo);
-        if p.option(&row.value(p).display()).and_then(|o| o.group) != Some(wanted) {
-            if let Some(o) = p.options.iter().find(|o| o.group == Some(wanted)).or_else(|| p.options.first()) {
-                values.push((p.clone(), PropValue::Select(o.name.clone())));
-            }
+        if p.option(&row.value(p).display()).and_then(|o| o.group) != Some(wanted)
+            && let Some(o) = p.options.iter().find(|o| o.group == Some(wanted)).or_else(|| p.options.first())
+        {
+            values.push((p.clone(), PropValue::Select(o.name.clone())));
         }
     }
     let there = self::roles(&schema, &row);

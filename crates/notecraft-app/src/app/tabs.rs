@@ -218,11 +218,7 @@ impl NcApp {
         };
         let title = if title.is_empty() { self.t("untitled").to_string() } else { title };
         let text = if icon.is_empty() { title } else { format!("{icon} {title}") };
-        if text.chars().count() > 22 {
-            text.chars().take(20).collect::<String>() + "…"
-        } else {
-            text
-        }
+        if text.chars().count() > 22 { text.chars().take(20).collect::<String>() + "…" } else { text }
     }
 
     pub(super) fn tab_bar(&mut self, ui: &mut egui::Ui) {

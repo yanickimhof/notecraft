@@ -74,7 +74,9 @@ fn parse_args() -> Result<(Args, Option<PathBuf>), String> {
                 std::process::exit(0);
             }
             "-h" | "--help" => {
-                println!("notecraft-app [--workspace <folder>] [--dark] [--screenshot <file.png>] [--export-icns <file.icns>]");
+                println!(
+                    "notecraft-app [--workspace <folder>] [--dark] [--screenshot <file.png>] [--export-icns <file.icns>]"
+                );
                 std::process::exit(0);
             }
             other if !other.starts_with('-') && args.workspace.is_none() => args.workspace = Some(other.into()),

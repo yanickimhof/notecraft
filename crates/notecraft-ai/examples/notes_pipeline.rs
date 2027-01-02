@@ -3,8 +3,8 @@
 //!     cargo run --release -p notecraft-ai --example notes_pipeline -- TRANSCRIPT TEMPLATE TITLE DATE MODEL [OUT]
 //!
 //! TRANSCRIPT is a text or Markdown file; when it holds a `<details>` block, only that block is read.
-use notecraft_ai::pipeline::{write_notes, NotesRequest, Progress};
-use notecraft_ai::{complete_with_retry, Engine, Prompt, Timeouts, DEFAULT_OLLAMA_URL};
+use notecraft_ai::pipeline::{NotesRequest, Progress, write_notes};
+use notecraft_ai::{DEFAULT_OLLAMA_URL, Engine, Prompt, Timeouts, complete_with_retry};
 use std::time::{Duration, Instant};
 
 fn main() {

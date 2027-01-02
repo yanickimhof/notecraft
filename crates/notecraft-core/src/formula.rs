@@ -107,11 +107,7 @@ fn rollup_value(rows: &[&Row], target: Option<&Property>, func: RollupFunc) -> P
                     _ => {}
                 }
             }
-            if out.is_empty() {
-                PropValue::Empty
-            } else {
-                PropValue::Text(out.join(", "))
-            }
+            if out.is_empty() { PropValue::Empty } else { PropValue::Text(out.join(", ")) }
         }
         RollupFunc::Filled => PropValue::Number(values.iter().filter(|v| !v.is_empty()).count() as f64),
         RollupFunc::Unique => {
@@ -127,22 +123,14 @@ fn rollup_value(rows: &[&Row], target: Option<&Property>, func: RollupFunc) -> P
         RollupFunc::Sum => PropValue::Number(nums().iter().sum()),
         RollupFunc::Average => {
             let n = nums();
-            if n.is_empty() {
-                PropValue::Empty
-            } else {
-                PropValue::Number(n.iter().sum::<f64>() / n.len() as f64)
-            }
+            if n.is_empty() { PropValue::Empty } else { PropValue::Number(n.iter().sum::<f64>() / n.len() as f64) }
         }
         RollupFunc::Min | RollupFunc::Max => {
             let want_max = func == RollupFunc::Max;
             let n = nums();
             if !n.is_empty() {
                 let pick = n.iter().copied().fold(if want_max { f64::MIN } else { f64::MAX }, |a, b| {
-                    if want_max {
-                        a.max(b)
-                    } else {
-                        a.min(b)
-                    }
+                    if want_max { a.max(b) } else { a.min(b) }
                 });
                 return PropValue::Number(pick);
             }
@@ -333,11 +321,11 @@ impl Parser {
     }
     fn cmp(&mut self) -> Result<Expr, String> {
         let l = self.add()?;
-        if let Some(Tok::Op(op)) = self.peek().cloned() {
-            if matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=") {
-                self.i += 1;
-                return Ok(Expr::Bin(op, Box::new(l), Box::new(self.add()?)));
-            }
+        if let Some(Tok::Op(op)) = self.peek().cloned()
+            && matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=")
+        {
+            self.i += 1;
+            return Ok(Expr::Bin(op, Box::new(l), Box::new(self.add()?)));
         }
         Ok(l)
     }
@@ -568,11 +556,11 @@ fn eval(e: &Expr, cx: &mut Ctx) -> Result<V, String> {
 fn binary(op: &str, a: V, b: V) -> Result<V, String> {
     match op {
         "+" => {
-            if let (Some(d), V::Num(n)) = (a.date(), &b) {
-                if matches!(a, V::Date(_)) {
-                    let nd = d.checked_add(jiff::Span::new().days(*n as i64)).map_err(|e| e.to_string())?;
-                    return Ok(V::Date(date_text(nd)));
-                }
+            if let (Some(d), V::Num(n)) = (a.date(), &b)
+                && matches!(a, V::Date(_))
+            {
+                let nd = d.checked_add(jiff::Span::new().days(*n as i64)).map_err(|e| e.to_string())?;
+                return Ok(V::Date(date_text(nd)));
             }
             if matches!(a, V::Str(_)) || matches!(b, V::Str(_)) {
                 return Ok(V::Str(format!("{}{}", a.text(), b.text())));

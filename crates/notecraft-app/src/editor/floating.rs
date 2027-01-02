@@ -177,12 +177,10 @@ impl EditorState {
         self.card_rect = Some(area.response.rect);
         if open {
             out.actions.push(open_link(&card.url));
-        } else if edit {
-            if let Some(b) = blocks.iter().find(|b| b.id == card.bid) {
-                let text = b.text.clone();
-                if self.begin_link_edit(card.bid, &text, card.caret) {
-                    self.link_card = None;
-                }
+        } else if edit && let Some(b) = blocks.iter().find(|b| b.id == card.bid) {
+            let text = b.text.clone();
+            if self.begin_link_edit(card.bid, &text, card.caret) {
+                self.link_card = None;
             }
         }
     }

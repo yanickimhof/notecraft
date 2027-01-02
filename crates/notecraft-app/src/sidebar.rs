@@ -1,13 +1,13 @@
 //! The sidebar: workspace menu, search and settings, favourites, the page
 //! tree with drag-to-reorder and nesting, new page / database, trash.
 
-use crate::app::webpub::{file_name, FileAct, PubAct};
+use crate::app::webpub::{FileAct, PubAct, file_name};
 use crate::app::{NcApp, Target};
 use crate::i18n::tr;
 use crate::icons::Icon;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Id, RichText, Sense, Stroke, Ui, Vec2};
-use notecraft_core::workspace::TreeItem;
 use notecraft_core::DocId;
+use notecraft_core::workspace::TreeItem;
 
 #[derive(Clone, Debug, PartialEq)]
 struct SideDrag(DocId);
@@ -348,11 +348,7 @@ impl NcApp {
             ui.painter().rect_filled(arrow, CornerRadius::same(4), pal.active);
         }
         let icon = if item.icon.is_empty() {
-            if matches!(item.doc, DocId::Database(_)) {
-                "🗂".to_string()
-            } else {
-                "📄".to_string()
-            }
+            if matches!(item.doc, DocId::Database(_)) { "🗂".to_string() } else { "📄".to_string() }
         } else {
             item.icon.clone()
         };
@@ -452,12 +448,11 @@ impl NcApp {
                 clicked = false;
                 if let DocId::Page(p) = &item.doc {
                     self.new_page(Some(p.clone()));
-                } else if let DocId::Database(db) = &item.doc {
-                    if let Some(ws) = self.ws.as_mut() {
-                        if let Ok(r) = ws.add_row(db, None, "") {
-                            self.navigate(Target::Doc(DocId::Row(db.clone(), r)));
-                        }
-                    }
+                } else if let DocId::Database(db) = &item.doc
+                    && let Some(ws) = self.ws.as_mut()
+                    && let Ok(r) = ws.add_row(db, None, "")
+                {
+                    self.navigate(Target::Doc(DocId::Row(db.clone(), r)));
                 }
             }
             pr.on_hover_text(tr(lang, "add_subpage"));
@@ -548,31 +543,32 @@ impl NcApp {
                 egui::DragAndDrop::set_payload(ui.ctx(), SideDrag(item.doc.clone()));
             }
             if let Some(payload) = egui::DragAndDrop::payload::<SideDrag>(ui.ctx()) {
-                if let Some(p) = ui.ctx().pointer_interact_pos() {
-                    if rect.contains(p) && payload.0 != item.doc {
-                        let rel = (p.y - rect.min.y) / rect.height();
-                        let zone = if rel < 0.28 {
-                            Zone::Before
-                        } else if rel > 0.72 || matches!(item.doc, DocId::Database(_)) {
-                            Zone::After
-                        } else {
-                            Zone::Inside
-                        };
-                        let stroke = Stroke::new(2.0, pal.drop);
-                        match zone {
-                            Zone::Before => {
-                                ui.painter().hline(rect.x_range(), rect.min.y, stroke);
-                            }
-                            Zone::After => {
-                                ui.painter().hline(rect.x_range(), rect.max.y, stroke);
-                            }
-                            Zone::Inside => {
-                                ui.painter().rect_stroke(rect, CornerRadius::same(6), stroke, egui::StrokeKind::Inside);
-                            }
+                if let Some(p) = ui.ctx().pointer_interact_pos()
+                    && rect.contains(p)
+                    && payload.0 != item.doc
+                {
+                    let rel = (p.y - rect.min.y) / rect.height();
+                    let zone = if rel < 0.28 {
+                        Zone::Before
+                    } else if rel > 0.72 || matches!(item.doc, DocId::Database(_)) {
+                        Zone::After
+                    } else {
+                        Zone::Inside
+                    };
+                    let stroke = Stroke::new(2.0, pal.drop);
+                    match zone {
+                        Zone::Before => {
+                            ui.painter().hline(rect.x_range(), rect.min.y, stroke);
                         }
-                        if ui.ctx().input(|i| i.pointer.any_released()) {
-                            *drop = Some(Drop { dragged: payload.0.clone(), target: item.doc.clone(), zone });
+                        Zone::After => {
+                            ui.painter().hline(rect.x_range(), rect.max.y, stroke);
                         }
+                        Zone::Inside => {
+                            ui.painter().rect_stroke(rect, CornerRadius::same(6), stroke, egui::StrokeKind::Inside);
+                        }
+                    }
+                    if ui.ctx().input(|i| i.pointer.any_released()) {
+                        *drop = Some(Drop { dragged: payload.0.clone(), target: item.doc.clone(), zone });
                     }
                 }
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -602,11 +598,11 @@ impl NcApp {
             let mut kids = ws.children(parent.as_deref());
             kids.reverse();
             for k in kids {
-                if let DocId::Page(id) = &k.doc {
-                    if !banned.contains(id) {
-                        all.push((id.clone(), k.title.clone(), k.icon.clone(), depth));
-                        stack.push((Some(id.clone()), depth + 1));
-                    }
+                if let DocId::Page(id) = &k.doc
+                    && !banned.contains(id)
+                {
+                    all.push((id.clone(), k.title.clone(), k.icon.clone(), depth));
+                    stack.push((Some(id.clone()), depth + 1));
                 }
             }
         }
@@ -713,16 +709,16 @@ fn nav_item_tinted(
         FontId::proportional(14.0),
         pal.text_secondary.lerp_to_gamma(pal.text, 0.5),
     );
-    if let Some(h) = hint {
-        if resp.hovered() {
-            ui.painter().text(
-                egui::pos2(rect.max.x - 8.0, rect.center().y),
-                Align2::RIGHT_CENTER,
-                h,
-                FontId::proportional(12.0),
-                pal.text_faint,
-            );
-        }
+    if let Some(h) = hint
+        && resp.hovered()
+    {
+        ui.painter().text(
+            egui::pos2(rect.max.x - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            h,
+            FontId::proportional(12.0),
+            pal.text_faint,
+        );
     }
     resp
 }

@@ -110,11 +110,7 @@ impl Palette {
             _ => [(240, 239, 237), (44, 44, 43), (56, 56, 54), (240, 239, 237), (142, 139, 134)],
         };
         let c = |(r, g, b): (u8, u8, u8)| Color32::from_rgb(r, g, b);
-        if self.dark {
-            (c(t[2]), c(t[3]), c(t[4]))
-        } else {
-            (c(t[0]), c(t[1]), c(t[4]))
-        }
+        if self.dark { (c(t[2]), c(t[3]), c(t[4])) } else { (c(t[0]), c(t[1]), c(t[4])) }
     }
 
     /// Background and text colour of a select option chip.
@@ -312,10 +308,10 @@ fn system_font_candidates() -> Vec<std::path::PathBuf> {
             let dir = "/System/Library/Fonts";
             v.push(std::path::Path::new(dir).join("SFNS.ttf"));
         }
-    } else if cfg!(target_os = "windows") {
-        if let Some(windir) = std::env::var_os("WINDIR") {
-            v.push(std::path::Path::new(&windir).join("Fonts").join("segoeui.ttf"));
-        }
+    } else if cfg!(target_os = "windows")
+        && let Some(windir) = std::env::var_os("WINDIR")
+    {
+        v.push(std::path::Path::new(&windir).join("Fonts").join("segoeui.ttf"));
     }
     v
 }

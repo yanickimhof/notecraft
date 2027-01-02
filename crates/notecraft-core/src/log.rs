@@ -6,7 +6,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const MAX_BYTES: u64 = 1_000_000;
@@ -45,7 +45,7 @@ pub fn log_file() -> PathBuf {
     log_dir().join("notecraft.log")
 }
 
-fn rotate(file: &std::path::Path) {
+fn rotate(file: &Path) {
     let name = |n: usize| file.with_extension(format!("log.{n}"));
     let _ = fs::remove_file(name(KEEP));
     for n in (1..KEEP).rev() {
@@ -56,18 +56,21 @@ fn rotate(file: &std::path::Path) {
 
 /// Append one line to the log.
 pub fn write(level: Level, message: &str) {
+    write_to(&log_file(), level, message);
+}
+
+fn write_to(file: &Path, level: Level, message: &str) {
     let Ok(_guard) = LOCK.lock() else { return };
-    let file = log_file();
-    if let Some(dir) = file.parent() {
-        if fs::create_dir_all(dir).is_err() {
-            return;
-        }
+    if let Some(dir) = file.parent()
+        && fs::create_dir_all(dir).is_err()
+    {
+        return;
     }
-    if fs::metadata(&file).map(|m| m.len() > MAX_BYTES).unwrap_or(false) {
-        rotate(&file);
+    if fs::metadata(file).map(|m| m.len() > MAX_BYTES).unwrap_or(false) {
+        rotate(file);
     }
     let line = format!("{} {:<5} {}\n", crate::now_string(), level.label(), message.replace('\n', " | "));
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&file) {
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(file) {
         let _ = f.write_all(line.as_bytes());
     }
 }
@@ -101,19 +104,18 @@ mod tests {
     fn lines_are_appended_and_the_file_rotates() {
         let dir = std::env::temp_dir().join(format!("nc-log-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        std::env::set_var("NOTECRAFT_LOG_DIR", &dir);
-        warn("first\nsecond line");
-        error("boom");
+        let file = dir.join("notecraft.log");
+        write_to(&file, Level::Warn, "first\nsecond line");
+        write_to(&file, Level::Error, "boom");
         let text = fs::read_to_string(dir.join("notecraft.log")).unwrap();
         assert!(text.contains("WARN  first | second line"), "{text}");
         assert!(text.contains("ERROR boom"), "{text}");
         // above the limit, the next write starts a fresh file and keeps the old one
         fs::write(dir.join("notecraft.log"), vec![b'x'; (MAX_BYTES + 1) as usize]).unwrap();
-        info("after rotation");
+        write_to(&file, Level::Info, "after rotation");
         assert!(dir.join("notecraft.log.1").exists());
         let fresh = fs::read_to_string(dir.join("notecraft.log")).unwrap();
         assert!(fresh.contains("after rotation") && fresh.len() < 200, "{}", fresh.len());
-        std::env::remove_var("NOTECRAFT_LOG_DIR");
         let _ = fs::remove_dir_all(&dir);
     }
 }

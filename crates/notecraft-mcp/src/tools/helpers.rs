@@ -173,7 +173,7 @@ pub(super) fn to_prop_value(ws: &Workspace, db: &str, p: &Property, v: &Value) -
             None => return fail(format!("{}: {} is not a date; use YYYY-MM-DD or YYYY-MM-DD HH:MM", p.name, text(v))),
         },
         PropKind::CreatedTime | PropKind::EditedTime | PropKind::Formula | PropKind::Rollup => {
-            return fail(format!("{} is computed and cannot be set", p.name))
+            return fail(format!("{} is computed and cannot be set", p.name));
         }
         _ => PropValue::Text(text(v)),
     })
@@ -195,12 +195,12 @@ pub(super) fn set_properties(
             continue;
         }
         let value = to_prop_value(ws, db, &p, v)?;
-        if !template && kanban::depends_prop(&ws.dbs[db].schema, db).is_some_and(|d| d.id == p.id) {
-            if let PropValue::Multi(ids) = &value {
-                if ids.iter().any(|id| id == rid || kanban::waits_for(ws, db, id, rid)) {
-                    return fail(format!("{}: a card cannot wait for itself, directly or through other cards", p.name));
-                }
-            }
+        if !template
+            && kanban::depends_prop(&ws.dbs[db].schema, db).is_some_and(|d| d.id == p.id)
+            && let PropValue::Multi(ids) = &value
+            && ids.iter().any(|id| id == rid || kanban::waits_for(ws, db, id, rid))
+        {
+            return fail(format!("{}: a card cannot wait for itself, directly or through other cards", p.name));
         }
     }
     for (name, v) in props {
@@ -342,10 +342,10 @@ pub(super) fn block_index(args: &Value, key: &str, len: usize, inclusive: bool) 
 
 /// Refuse a block edit when the block no longer starts with the text the caller read.
 pub(super) fn check_expect(args: &Value, block: &Block) -> Result<(), ToolError> {
-    if let Some(e) = args.get("expect").and_then(Value::as_str) {
-        if !block.text.trim_start().starts_with(e.trim()) {
-            return fail("the block changed since you read it; call get_blocks again");
-        }
+    if let Some(e) = args.get("expect").and_then(Value::as_str)
+        && !block.text.trim_start().starts_with(e.trim())
+    {
+        return fail("the block changed since you read it; call get_blocks again");
     }
     Ok(())
 }
@@ -418,11 +418,12 @@ pub(super) fn schema_json(ws: &Workspace, db: &str) -> Value {
         .map(|p| {
             let mut v = json!({"id": p.id, "name": p.name, "type": p.kind.key()});
             if !p.options.is_empty() {
-                v["options"] = json!(p
-                    .options
-                    .iter()
-                    .map(|o| json!({"name": o.name, "color": o.color, "group": o.group}))
-                    .collect::<Vec<_>>());
+                v["options"] = json!(
+                    p.options
+                        .iter()
+                        .map(|o| json!({"name": o.name, "color": o.color, "group": o.group}))
+                        .collect::<Vec<_>>()
+                );
             }
             if let Some(r) = &p.relation_db {
                 v["relation_database"] = json!(r);
@@ -522,10 +523,10 @@ pub(super) fn guard_scope(ws: &Workspace, name: &str, args: &Value, scope: &Scop
         _ => {}
     }
     let outside = |id: &str| !scope.contains(ws, &DocId::Database(id.to_string()));
-    if let Some(db) = str_arg(args, "relation_database").and_then(|k| find_db(ws, k).ok()) {
-        if outside(&db) {
-            return Err(denied(&ws.title(&DocId::Database(db))));
-        }
+    if let Some(db) = str_arg(args, "relation_database").and_then(|k| find_db(ws, k).ok())
+        && outside(&db)
+    {
+        return Err(denied(&ws.title(&DocId::Database(db))));
     }
     // a relation made in the app may point outside: it is not changed, nor rolled up, from here
     if let Some(d) = str_arg(args, "database").and_then(|k| find_db(ws, k).ok()).and_then(|id| ws.dbs.get(&id)) {
@@ -547,12 +548,11 @@ pub(super) fn guard_scope(ws: &Workspace, name: &str, args: &Value, scope: &Scop
         }
     }
     for key in ["page", "parent"] {
-        if let Some(k) = str_arg(args, key).filter(|k| !k.is_empty()) {
-            if let Ok(doc) = find_any(ws, k) {
-                if !scope.contains(ws, &doc) {
-                    return Err(denied(k));
-                }
-            }
+        if let Some(k) = str_arg(args, key).filter(|k| !k.is_empty())
+            && let Ok(doc) = find_any(ws, k)
+            && !scope.contains(ws, &doc)
+        {
+            return Err(denied(k));
         }
     }
     if let Some(db) = str_arg(args, "database").and_then(|k| find_db(ws, k).ok()) {
@@ -588,11 +588,11 @@ pub(super) fn add_options(ws: &mut Workspace, db: &str, pid: &str, options: Opti
     let Some(Value::Array(opts)) = options else { return Ok(()) };
     if let Some(p) = db_mut(ws, db)?.schema.properties.iter_mut().find(|p| p.id == pid) {
         for (k, o) in opts.iter().enumerate() {
-            if let Some(n) = o.as_str() {
-                if p.option(n).is_none() {
-                    let color = database::COLORS[(k + 1) % database::COLORS.len()].to_string();
-                    p.options.push(database::SelectOption { name: n.to_string(), color, group: None });
-                }
+            if let Some(n) = o.as_str()
+                && p.option(n).is_none()
+            {
+                let color = database::COLORS[(k + 1) % database::COLORS.len()].to_string();
+                p.options.push(database::SelectOption { name: n.to_string(), color, group: None });
             }
         }
     }
@@ -628,11 +628,7 @@ pub(super) fn finish_row(
 
 /// ` Notes: a; b` when the Markdown used tags with no equivalent, else nothing.
 pub(super) fn notes_suffix(notes: &[String]) -> String {
-    if notes.is_empty() {
-        String::new()
-    } else {
-        format!(" Notes: {}", notes.join("; "))
-    }
+    if notes.is_empty() { String::new() } else { format!(" Notes: {}", notes.join("; ")) }
 }
 
 /// Refuse to remove a page that is still published on the web: only a person can unpublish it,

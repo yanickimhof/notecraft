@@ -9,8 +9,8 @@
 
 use crate::{Error, Result};
 use argon2::{Algorithm, Argon2, Params, Version};
-use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::ChaCha20Poly1305;
+use chacha20poly1305::aead::{Aead, KeyInit};
 use zeroize::Zeroize;
 
 pub const BEGIN: &str = "-----BEGIN NOTECRAFT ENCRYPTED PAGE-----";

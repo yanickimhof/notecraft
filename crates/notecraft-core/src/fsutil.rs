@@ -108,11 +108,7 @@ pub fn slugify(title: &str) -> String {
         }
     }
     let out = out.trim_end_matches('-').to_string();
-    if out.is_empty() {
-        "untitled".into()
-    } else {
-        out
-    }
+    if out.is_empty() { "untitled".into() } else { out }
 }
 
 fn fold_accent(c: char) -> char {
@@ -141,11 +137,7 @@ pub fn safe_file_name(title: &str) -> String {
         })
         .collect();
     let t = cleaned.trim().trim_matches('.').trim();
-    if t.is_empty() {
-        "Untitled".into()
-    } else {
-        t.chars().take(100).collect()
-    }
+    if t.is_empty() { "Untitled".into() } else { t.chars().take(100).collect() }
 }
 
 /// Do both paths lead to the same existing file or folder? (Two spellings of one
@@ -198,12 +190,13 @@ pub(crate) fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         let hex = |c: u8| char::from(c).to_digit(16);
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push((h * 16 + l) as u8);
-                i += 3;
-                continue;
-            }
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+            continue;
         }
         out.push(b[i]);
         i += 1;

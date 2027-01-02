@@ -279,16 +279,16 @@ pub fn cell_editor(
                         }
                     });
                 }
-                if crate::widgets::icon_button(ui, "+", tr(lang, "add_files")).clicked() {
-                    if let Some(paths) = rfd::FileDialog::new().set_title(tr(lang, "add_files")).pick_files() {
-                        for path in paths {
-                            match ws.add_asset(&path) {
-                                Ok(rel) => {
-                                    next.push(rel);
-                                    changed = true;
-                                }
-                                Err(e) => actions.push(DbAction::Error(e.to_string())),
+                if crate::widgets::icon_button(ui, "+", tr(lang, "add_files")).clicked()
+                    && let Some(paths) = rfd::FileDialog::new().set_title(tr(lang, "add_files")).pick_files()
+                {
+                    for path in paths {
+                        match ws.add_asset(&path) {
+                            Ok(rel) => {
+                                next.push(rel);
+                                changed = true;
                             }
+                            Err(e) => actions.push(DbAction::Error(e.to_string())),
                         }
                     }
                 }
@@ -611,11 +611,11 @@ pub(super) fn options_editor(
         opts.remove(k);
         changed = true;
     }
-    if let Some((old, new)) = &rename {
-        if let Some(o) = opts.iter_mut().find(|o| o.name == *old) {
-            o.name = new.clone();
-            changed = true;
-        }
+    if let Some((old, new)) = &rename
+        && let Some(o) = opts.iter_mut().find(|o| o.name == *old)
+    {
+        o.name = new.clone();
+        changed = true;
     }
     if changed {
         if let Some(pp) = ws.dbs.get_mut(db).and_then(|d| d.schema.properties.iter_mut().find(|x| x.id == pid)) {

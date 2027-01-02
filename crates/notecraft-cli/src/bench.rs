@@ -6,7 +6,7 @@
 use notecraft_core::blocks::Block;
 use notecraft_core::database::{self, Row, RowMeta, View, ViewKind};
 use notecraft_core::page::{Page, PageMeta};
-use notecraft_core::{ids, DocId, Workspace};
+use notecraft_core::{DocId, Workspace, ids};
 use std::fs;
 use std::path::Path;
 use std::time::Instant;

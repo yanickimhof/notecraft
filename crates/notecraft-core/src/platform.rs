@@ -81,11 +81,7 @@ pub fn windows_text(text: &str) -> String {
 
 /// `text` as it should read on this system, for the pages the application writes itself.
 pub fn local(text: &str) -> Cow<'_, str> {
-    if cfg!(windows) {
-        Cow::Owned(windows_text(text))
-    } else {
-        Cow::Borrowed(text)
-    }
+    if cfg!(windows) { Cow::Owned(windows_text(text)) } else { Cow::Borrowed(text) }
 }
 
 #[cfg(test)]

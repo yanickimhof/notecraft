@@ -6,19 +6,19 @@ use crate::app::{NcApp, Target};
 use crate::i18n::{both, tr};
 use eframe::egui;
 use notecraft_ai::{AiError, Engine, Timeouts};
-use notecraft_core::blocks::{self, Block};
 use notecraft_core::BlockKind;
+use notecraft_core::blocks::{self, Block};
 use notecraft_meeting::permission::{self, MicAccess};
 use notecraft_meeting::replay;
 use notecraft_meeting::trace::{self, ChunkTrace, EventTrace, Levels, NotesTrace, SessionTrace, Trace};
 use notecraft_meeting::wav::WavWriter;
-use notecraft_meeting::{chunker, models, transcribe::Event, Recorder, Transcriber, WhisperModel, MODELS};
+use notecraft_meeting::{MODELS, Recorder, Transcriber, WhisperModel, chunker, models, transcribe::Event};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 /// Saved with the preferences.
@@ -107,11 +107,7 @@ impl MeetingPrefs {
 /// The most voices to find besides the person recording: with their own track (`own_track`), the list of
 /// attendees holds them too. 0 stays 0 (no list on the page).
 fn other_voices(attendees: usize, own_track: bool) -> usize {
-    if own_track && attendees > 1 {
-        attendees - 1
-    } else {
-        attendees
-    }
+    if own_track && attendees > 1 { attendees - 1 } else { attendees }
 }
 
 /// How long the audio of a meeting is kept on this Mac.
@@ -354,10 +350,11 @@ impl Session {
         let main_is_system = !self.split && self.trace.source == "system";
         let (mic, sys) = if main_is_system { (&[][..], main) } else { (main, system) };
         for (w, a) in [(&mut self.wav_mic, mic), (&mut self.wav_sys, sys)] {
-            if let Some(file) = w {
-                if !a.is_empty() && file.write(a).is_err() {
-                    *w = None; // the disk is full or the folder is gone: stop keeping, never stop the meeting
-                }
+            if let Some(file) = w
+                && !a.is_empty()
+                && file.write(a).is_err()
+            {
+                *w = None; // the disk is full or the folder is gone: stop keeping, never stop the meeting
             }
         }
         let sq = |a: &[f32]| a.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>();
@@ -696,10 +693,10 @@ impl NcApp {
     /// The note templates of the workspace, cached for a second (the meeting block asks at every frame).
     pub fn cached_note_templates(&self) -> Vec<(String, String)> {
         let mut c = self.meeting.tpl_cache.borrow_mut();
-        if let Some((at, v)) = c.as_ref() {
-            if at.elapsed() < Duration::from_secs(1) {
-                return v.clone();
-            }
+        if let Some((at, v)) = c.as_ref()
+            && at.elapsed() < Duration::from_secs(1)
+        {
+            return v.clone();
         }
         let v = self.ws.as_ref().map(crate::app::note_templates).unwrap_or_default();
         *c = Some((Instant::now(), v.clone()));
@@ -936,10 +933,10 @@ impl NcApp {
                         }
                     }
                 });
-                if let Some(s) = self.meeting.session.as_mut().filter(|s| s.block == block) {
-                    if !s.expected.iter().any(|e| e.eq_ignore_ascii_case(&new)) {
-                        s.expected.push(new.clone());
-                    }
+                if let Some(s) = self.meeting.session.as_mut().filter(|s| s.block == block)
+                    && !s.expected.iter().any(|e| e.eq_ignore_ascii_case(&new))
+                {
+                    s.expected.push(new.clone());
                 }
             }
             MeetingAction::Captured(block, names) => {
@@ -1218,17 +1215,17 @@ impl NcApp {
             let dir = trace::meeting_dir(&key);
             let open = |name: String| WavWriter::create(&dir.join(&name)).ok().map(|w| (name, w));
             let main_is_system = source == notecraft_meeting::Source::System;
-            if source.uses_mic() {
-                if let Some((name, w)) = open(format!("{n}-mic.wav")) {
-                    trace.audio.push(name);
-                    wav_mic = Some(w);
-                }
+            if source.uses_mic()
+                && let Some((name, w)) = open(format!("{n}-mic.wav"))
+            {
+                trace.audio.push(name);
+                wav_mic = Some(w);
             }
-            if split || main_is_system {
-                if let Some((name, w)) = open(format!("{n}-system.wav")) {
-                    trace.audio.push(name);
-                    wav_sys = Some(w);
-                }
+            if (split || main_is_system)
+                && let Some((name, w)) = open(format!("{n}-system.wav"))
+            {
+                trace.audio.push(name);
+                wav_sys = Some(w);
             }
         }
         self.meeting.session = Some(Session {
@@ -1396,10 +1393,10 @@ pub fn name_suggestions(blocks: &[Block], block: u64, j: usize) -> Vec<(String, 
     let n = lines.len() + lines.iter().map(String::len).sum::<usize>();
     SUGGESTIONS.with(|c| {
         let mut c = c.borrow_mut();
-        if let Some((m, v)) = c.get(&block) {
-            if *m == n {
-                return v.clone();
-            }
+        if let Some((m, v)) = c.get(&block)
+            && *m == n
+        {
+            return v.clone();
         }
         let i = blocks.iter().position(|b| b.id == block).unwrap_or(0);
         let page: String = blocks[..i].iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");

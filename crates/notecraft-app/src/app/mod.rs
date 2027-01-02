@@ -5,13 +5,13 @@
 use crate::dbview::{DbAction, DbUi};
 use crate::editor::{Action, EditorState};
 use crate::finder::{Finder, FinderMode};
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::theme::{self, Palette, ThemeChoice};
 use crate::widgets;
 use eframe::egui::{self, Color32, Id, Key, Modifiers, RichText, Stroke, Vec2};
 use notecraft_core::blocks::{Block, BlockKind};
 use notecraft_core::database::ViewKind;
-use notecraft_core::{import_export, sample, DocId, Workspace};
+use notecraft_core::{DocId, Workspace, import_export, sample};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -448,17 +448,16 @@ impl NcApp {
         if app.shot.is_none() && args.open.is_none() {
             app.restore_tabs();
         }
-        if let (Some(title), Some(ws)) = (&args.open, &app.ws) {
-            if let Some(doc) = ws.resolve_title(title) {
-                if let (DocId::Database(db), Some(kind)) = (&doc, &args.view) {
-                    if let Some(v) =
-                        ws.dbs[db].schema.views.iter().find(|v| format!("{:?}", v.kind).eq_ignore_ascii_case(kind))
-                    {
-                        app.dbui.active.insert(db.clone(), v.id.clone());
-                    }
-                }
-                app.current = Some(Target::Doc(doc));
+        if let (Some(title), Some(ws)) = (&args.open, &app.ws)
+            && let Some(doc) = ws.resolve_title(title)
+        {
+            if let (DocId::Database(db), Some(kind)) = (&doc, &args.view)
+                && let Some(v) =
+                    ws.dbs[db].schema.views.iter().find(|v| format!("{:?}", v.kind).eq_ignore_ascii_case(kind))
+            {
+                app.dbui.active.insert(db.clone(), v.id.clone());
             }
+            app.current = Some(Target::Doc(doc));
         }
         match args.panel.as_deref() {
             Some("ai") => app.open_ai(),
@@ -708,10 +707,10 @@ impl NcApp {
 
     pub fn mark_dirty(&mut self) {
         if let Some(t) = self.current.clone() {
-            if let Some((d, _)) = &self.dirty {
-                if *d != t {
-                    self.flush_save();
-                }
+            if let Some((d, _)) = &self.dirty
+                && *d != t
+            {
+                self.flush_save();
             }
             self.dirty = Some((t, Instant::now()));
         }
@@ -798,24 +797,24 @@ impl NcApp {
         let title = Self::unique_title(ws, tr(lang, "new_database"));
         match ws.create_database(parent.as_deref(), &title) {
             Ok(id) => {
-                if let Some(d) = ws.dbs.get_mut(&id) {
-                    if let Some(v) = d.schema.views.first_mut() {
-                        v.kind = kind;
-                        v.name = tr(
-                            lang,
-                            match kind {
-                                ViewKind::Table => "view_table",
-                                ViewKind::Board => "view_board",
-                                ViewKind::List => "view_list",
-                                ViewKind::Gallery => "view_gallery",
-                                ViewKind::Calendar => "view_calendar",
-                                ViewKind::Chart => "view_chart",
-                                ViewKind::Timeline => "view_timeline",
-                                ViewKind::Dashboard => "view_dashboard",
-                            },
-                        )
-                        .to_string();
-                    }
+                if let Some(d) = ws.dbs.get_mut(&id)
+                    && let Some(v) = d.schema.views.first_mut()
+                {
+                    v.kind = kind;
+                    v.name = tr(
+                        lang,
+                        match kind {
+                            ViewKind::Table => "view_table",
+                            ViewKind::Board => "view_board",
+                            ViewKind::List => "view_list",
+                            ViewKind::Gallery => "view_gallery",
+                            ViewKind::Calendar => "view_calendar",
+                            ViewKind::Chart => "view_chart",
+                            ViewKind::Timeline => "view_timeline",
+                            ViewKind::Dashboard => "view_dashboard",
+                        },
+                    )
+                    .to_string();
                 }
                 crate::disk::kept(ws.save_schema(&id));
                 // three empty rows, as a starting point
@@ -981,10 +980,10 @@ impl NcApp {
 
     pub(super) fn do_trash(&mut self, doc: &DocId) {
         self.flush_save();
-        if let Some(ws) = self.ws.as_mut() {
-            if let Err(e) = ws.trash_doc(doc) {
-                self.notify(e.to_string());
-            }
+        if let Some(ws) = self.ws.as_mut()
+            && let Err(e) = ws.trash_doc(doc)
+        {
+            self.notify(e.to_string());
         }
         self.validate_current();
     }
@@ -1193,10 +1192,10 @@ impl eframe::App for NcApp {
                     .show(ui, |ui| self.tab_bar(ui));
             }
             let view = (self.today_open, self.tag_view.is_some(), self.current.clone());
-            if self.shown_view.as_ref().is_some_and(|old| *old != view) {
-                if let Some(ws) = self.ws.as_mut() {
-                    self.dbui.leave(ws);
-                }
+            if self.shown_view.as_ref().is_some_and(|old| *old != view)
+                && let Some(ws) = self.ws.as_mut()
+            {
+                self.dbui.leave(ws);
             }
             self.shown_view = Some(view);
             self.dbui.covered = self.finder.is_some()

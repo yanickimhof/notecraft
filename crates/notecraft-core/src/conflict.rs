@@ -134,7 +134,7 @@ impl Workspace {
                     DocId::Database(_) => {
                         return Err(Error::Invalid(
                             "two versions of a database schema cannot both be kept; choose one".into(),
-                        ))
+                        ));
                     }
                 }
             }

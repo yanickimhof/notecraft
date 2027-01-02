@@ -103,18 +103,16 @@ impl EditorState {
                     cells[r][c] = inline::set_fill("", fill.as_deref());
                 }
             }
-            if copy {
-                if let Some((r0, c0, r1, c1)) = g.selected {
-                    let tsv: Vec<String> = (r0..=r1)
-                        .map(|r| {
-                            (c0..=c1)
-                                .map(|c| inline::strip(&cells[r][c]).replace(['\t', '\n'], " "))
-                                .collect::<Vec<_>>()
-                                .join("\t")
-                        })
-                        .collect();
-                    ctx.copy_text(tsv.join("\n"));
-                }
+            if copy && let Some((r0, c0, r1, c1)) = g.selected {
+                let tsv: Vec<String> = (r0..=r1)
+                    .map(|r| {
+                        (c0..=c1)
+                            .map(|c| inline::strip(&cells[r][c]).replace(['\t', '\n'], " "))
+                            .collect::<Vec<_>>()
+                            .join("\t")
+                    })
+                    .collect();
+                ctx.copy_text(tsv.join("\n"));
             }
             if esc {
                 self.table_sel = None;

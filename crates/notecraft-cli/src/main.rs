@@ -14,7 +14,7 @@
 //! ```
 #![forbid(unsafe_code)]
 
-use notecraft_core::{import_export, Workspace};
+use notecraft_core::{Workspace, import_export};
 mod bench;
 use std::path::PathBuf;
 use std::process::ExitCode;

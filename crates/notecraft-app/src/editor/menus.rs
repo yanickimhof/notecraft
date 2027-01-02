@@ -252,19 +252,20 @@ impl EditorState {
                                     RichText::new(slash_desc(env.lang, it.key)).size(12.0).color(pal.text_secondary),
                                 );
                             });
-                            if resp.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
-                                if let Some(s) = &mut self.slash {
-                                    s.selected = k;
-                                }
+                            if resp.hovered()
+                                && ui.input(|i| i.pointer.delta() != Vec2::ZERO)
+                                && let Some(s) = &mut self.slash
+                            {
+                                s.selected = k;
                             }
                             if resp.clicked() {
                                 deferred.push(Deferred::Slash(i, it.key));
                             }
                         }
-                        if slash.mode == SlashMode::TurnInto {
-                            if let Some(db) = task_boards(ui, env, &blocks[i]) {
-                                deferred.push(Deferred::ToTask(i, db));
-                            }
+                        if slash.mode == SlashMode::TurnInto
+                            && let Some(db) = task_boards(ui, env, &blocks[i])
+                        {
+                            deferred.push(Deferred::ToTask(i, db));
                         }
                     });
             });
@@ -563,12 +564,12 @@ impl EditorState {
                 let id = blocks[i].id;
                 let mut text = remove_chars(&blocks[i].text, 0, strip);
                 // the lines below stay text; a code block takes them all
-                if !matches!(kind, BlockKind::Code { .. }) {
-                    if let Some((first, tail)) = text.split_once('\n') {
-                        let below = Block::paragraph(tail).with_depth(blocks[i].depth);
-                        text = first.to_string();
-                        blocks.insert(i + 1, below);
-                    }
+                if !matches!(kind, BlockKind::Code { .. })
+                    && let Some((first, tail)) = text.split_once('\n')
+                {
+                    let below = Block::paragraph(tail).with_depth(blocks[i].depth);
+                    text = first.to_string();
+                    blocks.insert(i + 1, below);
                 }
                 if kind == BlockKind::Divider {
                     blocks[i].kind = BlockKind::Divider;

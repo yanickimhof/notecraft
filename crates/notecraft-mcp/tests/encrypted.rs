@@ -6,7 +6,7 @@
 
 use notecraft_core::{blocks, vault};
 use notecraft_mcp::{Policy, Server};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 const PASS: &str = "test passphrase, not a real one";

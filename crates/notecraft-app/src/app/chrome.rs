@@ -86,16 +86,16 @@ impl NcApp {
         // on a board that can take something back, the key is for the board
         let board = matches!(self.current, Some(Target::Doc(DocId::Database(_)))) && self.dbui.can_undo();
         let undo = !hidden && !redo && !board && consume(cmd, Key::Z);
-        if undo || redo {
-            if let Some(t) = self.current.clone() {
-                let key = t.key();
-                if let Some(ws) = self.ws.as_mut() {
-                    if let Some(blocks) = Self::blocks_mut(ws, &t) {
-                        let done = if undo { self.editor.undo(&key, blocks) } else { self.editor.redo(&key, blocks) };
-                        if done {
-                            self.mark_dirty();
-                        }
-                    }
+        if (undo || redo)
+            && let Some(t) = self.current.clone()
+        {
+            let key = t.key();
+            if let Some(ws) = self.ws.as_mut()
+                && let Some(blocks) = Self::blocks_mut(ws, &t)
+            {
+                let done = if undo { self.editor.undo(&key, blocks) } else { self.editor.redo(&key, blocks) };
+                if done {
+                    self.mark_dirty();
                 }
             }
         }
@@ -409,10 +409,10 @@ impl NcApp {
                         });
                         ui.separator();
                     }
-                    if let Some(ws) = &self.ws {
-                        if ui.button(crate::platform::text("Copy link  ⌘L")).clicked() {
-                            ui.ctx().copy_text(format!("[[{}]]", ws.title(&doc)));
-                        }
+                    if let Some(ws) = &self.ws
+                        && ui.button(crate::platform::text("Copy link  ⌘L")).clicked()
+                    {
+                        ui.ctx().copy_text(format!("[[{}]]", ws.title(&doc)));
                     }
                     if matches!(doc, DocId::Page(_)) {
                         ui.add_space(2.0);
@@ -438,10 +438,10 @@ impl NcApp {
                         self.notify(e.to_string());
                     }
                 }
-                if let (true, DocId::Page(id)) = (archive, &doc) {
-                    if !self.guard_live(GuardAction::Archive(id.clone())) {
-                        self.do_archive(id);
-                    }
+                if let (true, DocId::Page(id)) = (archive, &doc)
+                    && !self.guard_live(GuardAction::Archive(id.clone()))
+                {
+                    self.do_archive(id);
                 }
                 if let Some(f) = export_as {
                     self.export_page_format(&doc, f, subpages);
@@ -453,10 +453,8 @@ impl NcApp {
                     let ctx = ui.ctx().clone();
                     self.pub_act(&ctx, pid, act);
                 }
-                if remind {
-                    if let DocId::Page(pid) = &doc {
-                        self.edit_reminder(pid);
-                    }
+                if remind && let DocId::Page(pid) = &doc {
+                    self.edit_reminder(pid);
                 }
                 if present {
                     let ctx = ui.ctx().clone();
@@ -491,12 +489,11 @@ impl NcApp {
                 if export {
                     self.export_doc(&doc, subpages);
                 }
-                if duplicate {
-                    if let (Some(ws), DocId::Page(id)) = (self.ws.as_mut(), &doc) {
-                        if let Ok(n) = ws.duplicate_page(id) {
-                            self.navigate(Target::Doc(DocId::Page(n)));
-                        }
-                    }
+                if duplicate
+                    && let (Some(ws), DocId::Page(id)) = (self.ws.as_mut(), &doc)
+                    && let Ok(n) = ws.duplicate_page(id)
+                {
+                    self.navigate(Target::Doc(DocId::Page(n)));
                 }
                 if trash {
                     self.trash_doc(&doc);
@@ -514,10 +511,10 @@ impl NcApp {
                         self.t("add_to_favorites")
                     });
                     widgets::a11y(&r, if fav { self.t("remove_from_favorites") } else { self.t("add_to_favorites") });
-                    if r.clicked() {
-                        if let Some(ws) = self.ws.as_mut() {
-                            crate::disk::kept(ws.set_favorite(&doc, !fav));
-                        }
+                    if r.clicked()
+                        && let Some(ws) = self.ws.as_mut()
+                    {
+                        crate::disk::kept(ws.set_favorite(&doc, !fav));
                     }
                 }
                 if let Some(ws) = &self.ws {
@@ -623,10 +620,10 @@ impl NcApp {
             });
         });
         // pages still live on the web are not deleted for good before being unpublished
-        if let Some(d) = delete.clone() {
-            if self.guard_live(GuardAction::DeleteForever(d)) {
-                delete = None;
-            }
+        if let Some(d) = delete.clone()
+            && self.guard_live(GuardAction::DeleteForever(d))
+        {
+            delete = None;
         }
         if empty && self.guard_live(GuardAction::EmptyTrash) {
             empty = false;

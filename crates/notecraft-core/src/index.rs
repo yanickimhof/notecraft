@@ -6,7 +6,7 @@
 //! `[[mention]]` link table used for backlinks.
 
 use crate::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use std::path::Path;
 
 const SCHEMA_VERSION: i64 = 1;
@@ -308,11 +308,7 @@ pub fn fts_query(input: &str) -> Option<String> {
         .filter(|w| !w.is_empty())
         .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
         .collect();
-    if words.is_empty() {
-        None
-    } else {
-        Some(words.join(" "))
-    }
+    if words.is_empty() { None } else { Some(words.join(" ")) }
 }
 
 #[cfg(test)]

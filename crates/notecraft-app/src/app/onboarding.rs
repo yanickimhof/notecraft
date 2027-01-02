@@ -161,15 +161,13 @@ impl NcApp {
                 }
             });
         });
-        if pick {
-            if let Some(dir) = rfd::FileDialog::new().set_title(self.t("open_folder")).pick_folder() {
-                if is_too_broad(&dir) {
-                    let m = self.t("workspace_too_broad").to_string();
-                    self.notify(m);
-                } else {
-                    self.onboard.folder = Some(dir);
-                    go = Some(2);
-                }
+        if pick && let Some(dir) = rfd::FileDialog::new().set_title(self.t("open_folder")).pick_folder() {
+            if is_too_broad(&dir) {
+                let m = self.t("workspace_too_broad").to_string();
+                self.notify(m);
+            } else {
+                self.onboard.folder = Some(dir);
+                go = Some(2);
             }
         }
         if download {

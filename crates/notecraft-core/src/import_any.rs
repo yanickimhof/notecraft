@@ -5,10 +5,10 @@ use crate::blocks;
 use crate::import_docx::{import_docx, looks_like_docx};
 use crate::import_enex::{import_enex, looks_like_enex};
 use crate::import_export::{
-    clean_title, import_markdown_file, import_markdown_folder_with, localize_assets, plain_entry, take_title,
-    ImportReport, Lookup,
+    ImportReport, Lookup, clean_title, import_markdown_file, import_markdown_folder_with, localize_assets, plain_entry,
+    take_title,
 };
-use crate::import_html::{html_to_markdown, Res};
+use crate::import_html::{Res, html_to_markdown};
 use crate::import_zip::{extract_zip, looks_like_zip};
 use crate::workspace::Workspace;
 use crate::{Error, Result};
@@ -76,11 +76,7 @@ fn children(dir: &Path) -> Vec<PathBuf> {
 
 fn has_ext_deep(dir: &Path, wanted: &[&str], depth: usize) -> bool {
     children(dir).iter().any(|p| {
-        if p.is_dir() {
-            depth < 6 && has_ext_deep(p, wanted, depth + 1)
-        } else {
-            wanted.contains(&ext(p).as_str())
-        }
+        if p.is_dir() { depth < 6 && has_ext_deep(p, wanted, depth + 1) } else { wanted.contains(&ext(p).as_str()) }
     })
 }
 
@@ -135,7 +131,10 @@ pub fn detect(path: &Path) -> Result<Source> {
         "html" | "htm" | "xhtml" => Ok(Source::Html),
         "csv" => Ok(Source::Csv),
         "md" | "markdown" | "txt" => Ok(Source::Markdown),
-        _ => Err(Error::Invalid(format!("{}: unsupported format (Markdown, HTML, Word, Evernote, CSV, Obsidian, Bear and Joplin exports are supported)", path.display()))),
+        _ => Err(Error::Invalid(format!(
+            "{}: unsupported format (Markdown, HTML, Word, Evernote, CSV, Obsidian, Bear and Joplin exports are supported)",
+            path.display()
+        ))),
     }
 }
 
@@ -171,12 +170,12 @@ fn index_files(root: &Path) -> BTreeMap<String, PathBuf> {
                 if depth < 20 {
                     stack.push((p, depth + 1));
                 }
-            } else if !matches!(ext(&p).as_str(), "md" | "markdown") {
-                if let Some(n) = p.file_name() {
-                    // named from the top of the vault, where the import looks them up
-                    if let Ok(rel) = p.strip_prefix(root) {
-                        m.entry(n.to_string_lossy().to_lowercase()).or_insert(rel.to_path_buf());
-                    }
+            } else if !matches!(ext(&p).as_str(), "md" | "markdown")
+                && let Some(n) = p.file_name()
+            {
+                // named from the top of the vault, where the import looks them up
+                if let Ok(rel) = p.strip_prefix(root) {
+                    m.entry(n.to_string_lossy().to_lowercase()).or_insert(rel.to_path_buf());
                 }
             }
         }
@@ -230,19 +229,19 @@ pub fn obsidian_to_markdown(text: &str, files: &BTreeMap<String, PathBuf>) -> St
         }
         // callouts: `> [!tip] Title`
         let t = line.trim_start();
-        if let Some(r) = t.strip_prefix("> [!").or_else(|| t.strip_prefix(">[!")) {
-            if let Some(end) = r.find(']') {
-                let kind = r[..end].trim_end_matches(['+', '-']).to_lowercase();
-                let title = r[end + 1..].trim_start_matches(['+', '-']).trim();
-                let indent = &line[..line.len() - t.len()];
-                out.push_str(&format!("{indent}> [!NOTE]\n"));
-                out.push_str(&format!(
-                    "{indent}> {} {}\n",
-                    callout_icon(&kind),
-                    if title.is_empty() { &kind } else { title }
-                ));
-                continue;
-            }
+        if let Some(r) = t.strip_prefix("> [!").or_else(|| t.strip_prefix(">[!"))
+            && let Some(end) = r.find(']')
+        {
+            let kind = r[..end].trim_end_matches(['+', '-']).to_lowercase();
+            let title = r[end + 1..].trim_start_matches(['+', '-']).trim();
+            let indent = &line[..line.len() - t.len()];
+            out.push_str(&format!("{indent}> [!NOTE]\n"));
+            out.push_str(&format!(
+                "{indent}> {} {}\n",
+                callout_icon(&kind),
+                if title.is_empty() { &kind } else { title }
+            ));
+            continue;
         }
         out.push_str(&links(line, files));
         out.push('\n');
@@ -430,13 +429,13 @@ fn html_links_to_md(md: &str) -> String {
         rest = &rest[i + 2..];
         if let Some(e) = rest.find(')') {
             let target = &rest[..e];
-            if !target.contains("://") {
-                if let Some(t) = target.strip_suffix(".html").or_else(|| target.strip_suffix(".htm")) {
-                    out.push_str(t);
-                    out.push_str(".md");
-                    rest = &rest[e..];
-                    continue;
-                }
+            if !target.contains("://")
+                && let Some(t) = target.strip_suffix(".html").or_else(|| target.strip_suffix(".htm"))
+            {
+                out.push_str(t);
+                out.push_str(".md");
+                rest = &rest[e..];
+                continue;
             }
         }
     }
@@ -637,11 +636,7 @@ fn merge(into: &mut ImportReport, from: ImportReport) {
 fn display_name(p: &Path) -> String {
     let n = p.file_stem().or_else(|| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let n = clean_title(&n);
-    if n.is_empty() {
-        "Import".to_string()
-    } else {
-        n
-    }
+    if n.is_empty() { "Import".to_string() } else { n }
 }
 
 /// A folder that holds a single sub-folder is usually the real root (zips do that).
@@ -878,9 +873,9 @@ mod tests {
         let a = w.resolve_title("A").unwrap();
         let blocks = w.blocks(&a).unwrap();
         assert!(blocks.iter().any(|b| b.text.contains("[[B]]")));
-        assert!(blocks
-            .iter()
-            .any(|b| matches!(&b.kind, blocks::BlockKind::Image { path } if path.starts_with("assets/"))));
+        assert!(
+            blocks.iter().any(|b| matches!(&b.kind, blocks::BlockKind::Image { path } if path.starts_with("assets/")))
+        );
     }
 
     #[test]

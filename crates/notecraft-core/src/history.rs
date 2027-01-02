@@ -27,12 +27,13 @@ impl<T: Clone + PartialEq> History<T> {
     /// Record the state *before* a change. `group` merges bursts (e.g. typing
     /// in one block); `now_ms` is a monotonic timestamp in milliseconds.
     pub fn record(&mut self, before: &T, group: Option<&str>, now_ms: u128) {
-        if let (Some(g), Some((lg, t))) = (group, &self.last_group) {
-            if g == lg && now_ms.saturating_sub(*t) < self.merge_window_ms {
-                self.last_group = Some((g.to_string(), now_ms));
-                self.redo.clear();
-                return;
-            }
+        if let (Some(g), Some((lg, t))) = (group, &self.last_group)
+            && g == lg
+            && now_ms.saturating_sub(*t) < self.merge_window_ms
+        {
+            self.last_group = Some((g.to_string(), now_ms));
+            self.redo.clear();
+            return;
         }
         if self.undo.last() != Some(before) {
             self.undo.push(before.clone());

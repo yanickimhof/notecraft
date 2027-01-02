@@ -41,11 +41,11 @@ impl Workspace {
                 return;
             }
             for title in mentions(blocks) {
-                if let Some(to) = self.resolve_title(&title) {
-                    if to != from {
-                        let (a, b) = if from < to { (from.clone(), to) } else { (to, from.clone()) };
-                        pairs.insert((a, b));
-                    }
+                if let Some(to) = self.resolve_title(&title)
+                    && to != from
+                {
+                    let (a, b) = if from < to { (from.clone(), to) } else { (to, from.clone()) };
+                    pairs.insert((a, b));
                 }
             }
         };

@@ -7,12 +7,12 @@ use crate::app::{NcApp, Target};
 use crate::i18n::tr;
 use crate::widgets;
 use eframe::egui::{self, Color32, CornerRadius, Id, RichText, Vec2};
-use notecraft_ai::{build_prompt, keychain, AiAction, AiError, Engine, Timeouts};
+use notecraft_ai::{AiAction, AiError, Engine, Timeouts, build_prompt, keychain};
 use notecraft_core::blocks::{self, Block};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -173,13 +173,9 @@ pub(crate) fn ask_parts(
         let answer = ask(prompt);
         let raised = notecraft_ai::take_warnings();
         parts.push(answer?.trim().to_string());
-        warnings.extend(raised.into_iter().map(|w| {
-            if prompts.len() > 1 {
-                format!("{}/{}: {w}", i + 1, prompts.len())
-            } else {
-                w
-            }
-        }));
+        warnings.extend(
+            raised.into_iter().map(|w| if prompts.len() > 1 { format!("{}/{}: {w}", i + 1, prompts.len()) } else { w }),
+        );
         part_done();
     }
     Ok((parts.join("\n\n"), warnings))
@@ -293,15 +289,14 @@ impl NcApp {
             return;
         }
         let mut selection = None;
-        if let (Some((bid, a, b)), Some(ws)) = (self.editor.last_selection, self.ws.as_mut()) {
-            if let Some(blocks) = NcApp::blocks_mut(ws, &target) {
-                if let Some(bl) = blocks.iter().find(|x| x.id == bid) {
-                    let text: String = bl.text.chars().skip(a).take(b - a).collect();
-                    let plain = notecraft_core::inline::strip(&text);
-                    if !plain.trim().is_empty() {
-                        selection = Some((bid, a, b, plain));
-                    }
-                }
+        if let (Some((bid, a, b)), Some(ws)) = (self.editor.last_selection, self.ws.as_mut())
+            && let Some(blocks) = NcApp::blocks_mut(ws, &target)
+            && let Some(bl) = blocks.iter().find(|x| x.id == bid)
+        {
+            let text: String = bl.text.chars().skip(a).take(b - a).collect();
+            let plain = notecraft_core::inline::strip(&text);
+            if !plain.trim().is_empty() {
+                selection = Some((bid, a, b, plain));
             }
         }
         self.ai.ctx = Some(AiContext { target, selection });
@@ -314,8 +309,8 @@ impl NcApp {
 
     /// Download `model` into Ollama; the list is asked again when it is done.
     pub fn start_pull(&mut self, model: &str) {
-        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
         if self.ai.pull.is_some() {
             return;
         }
@@ -518,19 +513,19 @@ impl NcApp {
         let (parts_done, chars) = (self.ai.parts_done.clone(), self.ai.chars.clone());
         std::thread::spawn(move || {
             // no model chosen yet: use the first one already installed (never download)
-            if let Engine::Ollama { url, model } = &mut engine {
-                if model.trim().is_empty() {
-                    let list = if installed.is_empty() {
-                        notecraft_ai::ollama_models(url, Timeouts::default()).unwrap_or_default()
-                    } else {
-                        installed
-                    };
-                    match notecraft_ai::pick_chat_model(&list) {
-                        Some(m) => *model = m,
-                        None => {
-                            let _ = tx.send(Err(AiError::ModelMissing { model: "—".into(), installed: vec![] }));
-                            return;
-                        }
+            if let Engine::Ollama { url, model } = &mut engine
+                && model.trim().is_empty()
+            {
+                let list = if installed.is_empty() {
+                    notecraft_ai::ollama_models(url, Timeouts::default()).unwrap_or_default()
+                } else {
+                    installed
+                };
+                match notecraft_ai::pick_chat_model(&list) {
+                    Some(m) => *model = m,
+                    None => {
+                        let _ = tx.send(Err(AiError::ModelMissing { model: "—".into(), installed: vec![] }));
+                        return;
                     }
                 }
             }
@@ -570,10 +565,10 @@ impl NcApp {
             if let Ok(r) = rx.try_recv() {
                 match r {
                     Ok(list) => {
-                        if self.prefs.ai.ollama_model.is_empty() {
-                            if let Some(m) = notecraft_ai::pick_chat_model(&list) {
-                                self.prefs.ai.ollama_model = m;
-                            }
+                        if self.prefs.ai.ollama_model.is_empty()
+                            && let Some(m) = notecraft_ai::pick_chat_model(&list)
+                        {
+                            self.prefs.ai.ollama_model = m;
                         }
                         self.ai.models_error = None;
                         self.ai.models = list;
@@ -979,8 +974,8 @@ impl NcApp {
 
 /// The draft as rich text (titles, bullets, bold, italics, code) instead of raw Markdown.
 fn draft_view(ui: &mut egui::Ui, pal: &crate::theme::Palette, text: &str, width: f32) {
-    use eframe::egui::text::{LayoutJob, TextFormat};
     use eframe::egui::FontId;
+    use eframe::egui::text::{LayoutJob, TextFormat};
     use notecraft_core::blocks::BlockKind;
     let mut number = 0usize;
     for b in blocks::from_markdown(text) {

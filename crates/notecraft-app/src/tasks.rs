@@ -1,10 +1,10 @@
 //! A line of a page sent to a board as a task. The line stays and shows where it went.
 
 use crate::app::{NcApp, Target};
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use notecraft_core::blocks::{Block, BlockKind};
 use notecraft_core::database::{PropKind, PropValue, StatusGroup};
-use notecraft_core::{inline, DocId, Workspace};
+use notecraft_core::{DocId, Workspace, inline};
 
 /// Databases a task can go to: those with a status, neither trashed nor locked.
 pub fn boards(ws: &Workspace) -> Vec<(String, String)> {
@@ -19,7 +19,7 @@ pub fn boards(ws: &Workspace) -> Vec<(String, String)> {
     found
 }
 
-pub use notecraft_core::cards::{card_of, pull_checks, push_checks, state_of, CARD_URL};
+pub use notecraft_core::cards::{CARD_URL, card_of, pull_checks, push_checks, state_of};
 pub use notecraft_core::kanban::{move_card, next_reminder, renew};
 
 /// A card in the first list of `db`, titled after the line, with a note of where it comes from.
@@ -83,13 +83,11 @@ fn tie_line(ws: &mut Workspace, target: &Target, block: u64, db: &str, lang: Lan
     let title = if sealed { tr(lang, "task_protected").to_string() } else { found };
     let rid = add_task(ws, db, &title, &from).map_err(|e| e.to_string())?;
     // a line already ticked gives a completed card
-    if ticked {
-        if let Some((status, false)) = state_of(ws, db, &rid) {
-            let done = status.options.iter().find(|o| o.group == Some(StatusGroup::Complete));
-            if let (Some(o), Some(row)) = (done, ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(&rid))) {
-                row.set_value(&status, PropValue::Select(o.name.clone()));
-                ws.save_row(db, &rid).map_err(|e| e.to_string())?;
-            }
+    if ticked && let Some((status, false)) = state_of(ws, db, &rid) {
+        let done = status.options.iter().find(|o| o.group == Some(StatusGroup::Complete));
+        if let (Some(o), Some(row)) = (done, ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(&rid))) {
+            row.set_value(&status, PropValue::Select(o.name.clone()));
+            ws.save_row(db, &rid).map_err(|e| e.to_string())?;
         }
     }
     if let Some(b) = NcApp::blocks_mut(ws, target).and_then(|bs| bs.iter_mut().find(|b| b.id == block)) {

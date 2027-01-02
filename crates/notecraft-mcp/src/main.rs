@@ -82,10 +82,10 @@ fn main() {
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(reply) = server.handle_line(&line) {
-            if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
-                break;
-            }
+        if let Some(reply) = server.handle_line(&line)
+            && writeln!(out, "{reply}").and_then(|_| out.flush()).is_err()
+        {
+            break;
         }
     }
 }

@@ -34,11 +34,13 @@ fn push(out: &mut Vec<Segment>, range: Range<usize>, marker: bool, style: &Style
     if range.is_empty() {
         return;
     }
-    if let Some(last) = out.last_mut() {
-        if last.marker == marker && last.style == *style && last.range.end == range.start {
-            last.range.end = range.end;
-            return;
-        }
+    if let Some(last) = out.last_mut()
+        && last.marker == marker
+        && last.style == *style
+        && last.range.end == range.start
+    {
+        last.range.end = range.end;
+        return;
     }
     out.push(Segment { range, marker, style: style.clone() });
 }
@@ -83,23 +85,18 @@ pub fn is_under(cell: &str) -> bool {
 /// The cell merged with the one above (`true`) or free again; its text and merges are kept.
 pub fn set_under(cell: &str, under: bool) -> String {
     let rest = up_prefix(cell).1;
-    if under {
-        format!("{UP_MARK}{rest}")
-    } else {
-        rest.to_string()
-    }
+    if under { format!("{UP_MARK}{rest}") } else { rest.to_string() }
 }
 
 /// How many columns a table cell covers (stored as a hidden `<!--span:N-->` at its start) and the rest of
 /// the cell. A cell covered by the one on its left has a span of 0.
 fn span_prefix(cell: &str) -> (usize, &str) {
     let cell = up_prefix(cell).1;
-    if let Some(tail) = cell.strip_prefix(SPAN_OPEN) {
-        if let Some(close) = tail.find("-->") {
-            if let Ok(n) = tail[..close].parse::<usize>() {
-                return (n, &tail[close + 3..]);
-            }
-        }
+    if let Some(tail) = cell.strip_prefix(SPAN_OPEN)
+        && let Some(close) = tail.find("-->")
+        && let Ok(n) = tail[..close].parse::<usize>()
+    {
+        return (n, &tail[close + 3..]);
     }
     (1, cell)
 }
@@ -171,13 +168,14 @@ fn parse_range(text: &str, start: usize, end: usize, base: &Style, out: &mut Vec
         let Some(c) = rest.chars().next() else { break };
         let clen = c.len_utf8();
         // table cell fill, hidden: <!--bg:NAME-->
-        if i == start && base == &Style::default() {
-            if let Some((name, len)) = fill_prefix(rest) {
-                let _ = name;
-                push(out, i..i + len, true, &style);
-                i += len;
-                continue;
-            }
+        if i == start
+            && base == &Style::default()
+            && let Some((name, len)) = fill_prefix(rest)
+        {
+            let _ = name;
+            push(out, i..i + len, true, &style);
+            i += len;
+            continue;
         }
         // escapes
         if c == '\\' && i + 1 < end && (bytes[i + 1] as char).is_ascii_punctuation() {
@@ -187,64 +185,63 @@ fn parse_range(text: &str, start: usize, end: usize, base: &Style, out: &mut Vec
             continue;
         }
         // inline code
-        if c == '`' {
-            if let Some(close) = find_from(text, i + 1, end, "`") {
+        if c == '`'
+            && let Some(close) = find_from(text, i + 1, end, "`")
+        {
+            let mut s = style.clone();
+            s.code = true;
+            push(out, i..i + 1, true, &s);
+            push(out, i + 1..close, false, &s);
+            push(out, close..close + 1, true, &s);
+            i = close + 1;
+            continue;
+        }
+        // mention
+        if rest.starts_with("[[")
+            && let Some(close) = find_from(text, i + 2, end, "]]")
+        {
+            let title = &text[i + 2..close];
+            if !title.is_empty() && !title.contains('\n') {
                 let mut s = style.clone();
-                s.code = true;
+                s.mention = Some(title.to_string());
+                push(out, i..i + 2, true, &s);
+                push(out, i + 2..close, false, &s);
+                push(out, close..close + 2, true, &s);
+                i = close + 2;
+                continue;
+            }
+        }
+        // link [text](url)
+        if c == '['
+            && let Some(mid) = find_from(text, i + 1, end, "](")
+            && let Some(close) = find_from(text, mid + 2, end, ")")
+        {
+            let url = &text[mid + 2..close];
+            if !url.contains(' ') && !text[i + 1..mid].contains('[') {
+                let mut s = style.clone();
+                s.link = Some(url.to_string());
                 push(out, i..i + 1, true, &s);
-                push(out, i + 1..close, false, &s);
-                push(out, close..close + 1, true, &s);
+                parse_range(text, i + 1, mid, &s, out);
+                push(out, mid..close + 1, true, &s);
                 i = close + 1;
                 continue;
             }
         }
-        // mention
-        if rest.starts_with("[[") {
-            if let Some(close) = find_from(text, i + 2, end, "]]") {
-                let title = &text[i + 2..close];
-                if !title.is_empty() && !title.contains('\n') {
-                    let mut s = style.clone();
-                    s.mention = Some(title.to_string());
-                    push(out, i..i + 2, true, &s);
-                    push(out, i + 2..close, false, &s);
-                    push(out, close..close + 2, true, &s);
-                    i = close + 2;
-                    continue;
-                }
-            }
-        }
-        // link [text](url)
-        if c == '[' {
-            if let Some(mid) = find_from(text, i + 1, end, "](") {
-                if let Some(close) = find_from(text, mid + 2, end, ")") {
-                    let url = &text[mid + 2..close];
-                    if !url.contains(' ') && !text[i + 1..mid].contains('[') {
-                        let mut s = style.clone();
-                        s.link = Some(url.to_string());
-                        push(out, i..i + 1, true, &s);
-                        parse_range(text, i + 1, mid, &s, out);
-                        push(out, mid..close + 1, true, &s);
-                        i = close + 1;
-                        continue;
-                    }
-                }
-            }
-        }
         // text colour
-        if let Some(tail) = rest.strip_prefix(COLOR_OPEN) {
-            if let Some(gt) = tail.find("\">") {
-                let name = &tail[..gt];
-                let open_len = COLOR_OPEN.len() + gt + 2;
-                if !name.is_empty()
-                    && name.len() <= 12
-                    && name.chars().all(|c| c.is_ascii_lowercase())
-                    && find_from(text, i + open_len, end, "</span>").is_some()
-                {
-                    style.color = Some(name.to_string());
-                    push(out, i..i + open_len, true, &style);
-                    i += open_len;
-                    continue;
-                }
+        if let Some(tail) = rest.strip_prefix(COLOR_OPEN)
+            && let Some(gt) = tail.find("\">")
+        {
+            let name = &tail[..gt];
+            let open_len = COLOR_OPEN.len() + gt + 2;
+            if !name.is_empty()
+                && name.len() <= 12
+                && name.chars().all(|c| c.is_ascii_lowercase())
+                && find_from(text, i + open_len, end, "</span>").is_some()
+            {
+                style.color = Some(name.to_string());
+                push(out, i..i + open_len, true, &style);
+                i += open_len;
+                continue;
             }
         }
         if rest.starts_with("</span>") && style.color != base.color {
@@ -254,16 +251,16 @@ fn parse_range(text: &str, start: usize, end: usize, base: &Style, out: &mut Vec
             continue;
         }
         // highlight
-        if let Some(tail) = rest.strip_prefix(MARK_OPEN) {
-            if let Some(gt) = tail.find("\">") {
-                let name = &tail[..gt];
-                let open_len = MARK_OPEN.len() + gt + 2;
-                if highlight_hex(name, false).is_some() && find_from(text, i + open_len, end, "</mark>").is_some() {
-                    style.mark = Some(name.to_string());
-                    push(out, i..i + open_len, true, &style);
-                    i += open_len;
-                    continue;
-                }
+        if let Some(tail) = rest.strip_prefix(MARK_OPEN)
+            && let Some(gt) = tail.find("\">")
+        {
+            let name = &tail[..gt];
+            let open_len = MARK_OPEN.len() + gt + 2;
+            if highlight_hex(name, false).is_some() && find_from(text, i + open_len, end, "</mark>").is_some() {
+                style.mark = Some(name.to_string());
+                push(out, i..i + open_len, true, &style);
+                i += open_len;
+                continue;
             }
         }
         if rest.starts_with("</mark>") && style.mark != base.mark {
@@ -352,10 +349,10 @@ pub fn plain(text: &str) -> String {
     let mut out = String::new();
     let mut link: Option<(String, usize)> = None;
     let close = |out: &mut String, link: &mut Option<(String, usize)>| {
-        if let Some((url, start)) = link.take() {
-            if out[start..] != url {
-                out.push_str(&format!(" ({url})"));
-            }
+        if let Some((url, start)) = link.take()
+            && out[start..] != url
+        {
+            out.push_str(&format!(" ({url})"));
         }
     };
     for s in parse(text).into_iter().filter(|s| !s.marker) {
@@ -373,10 +370,11 @@ pub fn plain(text: &str) -> String {
 pub fn mentions(text: &str) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     for s in parse(text) {
-        if let Some(m) = s.style.mention {
-            if !s.marker && !v.contains(&m) {
-                v.push(m);
-            }
+        if let Some(m) = s.style.mention
+            && !s.marker
+            && !v.contains(&m)
+        {
+            v.push(m);
         }
     }
     v
@@ -643,12 +641,12 @@ fn open_tags(s: &str, open: &str, close: &str) -> Vec<String> {
     let mut i = 0;
     while i < s.len() {
         let rest = &s[i..];
-        if rest.starts_with(open) {
-            if let Some(gt) = rest.find("\">") {
-                stack.push(rest[..gt + 2].to_string());
-                i += gt + 2;
-                continue;
-            }
+        if rest.starts_with(open)
+            && let Some(gt) = rest.find("\">")
+        {
+            stack.push(rest[..gt + 2].to_string());
+            i += gt + 2;
+            continue;
         }
         if rest.starts_with(close) {
             stack.pop();
@@ -665,11 +663,11 @@ fn strip_tags(text: &str, open: &str, close: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while !rest.is_empty() {
-        if let Some(tail) = rest.strip_prefix(open) {
-            if let Some(gt) = tail.find("\">") {
-                rest = &tail[gt + 2..];
-                continue;
-            }
+        if let Some(tail) = rest.strip_prefix(open)
+            && let Some(gt) = tail.find("\">")
+        {
+            rest = &tail[gt + 2..];
+            continue;
         }
         if let Some(tail) = rest.strip_prefix(close) {
             rest = tail;
@@ -1128,9 +1126,9 @@ mod tests {
         assert_eq!(t, "hello <span style=\"color:red\">big</span> world");
         assert_eq!(strip(&t), "hello big world");
         let seg = parse(&t);
-        assert!(seg
-            .iter()
-            .any(|s| !s.marker && s.style.color.as_deref() == Some("red") && &t[s.range.clone()] == "big"));
+        assert!(
+            seg.iter().any(|s| !s.marker && s.style.color.as_deref() == Some("red") && &t[s.range.clone()] == "big")
+        );
         // selection is exactly the coloured text: change it, then reset it
         let (t2, sel2) = set_color(&t, sel, Some("blue"));
         assert_eq!(t2, "hello <span style=\"color:blue\">big</span> world");
@@ -1188,9 +1186,11 @@ mod fill_tests {
     #[test]
     fn highlight_is_parsed_set_and_removed_alongside_colour() {
         let t = "hello <mark class=\"yellow\">big</mark> world";
-        assert!(parse(t)
-            .iter()
-            .any(|s| !s.marker && s.style.mark.as_deref() == Some("yellow") && &t[s.range.clone()] == "big"));
+        assert!(
+            parse(t)
+                .iter()
+                .any(|s| !s.marker && s.style.mark.as_deref() == Some("yellow") && &t[s.range.clone()] == "big")
+        );
         assert_eq!(strip(t), "hello big world");
         let (t2, sel) = set_highlight("hello big world", (6, 9), Some("green"));
         assert_eq!(t2, "hello <mark class=\"green\">big</mark> world");

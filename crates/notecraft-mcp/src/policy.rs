@@ -114,7 +114,10 @@ impl Policy {
     ) -> Result<std::path::PathBuf, ToolError> {
         use std::path::{Component, Path, PathBuf};
         let deny = |why: &str| {
-            ToolError::Denied(format!("{}: {why}. Put the file in a normal folder under your home folder, or start the server with --files-root <folder>.", path.display()))
+            ToolError::Denied(format!(
+                "{}: {why}. Put the file in a normal folder under your home folder, or start the server with --files-root <folder>.",
+                path.display()
+            ))
         };
         if !path.is_absolute() {
             return Err(ToolError::Failed(format!("{}: give an absolute path", path.display())));

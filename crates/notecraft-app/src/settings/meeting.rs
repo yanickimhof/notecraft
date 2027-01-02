@@ -28,7 +28,7 @@ impl NcApp {
     }
 
     pub(super) fn meeting_card(&mut self, ui: &mut Ui) {
-        use crate::widgets::{cycle, srow, srow_tip, Glyph};
+        use crate::widgets::{Glyph, cycle, srow, srow_tip};
         let pal = self.pal;
         let lang = self.prefs.lang;
         let note = |ui: &mut Ui, text: &str, color: egui::Color32| {

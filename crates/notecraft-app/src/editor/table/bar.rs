@@ -72,18 +72,20 @@ impl EditorState {
             ui.painter().rect_stroke(area, 0.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
             // above the column strip when the first row is part of the selection
             anchor = Some(if r0 == 0 { area.translate(Vec2::new(0.0, -STRIP_H)) } else { area });
-        } else if let Some((tb, r, c, a, b)) = self.table_range {
-            if tb == bid && r < g.rows && c < g.cols {
-                // a plain click: the bar sits above the whole table, so it never hides a neighbouring cell
-                anchor = Some(if a == b || r == 0 {
-                    got.cell_rects[0][c].translate(Vec2::new(0.0, -STRIP_H))
-                } else {
-                    got.cell_rects[r][c]
-                });
-                single = Some((r, c));
-                let body = inline::split_fill(&cells[r][c]).1;
-                under_caret = link_target_at(body, a).map(|(_, d0, d1)| body[d0..d1].to_string());
-            }
+        } else if let Some((tb, r, c, a, b)) = self.table_range
+            && tb == bid
+            && r < g.rows
+            && c < g.cols
+        {
+            // a plain click: the bar sits above the whole table, so it never hides a neighbouring cell
+            anchor = Some(if a == b || r == 0 {
+                got.cell_rects[0][c].translate(Vec2::new(0.0, -STRIP_H))
+            } else {
+                got.cell_rects[r][c]
+            });
+            single = Some((r, c));
+            let body = inline::split_fill(&cells[r][c]).1;
+            under_caret = link_target_at(body, a).map(|(_, d0, d1)| body[d0..d1].to_string());
         }
         let Some(anchor) = anchor.filter(|_| self.table_link.as_ref().is_none_or(|l| l.0 != bid)) else {
             // only the table that showed the bar closes it, not the other tables of the page

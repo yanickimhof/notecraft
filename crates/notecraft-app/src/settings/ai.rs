@@ -39,11 +39,7 @@ impl NcApp {
             self.refresh_models();
         }
         if self.ai.models_error.is_some() {
-            if notecraft_ai::ollama_installed() {
-                OllamaState::Stopped
-            } else {
-                OllamaState::Missing
-            }
+            if notecraft_ai::ollama_installed() { OllamaState::Stopped } else { OllamaState::Missing }
         } else if self.ai.models_loading.is_some() && self.ai.models.is_empty() {
             OllamaState::Checking
         } else if self.ai.models.is_empty() {
@@ -84,17 +80,13 @@ impl NcApp {
             keychain::Provider::OpenAi => (&self.ai.openai_models, notecraft_ai::OPENAI_FALLBACK_MODELS),
             keychain::Provider::Grok => (&self.ai.grok_models, notecraft_ai::GROK_FALLBACK_MODELS),
         };
-        if list.is_empty() {
-            fallback.iter().map(|m| m.to_string()).collect()
-        } else {
-            list.clone()
-        }
+        if list.is_empty() { fallback.iter().map(|m| m.to_string()).collect() } else { list.clone() }
     }
 
     /// The AI lines. First: where the text goes, as icons (this Mac, Claude, OpenAI, Grok), with the
     /// key of a cloud service. Second: the model, in a small menu.
     pub(super) fn ai_row(&mut self, ui: &mut Ui) {
-        use crate::widgets::{icon_action, icon_choice, model_row, srow, srow_tip, text_link, Glyph};
+        use crate::widgets::{Glyph, icon_action, icon_choice, model_row, srow, srow_tip, text_link};
         let pal = self.pal;
         let lang = self.prefs.lang;
         let engine = self.prefs.ai.engine;

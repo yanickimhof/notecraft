@@ -2,8 +2,8 @@
 //! images and attachments. Files of several hundred megabytes are read note by note.
 
 use crate::blocks;
-use crate::import_export::{take_title, ImportReport};
-use crate::import_html::{html_to_markdown, Res};
+use crate::import_export::{ImportReport, take_title};
+use crate::import_html::{Res, html_to_markdown};
 use crate::workspace::Workspace;
 use crate::{Error, Result};
 use base64::Engine;
@@ -178,10 +178,10 @@ pub fn import_enex(ws: &mut Workspace, file: &Path, parent: Option<&str>, name: 
     loop {
         // read until a whole note is in the buffer
         let (start, end) = loop {
-            if let Some(s) = find(&buf, b"<note>", 0).or_else(|| find(&buf, b"<note ", 0)) {
-                if let Some(e) = find(&buf, b"</note>", s) {
-                    break (s, e + 7);
-                }
+            if let Some(s) = find(&buf, b"<note>", 0).or_else(|| find(&buf, b"<note ", 0))
+                && let Some(e) = find(&buf, b"</note>", s)
+            {
+                break (s, e + 7);
             }
             if eof {
                 // no more notes: whatever is left is not one
@@ -265,9 +265,9 @@ mod tests {
             "{b:?}"
         );
         assert!(b.iter().any(|x| matches!(x.kind, blocks::BlockKind::Todo { checked: false }) && x.text == "Eggs"));
-        assert!(b
-            .iter()
-            .any(|x| matches!(&x.kind, blocks::BlockKind::Image { path } if path.starts_with("assets/photo"))));
+        assert!(
+            b.iter().any(|x| matches!(&x.kind, blocks::BlockKind::Image { path } if path.starts_with("assets/photo")))
+        );
         assert!(b.iter().any(|x| x.kind == blocks::BlockKind::Bulleted && x.text == "Apples"));
         assert!(ws.resolve_title("Second").is_some());
     }

@@ -8,7 +8,7 @@
 
 use notify::Watcher as _;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 /// How changes are noticed.
@@ -116,19 +116,19 @@ impl Watcher {
         };
         let mut mode = WatchMode::Timer;
         let mut inner: Option<Box<dyn notify::Watcher + Send>> = None;
-        if let Ok(mut w) = notify::recommended_watcher(handler.clone()) {
-            if w.watch(root, notify::RecursiveMode::Recursive).is_ok() {
-                inner = Some(Box::new(w));
-                mode = WatchMode::Events;
-            }
+        if let Ok(mut w) = notify::recommended_watcher(handler.clone())
+            && w.watch(root, notify::RecursiveMode::Recursive).is_ok()
+        {
+            inner = Some(Box::new(w));
+            mode = WatchMode::Events;
         }
         if inner.is_none() {
             let cfg = notify::Config::default().with_poll_interval(POLL_INTERVAL);
-            if let Ok(mut w) = notify::PollWatcher::new(handler, cfg) {
-                if w.watch(root, notify::RecursiveMode::Recursive).is_ok() {
-                    inner = Some(Box::new(w));
-                    mode = WatchMode::PollWatcher;
-                }
+            if let Ok(mut w) = notify::PollWatcher::new(handler, cfg)
+                && w.watch(root, notify::RecursiveMode::Recursive).is_ok()
+            {
+                inner = Some(Box::new(w));
+                mode = WatchMode::PollWatcher;
             }
         }
         Watcher {

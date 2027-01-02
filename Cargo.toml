@@ -1,11 +1,11 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = ["crates/notecraft-core", "crates/notecraft-cli", "crates/notecraft-app", "crates/notecraft-mcp", "crates/notecraft-ai", "crates/notecraft-meeting", "crates/notecraft-net"]
 default-members = ["crates/notecraft-core", "crates/notecraft-cli", "crates/notecraft-app", "crates/notecraft-mcp", "crates/notecraft-ai", "crates/notecraft-meeting", "crates/notecraft-net"]
 
 [workspace.package]
 version = "0.9.7"
-edition = "2021"
+edition = "2024"
 rust-version = "1.100"
 license-file = "LICENSE"
 publish = false
@@ -24,6 +24,10 @@ unwrap_used = "warn"
 
 [profile.release]
 opt-level = 3
+# slower to build, a smaller and faster app
+lto = "thin"
+codegen-units = 1
+strip = true
 
 # winit 0.30.13 with one change on macOS: text sent by the emoji picker is passed on instead of dropped
 # (vendor/winit/NOTECRAFT-PATCH.md)

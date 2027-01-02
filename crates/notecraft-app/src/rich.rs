@@ -1,9 +1,9 @@
 //! Text formatting shared by the places that edit a short rich text: page blocks, table cells and database
 //! cells. Applying a format or a link to a string, the format bar and the link address field live here.
 
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::theme::Palette;
-use eframe::egui::{self, text::CCursor, text::CCursorRange, Id, Key, Modifiers, Rect, RichText, Sense, Ui, Vec2};
+use eframe::egui::{self, Id, Key, Modifiers, Rect, RichText, Sense, Ui, Vec2, text::CCursor, text::CCursorRange};
 use notecraft_core::{blocks, inline};
 
 /// What the format bar applies.

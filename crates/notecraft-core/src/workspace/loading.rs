@@ -22,11 +22,11 @@ pub(super) fn mentions_of(blocks: &[Block]) -> Vec<String> {
 pub(super) fn rename_in_blocks(blocks: &mut [Block], old: &str, new: &str) -> bool {
     let mut changed = false;
     for b in blocks.iter_mut() {
-        if b.kind.has_rich_text() {
-            if let Some(t) = inline::rename_mentions(&b.text, old, new) {
-                b.text = t;
-                changed = true;
-            }
+        if b.kind.has_rich_text()
+            && let Some(t) = inline::rename_mentions(&b.text, old, new)
+        {
+            b.text = t;
+            changed = true;
         }
     }
     changed

@@ -1,6 +1,6 @@
 //! Reminders on pages: a local date and time kept in the page's front matter.
 
-use jiff::{civil::DateTime, ZonedDateTime};
+use jiff::{ZonedDateTime, civil::DateTime};
 
 const FMT: &str = "%Y-%m-%d %H:%M";
 

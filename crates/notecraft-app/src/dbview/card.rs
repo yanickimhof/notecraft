@@ -509,7 +509,7 @@ impl DbUi {
         lang: Lang,
         actions: &mut Vec<DbAction>,
     ) {
-        use notecraft_core::reminder::{preset, Preset};
+        use notecraft_core::reminder::{Preset, preset};
         let Some(row) = ws.dbs.get(db).and_then(|d| d.rows.get(rid)) else { return };
         let current = row.meta.reminder.clone();
         let due_day = due.and_then(|p| row.value(p).display().get(..10).map(str::to_string)).filter(|d| !d.is_empty());
@@ -536,10 +536,10 @@ impl DbUi {
                 picked = Some(preset(p, &now));
             }
         }
-        if let Some(day) = &due_day {
-            if ui.button(tr(lang, "reminder_on_due")).clicked() {
-                picked = Some(format!("{day} 09:00"));
-            }
+        if let Some(day) = &due_day
+            && ui.button(tr(lang, "reminder_on_due")).clicked()
+        {
+            picked = Some(format!("{day} 09:00"));
         }
         if ui.button(tr(lang, "reminder_exact")).clicked() {
             exact = true;
@@ -559,10 +559,10 @@ impl DbUi {
             ui.data_mut(|d| d.insert_temp(id, text));
         }
         ui.data_mut(|d| d.insert_temp(open_id, exact));
-        if let Some(when) = picked {
-            if let Err(e) = ws.set_row_reminder(db, rid, &when) {
-                actions.push(DbAction::Error(e.to_string()));
-            }
+        if let Some(when) = picked
+            && let Err(e) = ws.set_row_reminder(db, rid, &when)
+        {
+            actions.push(DbAction::Error(e.to_string()));
         }
     }
 
@@ -643,7 +643,7 @@ impl DbUi {
 const FILES: [&str; 2] = ["Pièces jointes", "Attachments"];
 
 pub(crate) use notecraft_core::kanban::due_prop;
-pub(super) use notecraft_core::kanban::{is_start, labels_prop, DUE, LABELS, START};
+pub(super) use notecraft_core::kanban::{DUE, LABELS, START, is_start, labels_prop};
 
 /// The time of day written after a date, if any: `2027-01-05T14:00`.
 pub(crate) fn time_in(date: &str) -> Option<&str> {
@@ -968,12 +968,12 @@ pub(super) fn in_board_order(p: &Property, view: Option<&View>) -> Property {
 
 /// Put a label on the card, creating it when the board does not have it yet.
 pub(super) fn add_label(ws: &mut Workspace, db: &str, rid: &str, pid: &str, name: &str, actions: &mut Vec<DbAction>) {
-    if let Some(p) = ws.dbs.get_mut(db).and_then(|d| d.schema.properties.iter_mut().find(|p| p.id == pid)) {
-        if p.option(name).is_none() {
-            let color = COLORS[(p.options.len() + 1) % COLORS.len()].to_string();
-            p.options.push(database::SelectOption { name: name.to_string(), color, group: None });
-            save_schema(ws, db, actions);
-        }
+    if let Some(p) = ws.dbs.get_mut(db).and_then(|d| d.schema.properties.iter_mut().find(|p| p.id == pid))
+        && p.option(name).is_none()
+    {
+        let color = COLORS[(p.options.len() + 1) % COLORS.len()].to_string();
+        p.options.push(database::SelectOption { name: name.to_string(), color, group: None });
+        save_schema(ws, db, actions);
     }
     let Some(p) = ws.dbs[db].schema.prop(pid).cloned() else { return };
     if p.kind == PropKind::Select {
@@ -1233,11 +1233,7 @@ pub(super) fn day_text(day: jiff::civil::Date, today: jiff::civil::Date, lang: L
         let text = format!("{week} {} {month}", day.day());
         // the year only when it is not obvious: a day a few weeks back needs none
         let near = today.since(day).is_ok_and(|s| s.get_days().abs() < 90);
-        if day.year() == today.year() || near {
-            text
-        } else {
-            format!("{text} {}", day.year())
-        }
+        if day.year() == today.year() || near { text } else { format!("{text} {}", day.year()) }
     }
 }
 

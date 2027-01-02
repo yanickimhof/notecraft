@@ -121,11 +121,7 @@ pub(super) fn sort_rows(cells: &mut [Vec<String>], col: usize, ascending: bool) 
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => ka.cmp(&kb),
             };
-            if ascending {
-                o
-            } else {
-                o.reverse()
-            }
+            if ascending { o } else { o.reverse() }
         });
     }
 }

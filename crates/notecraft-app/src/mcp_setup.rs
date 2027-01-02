@@ -3,7 +3,7 @@
 //! The file is only ever changed on a click, a copy is kept next to it, and a file that cannot be
 //! parsed is left alone.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
 const KEY: &str = "notecraft";
@@ -129,11 +129,7 @@ pub fn add_to_claude_code(bin: &str, args: &[String]) -> Result<(), String> {
         .args(args)
         .output()
         .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
 
 // ------------------------------------------------------- an outdated connection
@@ -257,11 +253,7 @@ pub fn update(registration: &Registration, bin: &str) -> Result<(), String> {
             };
             run(&["mcp", "remove", "--scope", "user", &registration.key], &[])?;
             let out = run(&["mcp", "add", "--scope", "user", &registration.key, "--", bin], &registration.args)?;
-            if out.status.success() {
-                Ok(())
-            } else {
-                Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-            }
+            if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
         }
     }
 }

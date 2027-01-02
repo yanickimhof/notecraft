@@ -85,22 +85,40 @@ pub fn build_prompt(action: &AiAction, title: &str, page_markdown: &str, selecti
     let page = clip(page_markdown);
     let target = selection.filter(|s| !s.trim().is_empty());
     let subject = match target {
-        Some(sel) => format!("Page title: {title}\n\nFull page, for context:\n<page>\n{page}\n</page>\n\nSelected text:\n<selection>\n{sel}\n</selection>"),
+        Some(sel) => format!(
+            "Page title: {title}\n\nFull page, for context:\n<page>\n{page}\n</page>\n\nSelected text:\n<selection>\n{sel}\n</selection>"
+        ),
         None => format!("Page title: {title}\n\n<page>\n{page}\n</page>"),
     };
     let what = if target.is_some() { "the selected text" } else { "the page" };
     let task = match action {
-        AiAction::Summarize => format!("Summarize {what} in a few short bullet points, in the same language as the text."),
-        AiAction::Continue => format!("Continue writing after the end of {what}, in the same language, tone and style. Write one to three paragraphs and return only the new text."),
-        AiAction::Improve => format!("Rewrite {what} so it is clearer and reads better. Keep the meaning, the facts, the language, the order and the Markdown structure (tables, links, [[links]], tags). Never touch numbers, names, dates, amounts or URLs. {KEEP_RULE} Return the whole text."),
-        AiAction::Proofread => format!("Correct the spelling, grammar, agreement, punctuation, capitalisation and typography of {what}. Change nothing else: keep every word choice, the tone, the order, the meaning, the language and the Markdown structure (headings, lists, tables, links, [[links]], bold, colours and other tags). Never touch numbers, names, dates, amounts or URLs. {KEEP_RULE} Return the whole text."),
-        AiAction::Clarify => format!("Correct {what} and rewrite clumsy, heavy or unclear sentences so it reads well. Keep the meaning, the facts, the language, the tone, the order and the Markdown structure (tables, links, [[links]], tags). Never add or remove information; never touch numbers, names, dates, amounts or URLs. {KEEP_RULE} Return the whole text."),
-        AiAction::Restructure => format!("Reorganise {what}, which is made of loose notes. Correct spelling and grammar, group related notes under clear headings (## and ###), turn runs of related short lines into bullet lists, keep chronological items in order, put a short ## Summary first when the text is longer than a few lines, and collect tasks and decisions in ## Action items (- [ ] Task, owner, date when stated) and ## Decisions. Keep every fact, number, name, date and link exactly; never invent anything; do not drop anything. Keep tables as Markdown tables (you may fix their cells). Keep the language of the text. {KEEP_RULE} Return the whole page."),
-        AiAction::Translate(lang) => format!("Translate {what} into {lang}. Keep the Markdown structure, names and [[links]] as they are. Return only the translation."),
+        AiAction::Summarize => {
+            format!("Summarize {what} in a few short bullet points, in the same language as the text.")
+        }
+        AiAction::Continue => format!(
+            "Continue writing after the end of {what}, in the same language, tone and style. Write one to three paragraphs and return only the new text."
+        ),
+        AiAction::Improve => format!(
+            "Rewrite {what} so it is clearer and reads better. Keep the meaning, the facts, the language, the order and the Markdown structure (tables, links, [[links]], tags). Never touch numbers, names, dates, amounts or URLs. {KEEP_RULE} Return the whole text."
+        ),
+        AiAction::Proofread => format!(
+            "Correct the spelling, grammar, agreement, punctuation, capitalisation and typography of {what}. Change nothing else: keep every word choice, the tone, the order, the meaning, the language and the Markdown structure (headings, lists, tables, links, [[links]], bold, colours and other tags). Never touch numbers, names, dates, amounts or URLs. {KEEP_RULE} Return the whole text."
+        ),
+        AiAction::Clarify => format!(
+            "Correct {what} and rewrite clumsy, heavy or unclear sentences so it reads well. Keep the meaning, the facts, the language, the tone, the order and the Markdown structure (tables, links, [[links]], tags). Never add or remove information; never touch numbers, names, dates, amounts or URLs. {KEEP_RULE} Return the whole text."
+        ),
+        AiAction::Restructure => format!(
+            "Reorganise {what}, which is made of loose notes. Correct spelling and grammar, group related notes under clear headings (## and ###), turn runs of related short lines into bullet lists, keep chronological items in order, put a short ## Summary first when the text is longer than a few lines, and collect tasks and decisions in ## Action items (- [ ] Task, owner, date when stated) and ## Decisions. Keep every fact, number, name, date and link exactly; never invent anything; do not drop anything. Keep tables as Markdown tables (you may fix their cells). Keep the language of the text. {KEEP_RULE} Return the whole page."
+        ),
+        AiAction::Translate(lang) => format!(
+            "Translate {what} into {lang}. Keep the Markdown structure, names and [[links]] as they are. Return only the translation."
+        ),
         AiAction::Solve(lang) => format!(
             "Solve the equation or exercise in {what} step by step, as a teacher helping a student. Write in {lang}. Put each step as one short sentence in its own paragraph, followed by the formula on its own lines between $$ and $$ (one formula per block). Use only this LaTeX: \\frac{{a}}{{b}}, \\sqrt{{x}}, ^, _, \\pm, \\cdot, \\times, \\leq, \\geq, \\neq, \\approx, \\infty, \\sum, \\prod, \\int, Greek letters, \\to, \\Rightarrow. Never use \\begin, \\text, \\left, \\right, align or matrices. End with the final answer and, when possible, a check by substitution. Be exact: if it cannot be solved, say why."
         ),
-        AiAction::Ask(q) => format!("Answer this question using {what}: {q}\nIf the answer is not in the text, say so briefly. Answer in the language of the question."),
+        AiAction::Ask(q) => format!(
+            "Answer this question using {what}: {q}\nIf the answer is not in the text, say so briefly. Answer in the language of the question."
+        ),
     };
     let system = if matches!(action, AiAction::Solve(_)) {
         format!("{FORMAT} Exception: formulas go in $$ blocks as described in the task.")
@@ -122,13 +140,27 @@ pub fn note_structure_text(key: &str) -> &'static str {
 /// What the notes should contain for a template.
 fn note_structure(key: &str) -> &'static str {
     match key {
-        "minutes" => "Write formal meeting minutes with these headings: ## Summary (3 to 5 lines), ## Participants (only people named in the transcript), ## Key points (bullets), ## Decisions (bullets), ## Action items (to-dos in the form - [ ] Task, owner, due date when stated), ## Open questions.",
-        "actions" => "Write only what must happen next. Use two headings: ## Decisions (bullets) and ## Action items (to-dos in the form - [ ] Task, owner, due date when stated). Add a one-line ## Summary first.",
-        "one_on_one" => "Write notes for a one-to-one conversation with these headings: ## Summary, ## Topics discussed (bullets), ## Feedback and concerns, ## Agreements, ## Action items (to-dos in the form - [ ] Task, owner, due date when stated), ## For next time.",
-        "interview" => "Write interview notes with these headings: ## Summary, ## Background and experience, ## Strengths (bullets), ## Concerns (bullets), ## Notable answers (short quotes or paraphrases), ## Next steps. Stay factual; do not give a hire or no-hire verdict.",
-        "lecture" => "Write study notes with these headings: ## Overview, ## Key concepts (each with a one-line explanation), ## Details and examples, ## Questions to review. Keep the order of the talk.",
-        "sales" => "Write sales call notes with these headings: ## Summary, ## Needs and pain points, ## Budget, timing and decision makers, ## Objections, ## Next steps (to-dos in the form - [ ] Task, owner, due date when stated).",
-        _ => "Write clear notes with these headings: ## Summary (3 to 5 lines), ## Key points (bullets), ## Decisions (bullets, only if any were made), ## Action items (to-dos in the form - [ ] Task, owner, due date when stated, only if any).",
+        "minutes" => {
+            "Write formal meeting minutes with these headings: ## Summary (3 to 5 lines), ## Participants (only people named in the transcript), ## Key points (bullets), ## Decisions (bullets), ## Action items (to-dos in the form - [ ] Task, owner, due date when stated), ## Open questions."
+        }
+        "actions" => {
+            "Write only what must happen next. Use two headings: ## Decisions (bullets) and ## Action items (to-dos in the form - [ ] Task, owner, due date when stated). Add a one-line ## Summary first."
+        }
+        "one_on_one" => {
+            "Write notes for a one-to-one conversation with these headings: ## Summary, ## Topics discussed (bullets), ## Feedback and concerns, ## Agreements, ## Action items (to-dos in the form - [ ] Task, owner, due date when stated), ## For next time."
+        }
+        "interview" => {
+            "Write interview notes with these headings: ## Summary, ## Background and experience, ## Strengths (bullets), ## Concerns (bullets), ## Notable answers (short quotes or paraphrases), ## Next steps. Stay factual; do not give a hire or no-hire verdict."
+        }
+        "lecture" => {
+            "Write study notes with these headings: ## Overview, ## Key concepts (each with a one-line explanation), ## Details and examples, ## Questions to review. Keep the order of the talk."
+        }
+        "sales" => {
+            "Write sales call notes with these headings: ## Summary, ## Needs and pain points, ## Budget, timing and decision makers, ## Objections, ## Next steps (to-dos in the form - [ ] Task, owner, due date when stated)."
+        }
+        _ => {
+            "Write clear notes with these headings: ## Summary (3 to 5 lines), ## Key points (bullets), ## Decisions (bullets, only if any were made), ## Action items (to-dos in the form - [ ] Task, owner, due date when stated, only if any)."
+        }
     }
 }
 
