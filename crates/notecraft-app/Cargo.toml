@@ -41,7 +41,7 @@ tray-icon = { version = "0.29", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSGeometry", "objc2-core-foundation"] }
 # the icon picked in the settings, set on the running application
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSMenu", "NSMenuItem", "NSEvent"] }
 
 [target.'cfg(windows)'.dependencies]
 # egui no longer bundles emoji glyphs by default, and Windows has no fallback the app can count on

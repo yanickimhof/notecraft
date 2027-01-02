@@ -128,8 +128,37 @@ mod imp {
         let bar = Menu::new();
         bar.append_items(&[&app, &file, &view, &window]).ok()?;
         bar.init_for_nsapp();
+        add_emoji_item();
         window.set_as_windows_menu_for_nsapp();
         Some(bar)
+    }
+
+    /// The keyboard's emoji key (Ctrl+Cmd+Space) only works when the menu bar holds the system's
+    /// "Emoji & Symbols" item. It sits in a hidden menu, so that no editing shortcut changes.
+    fn add_emoji_item() {
+        use objc2::{MainThreadMarker, MainThreadOnly, sel};
+        use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
+        use objc2_foundation::ns_string;
+
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(main) = NSApplication::sharedApplication(mtm).mainMenu() else { return };
+        // SAFETY: the selector is a standard action of NSApplication, sent down the responder chain
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                ns_string!("Emoji & Symbols"),
+                Some(sel!(orderFrontCharacterPalette:)),
+                ns_string!(" "),
+            )
+        };
+        item.setKeyEquivalentModifierMask(NSEventModifierFlags::Control | NSEventModifierFlags::Command);
+        let menu = NSMenu::new(mtm);
+        menu.setTitle(ns_string!("Edit"));
+        menu.addItem(&item);
+        let holder = NSMenuItem::new(mtm);
+        holder.setSubmenu(Some(&menu));
+        holder.setHidden(true);
+        main.addItem(&holder);
     }
 
     impl Tray {
