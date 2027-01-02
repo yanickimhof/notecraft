@@ -47,7 +47,7 @@ p.save(OUT / "download-pc.png", optimize=True)
 # The pictures of the in-app demo: the useful part of each screenshot, 16:9, large enough to be read.
 DEMO = ROOT / "crates/notecraft-app/assets/demo"
 CROPS = {  # name: (left, top, width) in pixels of a 1861 wide screenshot
-    "page": (262, 200, 1000), "page-dark": (262, 200, 1000), "board": (262, 100, 1500), "card": (430, 60, 1000), "tasks": (430, 100, 1000),
+    "page": (262, 200, 1000), "page-dark": (262, 200, 1000), "board": (640, 125, 900), "card": (601, 556, 660), "tasks": (771, 40, 620),
     "meeting": (272, 215, 1180), "ai": (1061, 20, 800),
 }
 SOURCE = {"tasks": "today"}
