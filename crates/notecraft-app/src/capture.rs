@@ -147,7 +147,23 @@ fn moment(words: &[String], today: Date) -> Option<Moment> {
 
 /// Words that make what follows part of the title: "the report of Friday".
 fn binds(word: &str) -> bool {
-    matches!(word, "de" | "du" | "d'" | "of" | "from" | "depuis" | "since" | "avant" | "apres" | "after" | "before")
+    matches!(
+        word,
+        "de" | "du" | "d'" | "of" | "from" | "depuis" | "since" | "avant" | "apres" | "after" | "before" | "the"
+    )
+}
+
+/// A weekday that is part of a name: "Black Friday".
+fn named_day(before: &str, day: &str) -> bool {
+    matches!((before, day), ("black" | "good" | "casual", "friday") | ("cyber" | "blue", "monday"))
+}
+
+/// Words that could be something else than a moment, unless announced by "at" or "on": "block 2h" is
+/// a duration and "5.10" an amount or a version.
+fn doubtful(word: &str) -> bool {
+    let duration = word.strip_suffix('h').and_then(|h| h.parse::<u8>().ok()).is_some_and(|h| h < 7);
+    let amount = word.split_once('.').is_some_and(|(d, m)| d.len() == 1 && m.len() == 2 && !m.contains('.'));
+    duration || amount
 }
 
 /// Words that only announce a day or an hour, and leave with it.
@@ -162,6 +178,22 @@ fn take(words: &mut Vec<&str>, today: Date, at_end: bool) -> Option<Moment> {
     for len in (1..=3.min(n)).rev() {
         let (mut from, to) = if at_end { (n - len, n) } else { (0, len) };
         let Some(found) = moment(&folded[from..to], today) else { continue };
+        if len == 1 {
+            let alone = from == 0 || !announces(&folded[from - 1]);
+            if alone && doubtful(&folded[from]) {
+                continue;
+            }
+            if weekday(&folded[from]).is_some() {
+                if at_end && from > 0 && named_day(&folded[from - 1], &folded[from]) {
+                    return None;
+                }
+                // "Sunday brunch" is a title; "friday, call" or "friday at 9h" names the day
+                let said = words[from].ends_with(',') || folded.get(to).is_some_and(|w| w == "a" || w == "at");
+                if !at_end && !said {
+                    return None;
+                }
+            }
+        }
         if at_end {
             while from > 0 && announces(&folded[from - 1]) {
                 from -= 1;
@@ -271,6 +303,8 @@ mod tests {
             ("Réserver samedi prochain", "Réserver", Some((1, 9)), None),
             ("Réserver samedi", "Réserver", Some((1, 9)), None),
             ("Plan dans 3 jours", "Plan", Some((1, 5)), None),
+            ("Appeler à 2h", "Appeler", Some((1, 2)), Some("02:00")),
+            ("Payer le 5.01", "Payer", Some((1, 5)), None),
             ("Review in 2 weeks", "Review", Some((1, 16)), None),
             ("Bilan semaine prochaine", "Bilan", Some((1, 4)), None),
             ("Lancer la lessive ce soir", "Lancer la lessive", Some((1, 2)), Some("18:00")),
@@ -292,6 +326,11 @@ mod tests {
             "Release version 1.2",
             "Buy 3 tickets",
             "Lire le chapitre 12",
+            "Bloquer 2h",
+            "Préparer Black Friday",
+            "Sunday brunch with Anna",
+            "Plan the next week",
+            "Payer Paul 5.10",
             "demain",
             "Fix bug #12",
             "Write to a@example.com",

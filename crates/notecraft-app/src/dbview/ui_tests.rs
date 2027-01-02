@@ -654,6 +654,8 @@ fn a_card_is_kept_as_a_template_and_used_again() {
     h.run();
     h.get_by_label("Trip").click();
     h.run();
+    h.get_by_label("More").click();
+    h.run();
     h.get_by_label("Save as template").click();
     h.run();
     h.key_press(egui::Key::Escape);
@@ -731,4 +733,71 @@ fn a_task_typed_for_another_day_says_where_it_went() {
     assert!(h.query_all_by_label_contains("Water the plants").next().is_some());
     let d = h.state().1.dbs.values().next().unwrap();
     assert_eq!(d.rows.len(), 2);
+}
+
+#[test]
+fn a_completion_is_taken_back_from_the_note_or_with_the_keys() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    let list = |h: &Harness<'static, State>| shown(h, &db, "First card", "Status");
+    h.key_press(egui::Key::ArrowDown);
+    h.run();
+    let before = list(&h);
+    h.key_press(egui::Key::Space);
+    h.run();
+    assert_eq!(list(&h), "Done");
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(list(&h), before);
+    assert!(h.query_by_label("Undo").is_none(), "one step back, once");
+
+    h.key_press(egui::Key::Space);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run();
+    assert_eq!(list(&h), before);
+}
+
+#[test]
+fn a_card_is_ticked_from_its_corner_and_only_while_pointed_at() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    assert!(h.query_by_label("Mark complete: First card").is_none());
+    h.get_by_label("First card").hover();
+    h.run();
+    h.get_by_label("Mark complete: First card").click();
+    h.run();
+    assert_eq!(shown(&h, &db, "First card", "Status"), "Done");
+    assert!(h.query_by_label("Open the page").is_none(), "the tick does not open the card");
+}
+
+#[test]
+fn undoing_a_repeating_card_leaves_no_second_copy() {
+    let (mut h, db, _d) = board_harness(&["Water the plants"]);
+    let rid = card(&h, &db, "Water the plants").meta.id;
+    let ws = &mut h.state_mut().1;
+    ws.dbs.get_mut(&db).unwrap().rows.get_mut(&rid).unwrap().meta.repeat = "weekly".into();
+    h.run();
+    h.key_press(egui::Key::ArrowDown);
+    h.run();
+    h.key_press(egui::Key::Space);
+    h.run();
+    let live = |h: &Harness<'static, State>| h.state().1.dbs[&db].live_rows().count();
+    assert_eq!(live(&h), 2, "the next one is ready");
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(live(&h), 1);
+    assert_eq!(card(&h, &db, "Water the plants").meta.repeat, "weekly");
+}
+
+#[test]
+fn a_card_put_in_the_trash_comes_back() {
+    let (mut h, db, _d) = board_harness(&["First card"]);
+    h.get_by_label("First card").click();
+    h.run();
+    h.get_by_label("Move to trash").click();
+    h.run();
+    assert_eq!(h.state().1.dbs[&db].live_rows().count(), 0);
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(h.state().1.dbs[&db].live_rows().count(), 1);
+    assert!(h.state().2.is_empty());
 }

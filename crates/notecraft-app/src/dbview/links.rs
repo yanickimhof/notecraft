@@ -27,6 +27,10 @@ pub(super) fn depends_on(ws: &Workspace, db: &str, rid: &str) -> Vec<String> {
 
 /// The cards that wait for `rid`.
 pub(super) fn blocks_of(ws: &Workspace, db: &str, rid: &str) -> Vec<String> {
+    // asked for every card on every frame: nothing to look through on a board without dependencies
+    if depends_prop(&ws.dbs[db].schema, db).is_none() {
+        return Vec::new();
+    }
     let mut rows: Vec<String> = ws.dbs[db]
         .live_rows()
         .map(|r| r.meta.id.clone())

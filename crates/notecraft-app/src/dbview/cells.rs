@@ -129,6 +129,10 @@ pub(super) fn set_row_value(
     v: PropValue,
     actions: &mut Vec<DbAction>,
 ) {
+    // a locked row, database or parent page: nothing changes, in memory either
+    if ws.is_locked(&DocId::Row(db.to_string(), rid.to_string())) {
+        return;
+    }
     if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(rid)) {
         row.set_value(p, v);
         row.touch();

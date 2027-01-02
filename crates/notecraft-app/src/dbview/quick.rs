@@ -13,11 +13,23 @@ pub(super) fn priority_prop(schema: &database::Schema) -> Option<&Property> {
     schema.properties.iter().find(|p| p.kind == PropKind::Select && PRIORITY.contains(&p.name.as_str()))
 }
 
-/// 0 high, 1 medium, 2 low: the place of the chosen option in the field.
+/// The level an option stands for by its name, in either language.
+fn level_named(name: &str) -> Option<u8> {
+    let name = fold(name);
+    LEVELS.iter().position(|names| names.iter().any(|n| fold(n) == name)).map(|i| i as u8)
+}
+
+/// 0 high, 1 medium, 2 low: by the name of the chosen option; by its place in the field when the
+/// board has its own words.
 pub(super) fn level_of(schema: &database::Schema, row: &database::Row) -> Option<u8> {
     let p = priority_prop(schema)?;
     let chosen = row.value(p).display();
-    p.options.iter().position(|o| o.name == chosen).map(|i| i.min(2) as u8)
+    let at = p.options.iter().position(|o| o.name == chosen)?;
+    if p.options.iter().any(|o| level_named(&o.name).is_some()) {
+        level_named(&chosen)
+    } else {
+        Some(at.min(2) as u8)
+    }
 }
 
 pub(super) fn level_name(level: u8, lang: Lang) -> &'static str {
@@ -72,7 +84,7 @@ pub(super) fn set_priority(
     }
     let Some(prop) = ws.dbs[db].schema.prop(&prop.id).cloned() else { return };
     let i = usize::from(level).min(prop.options.len().saturating_sub(1));
-    if let Some(o) = prop.options.get(i) {
+    if let Some(o) = prop.options.iter().find(|o| level_named(&o.name) == Some(level)).or_else(|| prop.options.get(i)) {
         set_row_value(ws, db, rid, &prop, PropValue::Select(o.name.clone()), actions);
     }
 }
@@ -94,7 +106,7 @@ pub(super) fn apply(
         }
     }
     if !typed.labels.is_empty() {
-        let existing = ws.dbs[db].schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect).cloned();
+        let existing = super::card::labels_prop(&ws.dbs[db].schema, "").cloned();
         if let Some(p) = existing.or_else(|| new_field(ws, db, PropKind::MultiSelect, LABELS, lang, actions)) {
             for label in &typed.labels {
                 // "#urgent" is the label "Urgent" the board already has

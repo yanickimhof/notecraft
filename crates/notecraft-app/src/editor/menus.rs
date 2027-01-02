@@ -756,7 +756,7 @@ impl EditorState {
 
 /// Under "Turn into": the boards the line can go to as a task.
 fn task_boards(ui: &mut Ui, env: &Env, block: &Block) -> Option<String> {
-    if env.boards.is_empty() || block.text.trim().is_empty() {
+    if env.boards.is_empty() || !block.kind.has_rich_text() || block.text.trim().is_empty() {
         return None;
     }
     ui.add_space(4.0);

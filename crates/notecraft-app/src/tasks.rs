@@ -11,7 +11,7 @@ pub fn boards(ws: &Workspace) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = ws
         .dbs
         .iter()
-        .filter(|(_, d)| d.schema.trashed.is_none() && !d.schema.locked)
+        .filter(|(id, d)| d.schema.trashed.is_none() && !ws.is_locked(&DocId::Database((*id).clone())))
         .filter(|(_, d)| d.schema.properties.iter().any(|p| p.kind == PropKind::Status))
         .map(|(id, d)| (id.clone(), d.schema.title.clone()))
         .collect();
@@ -40,11 +40,15 @@ fn state_of(ws: &Workspace, db: &str, rid: &str) -> Option<(Property, bool)> {
 /// Boxes ticked or unticked since `before` move their cards to the completed list, or back.
 /// A box nobody touched never overrides what happened to its card elsewhere.
 pub fn push_checks(ws: &mut Workspace, doc: &DocId, before: &[Block]) -> notecraft_core::Result<()> {
-    let ticked = |blocks: &[Block], rid: &str| {
-        blocks.iter().find_map(|b| match b.kind {
-            BlockKind::Todo { checked } if card_of(&b.text).is_some_and(|c| c.1 == rid) => Some(checked),
-            _ => None,
-        })
+    // the same card may be tied to several lines: each is compared with its own former self
+    let ticked = |blocks: &[Block], rid: &str, nth: usize| {
+        blocks
+            .iter()
+            .filter_map(|b| match b.kind {
+                BlockKind::Todo { checked } if card_of(&b.text).is_some_and(|c| c.1 == rid) => Some(checked),
+                _ => None,
+            })
+            .nth(nth)
     };
     let Some(blocks) = ws.blocks_mut(doc) else { return Ok(()) };
     let lines: Vec<(String, String, bool)> = blocks
@@ -54,8 +58,10 @@ pub fn push_checks(ws: &mut Workspace, doc: &DocId, before: &[Block]) -> notecra
             _ => None,
         })
         .collect();
-    for (db, rid, checked) in lines {
-        if ticked(before, &rid).is_none_or(|was| was == checked) {
+    for (at, (db, rid, checked)) in lines.iter().enumerate() {
+        let (db, rid, checked) = (db.clone(), rid.clone(), *checked);
+        let nth = lines[..at].iter().filter(|(_, r, _)| *r == rid).count();
+        if ticked(before, &rid, nth).is_none_or(|was| was == checked) {
             continue;
         }
         let Some((status, done)) = state_of(ws, &db, &rid) else { continue };
@@ -146,15 +152,26 @@ pub fn next_reminder(when: &str, repeat: &str, today: jiff::civil::Date) -> Opti
     Some(format!("{day}{}", when.get(10..)?))
 }
 
+/// A reminder moved by the days that separate `was` from `day`.
+fn shifted(when: &str, was: jiff::civil::Date, day: jiff::civil::Date) -> Option<String> {
+    let date: jiff::civil::Date = when.get(..10)?.parse().ok()?;
+    let gap = was.until(day).ok()?.get_days();
+    let moved = date.checked_add(jiff::Span::new().days(gap)).ok()?;
+    Some(format!("{moved}{}", when.get(10..)?))
+}
+
 /// Every completed card that repeats gets its next occurrence, back in the first open list.
 pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
-    let Some(d) = ws.dbs.get(db).filter(|d| d.schema.trashed.is_none() && !d.schema.locked) else { return Ok(()) };
+    if ws.is_locked(&DocId::Database(db.to_string())) {
+        return Ok(());
+    }
+    let Some(d) = ws.dbs.get(db).filter(|d| d.schema.trashed.is_none()) else { return Ok(()) };
     let Some(status) = d.schema.properties.iter().find(|p| p.kind == PropKind::Status).cloned() else {
         return Ok(());
     };
     let finished: Vec<String> = d
         .live_rows()
-        .filter(|r| !r.meta.repeat.is_empty())
+        .filter(|r| !r.meta.repeat.is_empty() && !r.meta.locked)
         .filter(|r| status.option(&r.value(&status).display()).and_then(|o| o.group) == Some(StatusGroup::Complete))
         .map(|r| r.meta.id.clone())
         .collect();
@@ -170,9 +187,9 @@ pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
         .map(|o| o.name.clone());
     let today = jiff::ZonedDateTime::now().date();
     for old in finished {
-        let (repeat, reminder) = {
+        let (repeat, reminder, cover) = {
             let m = &ws.dbs[db].rows[&old].meta;
-            (m.repeat.clone(), m.reminder.clone())
+            (m.repeat.clone(), m.reminder.clone(), m.cover.clone())
         };
         let new = ws.duplicate_row(db, &old)?;
         let Some(d) = ws.dbs.get_mut(db) else { break };
@@ -180,11 +197,15 @@ pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
             if let Some(name) = &open {
                 row.set_value(&status, PropValue::Select(name.clone()));
             }
+            // the reminder follows the day of the card: by as many days as the card moves
+            let mut moved_by = None;
             if let Some(p) = &due {
+                let was: Option<jiff::civil::Date> = row.value(p).display().get(..10).and_then(|s| s.parse().ok());
                 let from = row.value(p).display().get(..10).and_then(|s| s.parse().ok()).unwrap_or(today);
                 if let Some(day) = next_day(from, &repeat, today) {
                     let time = row.value(p).display().get(10..).unwrap_or_default().to_string();
                     row.set_value(p, PropValue::Date(format!("{day}{time}")));
+                    moved_by = was.map(|was| (was, day));
                 }
             }
             for b in &mut row.blocks {
@@ -194,7 +215,11 @@ pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
             }
             row.meta.repeat = repeat;
             row.meta.progress = 0;
-            row.meta.reminder = reminder;
+            row.meta.reminder = match moved_by {
+                Some((was, day)) => shifted(&reminder, was, day).unwrap_or(reminder),
+                None => reminder,
+            };
+            row.meta.cover = cover;
             row.touch();
         }
         if let Some(row) = d.rows.get_mut(&old) {
@@ -221,6 +246,7 @@ pub fn move_card(ws: &mut Workspace, from: &str, row: &str, to: &str) -> notecra
         .map(|p| (p.clone(), card.value(p)))
         .filter(|(_, v)| *v != PropValue::Empty)
         .collect();
+    let roles = crate::dbview::roles(&source.schema, &card);
     let new = ws.add_row(to, None, &card.meta.title)?;
     let Some(target) = ws.dbs.get_mut(to) else { return Err(missing()) };
     let mut values = Vec::new();
@@ -254,9 +280,33 @@ pub fn move_card(ws: &mut Workspace, from: &str, row: &str, to: &str) -> notecra
         r.meta.repeat = card.meta.repeat.clone();
         r.touch();
     }
+    crate::dbview::set_roles(ws, to, &new, roles)?;
     ws.save_schema(to)?;
     ws.save_row(to, &new)?;
+    retie(ws, &format!("{CARD_URL}{from}/{row})"), &format!("{CARD_URL}{to}/{new})"))?;
     ws.trash_doc(&DocId::Row(from.to_string(), row.to_string()))
+}
+
+/// Lines tied to a card that changed boards follow it to its new address.
+fn retie(ws: &mut Workspace, old: &str, new: &str) -> notecraft_core::Result<()> {
+    let holds = |blocks: &[Block]| blocks.iter().any(|b| b.text.contains(old));
+    let mut docs: Vec<DocId> =
+        ws.pages.iter().filter(|(_, p)| holds(&p.blocks)).map(|(id, _)| DocId::Page(id.clone())).collect();
+    for (db, d) in &ws.dbs {
+        docs.extend(d.rows.iter().filter(|(_, r)| holds(&r.blocks)).map(|(id, _)| DocId::Row(db.clone(), id.clone())));
+    }
+    for doc in docs {
+        if ws.is_locked(&doc) {
+            continue;
+        }
+        if let Some(blocks) = ws.blocks_mut(&doc) {
+            for b in blocks.iter_mut().filter(|b| b.text.contains(old)) {
+                b.text = b.text.replace(old, new);
+            }
+        }
+        ws.save(&doc)?;
+    }
+    Ok(())
 }
 
 impl NcApp {
@@ -289,14 +339,29 @@ fn tie_line(ws: &mut Workspace, target: &Target, block: u64, db: &str, lang: Lan
     .map_or(String::new(), |p| format!("{} [[{}]]", tr(lang, "task_from"), p.meta.title));
     let board = ws.dbs[db].schema.title.clone();
     let board = if board.is_empty() { tr(lang, "untitled").to_string() } else { board };
-    let found = NcApp::blocks_mut(ws, target)
-        .and_then(|bs| bs.iter().find(|b| b.id == block).map(|b| b.text.clone()))
+    // a table, a picture or a file would be lost in the change: only lines of text are offered
+    let (found, ticked) = NcApp::blocks_mut(ws, target)
+        .and_then(|bs| {
+            bs.iter()
+                .find(|b| b.id == block && b.kind.has_rich_text())
+                .map(|b| (b.text.clone(), matches!(b.kind, BlockKind::Todo { checked: true })))
+        })
         .ok_or_else(String::new)?;
     if card_of(&found).is_some() {
         return Err(tr(lang, "task_already").to_string());
     }
     let title = if sealed { tr(lang, "task_protected").to_string() } else { found };
     let rid = add_task(ws, db, &title, &from).map_err(|e| e.to_string())?;
+    // a line already ticked gives a completed card
+    if ticked {
+        if let Some((status, false)) = state_of(ws, db, &rid) {
+            let done = status.options.iter().find(|o| o.group == Some(StatusGroup::Complete));
+            if let (Some(o), Some(row)) = (done, ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(&rid))) {
+                row.set_value(&status, PropValue::Select(o.name.clone()));
+                ws.save_row(db, &rid).map_err(|e| e.to_string())?;
+            }
+        }
+    }
     if let Some(b) = NcApp::blocks_mut(ws, target).and_then(|bs| bs.iter_mut().find(|b| b.id == block)) {
         // the line becomes a box that follows its card
         if !matches!(b.kind, BlockKind::Todo { .. }) {

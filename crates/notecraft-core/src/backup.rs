@@ -407,7 +407,8 @@ mod tests {
     #[test]
     fn pruning_hands_unique_files_to_the_next_snapshot() {
         let (_d, _root, base) = setup();
-        let now = jiff::Timestamp::now().as_second().div_euclid(3600) * 3600 + 1800;
+        // the middle of a day: the two snapshots below share their day whatever the clock says
+        let now = jiff::Timestamp::now().as_second().div_euclid(86_400) * 86_400 + 43_200 + 1800;
         // the old snapshot holds `only.md`, which no newer one has; its slot is shared with `new`
         mk(&base, now, "old", 24 * 6 + 2, AUTO_REASON, &["only.md", "a.md"]);
         mk(&base, now, "new", 24 * 6 + 1, AUTO_REASON, &["a.md"]);

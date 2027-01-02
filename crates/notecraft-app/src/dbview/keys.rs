@@ -6,16 +6,18 @@ use super::*;
 use eframe::egui::{Key, Modifiers};
 
 /// The keys of a board, as listed by "?".
-const HELP: [(&str, &str); 10] = [
+const HELP: [(&str, &str); 12] = [
     ("↑ ↓ ← →", "keys_move"),
     ("⇧ ↑ ↓ ← →", "keys_carry"),
-    ("Enter", "keys_open"),
+    ("Enter  E", "keys_open"),
     ("Space", "card_complete"),
     ("N", "keys_new"),
     ("T", "card_today"),
     ("M", "card_tomorrow"),
     ("1 2 3", "card_priority"),
     ("0", "keys_no_priority"),
+    ("Esc", "keys_leave"),
+    ("⌘Z", "keys_undo"),
     ("?", "keys_help"),
 ];
 
@@ -61,7 +63,11 @@ impl DbUi {
             || self.renaming.is_some()
             || self.new_list.is_some()
             || self.keys_shown
+            || self.covered
+            || !ui.is_enabled()
+            || ws.is_locked(&DocId::Database(db.to_string()))
             || ui.memory(|m| m.focused()).is_some()
+            || ui.memory(|m| m.top_modal_layer()).is_some()
             || egui::Popup::is_any_open(ui.ctx());
         if busy {
             return;
@@ -130,10 +136,13 @@ impl DbUi {
         } else if key(ui, Key::N) {
             self.type_new(ui, &view.id, columns[c].key.clone());
         } else if key(ui, Key::Space) {
+            self.remember(ws, db, &rid, "done_completed");
             toggle_done(ws, db, &rid, actions);
         } else if key(ui, Key::T) {
+            self.remember(ws, db, &rid, "done_dated");
             due_in(ws, db, &rid, 0, lang, actions);
         } else if key(ui, Key::M) {
+            self.remember(ws, db, &rid, "done_dated");
             due_in(ws, db, &rid, 1, lang, actions);
         } else if key(ui, Key::Num1) {
             super::quick::set_priority(ws, db, &rid, Some(0), lang, actions);
@@ -151,6 +160,7 @@ impl DbUi {
     fn point_at(&mut self, db: &str, rid: &str) {
         self.cursor = Some((db.to_string(), rid.to_string()));
         self.cursor_reveal = true;
+        self.cursor_by_mouse = false;
     }
 
     fn type_new(&mut self, ui: &mut Ui, view: &str, column: Option<String>) {
@@ -172,11 +182,19 @@ impl DbUi {
             ui.add_space(8.0);
             egui::Grid::new("board-keys-grid").num_columns(2).spacing([20.0, 8.0]).show(ui, |ui| {
                 for (keys, what) in HELP {
-                    ui.label(RichText::new(keys).size(13.0).color(pal.text_secondary));
+                    egui::Frame::NONE
+                        .stroke(Stroke::new(1.0, pal.border))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS))
+                        .inner_margin(egui::Margin::symmetric(8, 2))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(crate::platform::text(keys)).size(12.0).color(pal.text));
+                        });
                     ui.label(RichText::new(tr(lang, what)).size(13.0).color(pal.text));
                     ui.end_row();
                 }
             });
+            ui.add_space(10.0);
+            ui.label(small(tr(lang, "keys_typing"), pal));
         });
         if modal.should_close() {
             self.keys_shown = false;
@@ -185,7 +203,7 @@ impl DbUi {
 }
 
 /// Done becomes to do again, anything else becomes done.
-fn toggle_done(ws: &mut Workspace, db: &str, rid: &str, actions: &mut Vec<DbAction>) {
+pub(super) fn toggle_done(ws: &mut Workspace, db: &str, rid: &str, actions: &mut Vec<DbAction>) {
     let Some(d) = ws.dbs.get(db) else { return };
     let Some(status) = d.schema.properties.iter().find(|p| p.kind == PropKind::Status).cloned() else { return };
     let Some(row) = d.rows.get(rid) else { return };

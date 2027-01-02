@@ -8,6 +8,24 @@ use notecraft_core::database::StatusGroup;
 
 const CARD_WIDTH: f32 = 236.0;
 
+/// The ground of a column of cards.
+pub(super) fn column_fill(pal: &Palette) -> Color32 {
+    if pal.dark {
+        Color32::from_rgb(0x20, 0x20, 0x20)
+    } else {
+        Color32::from_rgb(0xF6, 0xF5, 0xF4)
+    }
+}
+
+/// A card sits above its column: lighter than it in both themes.
+pub(super) fn card_fill(pal: &Palette) -> Color32 {
+    if pal.dark {
+        Color32::from_rgb(0x2A, 0x2A, 0x2A)
+    } else {
+        pal.popup_bg
+    }
+}
+
 /// A card let go over a column.
 /// A column held by its title.
 struct ColumnDrag(String);
@@ -37,21 +55,14 @@ fn linked(ws: &Workspace, db: &str, rid: &str, p: &Property) -> Vec<String> {
 /// Text and urgency of a due date: 2 late, 1 today or tomorrow, 0 later.
 fn due_label(date: &str, today: jiff::civil::Date, done: bool, lang: Lang) -> Option<(String, u8)> {
     let day: jiff::civil::Date = date.get(..10)?.parse().ok()?;
-    let short = if day.year() == today.year() {
-        format!("{:02}.{:02}", day.day(), day.month())
-    } else {
-        format!("{:02}.{:02}.{}", day.day(), day.month(), day.year())
-    };
+    let short = super::card::day_text(day, today, lang);
     Some(if done {
         (short, 0)
     } else if day < today {
         (format!("{} · {short}", tr(lang, "due_late")), 2)
-    } else if day == today {
-        (tr(lang, "due_today").to_string(), 1)
-    } else if Some(day) == today.tomorrow().ok() {
-        (tr(lang, "due_tomorrow").to_string(), 1)
     } else {
-        (short, 0)
+        let soon = day == today || Some(day) == today.tomorrow().ok();
+        (short, u8::from(soon))
     })
 }
 
@@ -100,18 +111,9 @@ impl DbUi {
                 g.rows.retain(|rid| linked(ws, db, rid, p).contains(id));
             }
         }
-        self.search_bar(ui, ws, db, &key, &mut groups, &gprop, &schema, pal, lang);
         // the project bar above already says it for a picked project
-        if let Some((percent, done, total)) =
-            database::board_progress(ws.dbs[db].live_rows(), status.as_ref()).filter(|_| picked.is_none())
-        {
-            ui.horizontal(|ui| {
-                progress_bar(ui, pal, percent, 100, 220.0);
-                let text = format!("{percent}% · {done}/{total} {}", tr(lang, "board_progress"));
-                ui.label(small(&text, pal));
-            });
-            ui.add_space(8.0);
-        }
+        let progress = database::board_progress(ws.dbs[db].live_rows(), status.as_ref()).filter(|_| picked.is_none());
+        self.search_bar(ui, ws, db, &key, &mut groups, &gprop, &schema, progress, pal, lang);
         let visible = schema.visible_props(view);
         let dates: Vec<Property> = visible
             .iter()
@@ -127,11 +129,12 @@ impl DbUi {
             .collect();
         let today = jiff::ZonedDateTime::now().date();
         let mut dropped_card: Option<Drop> = None;
+        let mut ticked: Option<String> = None;
         let mut to_archive: Vec<String> = Vec::new();
         let mut moved_column: Option<(String, Option<String>)> = None;
         let keys: Vec<String> = groups.iter().filter_map(|g| g.key.clone()).collect();
-        let column_bg =
-            if pal.dark { Color32::from_rgb(0x24, 0x24, 0x27) } else { Color32::from_rgb(0xF5, 0xF5, 0xF7) };
+        let column_bg = column_fill(pal);
+        let mut under = false;
         // every column is as tall as the fullest one, measured on the frame before
         let height_id = Id::unique(("board-height", db, &view.id));
         let level: f32 = ui.data(|d| d.get_temp(height_id)).unwrap_or(160.0);
@@ -204,7 +207,7 @@ impl DbUi {
                                 let dragging = ui.ctx().is_being_dragged(id);
                                 let body = |ui: &mut Ui| {
                                     let r = egui::Frame::NONE
-                                        .fill(pal.popup_bg)
+                                        .fill(card_fill(pal))
                                         .stroke(Stroke::new(1.0, pal.border))
                                         .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
                                         .shadow(egui::epaint::Shadow {
@@ -221,7 +224,7 @@ impl DbUi {
                                                 ui.style_mut().interaction.selectable_labels = false;
                                                 ui.spacing_mut().item_spacing.y = 6.0;
                                                 let row = &ws.dbs[db].rows[rid];
-                                                let labels = labels_of(&schema, &gprop);
+                                                let labels = super::card::labels_prop(&schema, &gprop.id);
                                                 if let Some(p) = &project {
                                                     let names = ws.display_value(db, row, p);
                                                     if !names.is_empty() {
@@ -292,7 +295,7 @@ impl DbUi {
                                                         if let Some((text, urgency)) = &date {
                                                             let color = match urgency {
                                                                 2 => pal.danger,
-                                                                1 => pal.option_tokens("orange").1,
+                                                                1 => pal.text,
                                                                 _ => faint,
                                                             };
                                                             // the red date says it is late
@@ -369,6 +372,14 @@ impl DbUi {
                                 // the card under a moving pointer is the one the keys act on
                                 if card.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
                                     self.cursor = Some((db.to_string(), rid.clone()));
+                                    self.cursor_by_mouse = true;
+                                }
+                                under |= ui.rect_contains_pointer(rect)
+                                    && self.cursor.as_ref().is_some_and(|(_, r)| r == rid);
+                                let title = &ws.dbs[db].rows[rid].meta.title;
+                                let open_card = !dragging && !is_done(ws, db, rid, status.as_ref());
+                                if open_card && super::card::corner_mark(ui, rect, id, title, pal, lang) {
+                                    ticked = Some(rid.clone());
                                 }
                                 if self.cursor.as_ref().is_some_and(|(d, r)| d == db && r == rid) {
                                     if self.cursor_reveal {
@@ -397,7 +408,7 @@ impl DbUi {
                                         egui::Button::new(
                                             RichText::new(tr(lang, "board_archive_done"))
                                                 .size(13.0)
-                                                .color(pal.text_faint),
+                                                .color(pal.text_secondary),
                                         )
                                         .frame_when_inactive(false),
                                     )
@@ -418,14 +429,18 @@ impl DbUi {
                                     let group = Some((gprop.id.clone(), g.key.clone()));
                                     let project = project.as_ref().zip(picked.as_ref());
                                     let template = template.as_deref();
-                                    self.add_card(ws, db, &view.id, group, &title, template, project, lang, actions);
+                                    if !self.add_card(ws, db, &view.id, group, &title, template, project, lang, actions)
+                                    {
+                                        self.composer = Some(column.clone());
+                                        self.composer_text = title;
+                                    }
                                 }
                             } else {
                                 let add = ui.add(
                                     egui::Button::new(
                                         RichText::new(format!("+  {}", tr(lang, "new_row")))
                                             .size(13.0)
-                                            .color(pal.text_faint),
+                                            .color(pal.text_secondary),
                                     )
                                     .frame_when_inactive(false),
                                 );
@@ -482,10 +497,19 @@ impl DbUi {
             ui.data_mut(|d| d.insert_temp(height_id, tallest));
             ui.ctx().request_repaint();
         }
+        // a card reached by the pointer is let go with it: no key changes a card no longer pointed at
+        if self.cursor_by_mouse && !under && self.cursor.as_ref().is_some_and(|(d, _)| d == db) {
+            self.cursor = None;
+        }
+        if let Some(rid) = ticked {
+            self.remember(ws, db, &rid, "done_completed");
+            super::keys::toggle_done(ws, db, &rid, actions);
+        }
         let ordered = super::card::in_board_order(&gprop, Some(view));
         self.board_keys(ui, ws, db, view, &groups, &gprop, lang, actions);
         self.keys_help(ui.ctx(), pal, lang);
         self.card_dialog(ui.ctx(), ws, db, &ordered, pal, lang, actions);
+        self.undo_ui(ui.ctx(), ws, pal, lang, actions);
         for rid in to_archive {
             super::card::set_archived(ws, db, &rid, true, actions);
         }
@@ -543,6 +567,7 @@ impl DbUi {
         groups: &mut [database::Group],
         gprop: &Property,
         schema: &database::Schema,
+        progress: Option<(usize, usize, usize)>,
         pal: &Palette,
         lang: Lang,
     ) {
@@ -575,13 +600,20 @@ impl DbUi {
                     showing = !showing;
                 }
             }
+            // one measure, in words; the bar also counts the cards partly done
+            if let Some((percent, done, total)) = progress {
+                ui.add_space(16.0);
+                progress_bar(ui, pal, percent, 100, 140.0);
+                let text = format!("{done} {} {total} {}", tr(lang, "board_of"), tr(lang, "board_progress"));
+                ui.label(small(&text, pal)).on_hover_text(format!("{percent}%"));
+            }
         });
         self.show_archived = match showing {
             true => Some(key.clone()),
             false => self.show_archived.take().filter(|k| k != key),
         };
         let needle = text.trim().to_lowercase();
-        let labels = labels_of(schema, gprop);
+        let labels = super::card::labels_prop(schema, &gprop.id);
         for g in groups {
             g.rows.retain(|rid| {
                 let row = &rows[rid];
@@ -645,7 +677,7 @@ impl DbUi {
     fn composer_field(&mut self, ui: &mut Ui, pal: &Palette, lang: Lang) -> Option<String> {
         let field = egui::TextEdit::singleline(&mut self.composer_text)
             .hint_text(RichText::new(tr(lang, "card_title")).color(pal.text_faint))
-            .desired_width(CARD_WIDTH)
+            .desired_width(CARD_WIDTH + 24.0)
             .margin(egui::Margin::same(12));
         let r = ui.add(field);
         if std::mem::take(&mut self.composer_focus) {
@@ -689,7 +721,10 @@ impl DbUi {
         let typed = crate::capture::read(&self.composer_text, today, &[]);
         let said = super::quick::understood(&typed, today, pal, lang);
         if !said.is_empty() {
-            ui.label(RichText::new(said.join("  ·  ")).size(12.0).color(pal.accent));
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                ui.label(RichText::new(said.join("  ·  ")).size(12.0).color(pal.accent));
+            });
         }
         let templates: Vec<(String, String)> =
             ws.dbs.get(db)?.templates.iter().map(|(id, t)| (id.clone(), t.meta.title.clone())).collect();
@@ -703,6 +738,8 @@ impl DbUi {
             .horizontal_wrapped(|ui| {
                 ui.set_max_width(CARD_WIDTH + 24.0);
                 ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                ui.add_space(8.0);
+                ui.label(small(tr(lang, "board_templates"), pal));
                 for (id, name) in &templates {
                     let name = if name.is_empty() { tr(lang, "untitled") } else { name };
                     let r = ui.add(egui::Button::new(RichText::new(name).size(12.0).color(pal.text_secondary)));
@@ -740,12 +777,12 @@ impl DbUi {
         project: Option<(&Property, &String)>,
         lang: Lang,
         actions: &mut Vec<DbAction>,
-    ) {
+    ) -> bool {
         let before = actions.len();
         let typed = crate::capture::read(line, jiff::ZonedDateTime::now().date(), &[]);
         let named = template.and_then(|t| ws.dbs.get(db)?.templates.get(t)).map(|t| t.meta.title.clone());
         let title = if typed.title.is_empty() { named.unwrap_or_default() } else { typed.title.clone() };
-        let Some(rid) = self.add_row(ws, db, view_id, template, group, actions) else { return };
+        let Some(rid) = self.add_row(ws, db, view_id, template, group, actions) else { return false };
         // a new row normally opens as a page: a card stays on its board
         let mut at = 0;
         actions.retain(|a| {
@@ -764,6 +801,7 @@ impl DbUi {
             actions.push(DbAction::Error(e.to_string()));
         }
         super::quick::apply(ws, db, &rid, &typed, typed.day, lang, actions);
+        true
     }
 
     /// The project chips above a board, with the progress of the picked one. Returns the picked row id.
@@ -820,7 +858,8 @@ impl DbUi {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     progress_bar(ui, pal, done, cards.len(), 220.0);
-                    ui.label(small(&format!("{done}/{} {}", cards.len(), tr(lang, "board_progress")), pal));
+                    let of = tr(lang, "board_of");
+                    ui.label(small(&format!("{done} {of} {} {}", cards.len(), tr(lang, "board_progress")), pal));
                     ui.add_space(12.0);
                     if ui.link(tr(lang, "board_open_project")).clicked() {
                         actions.push(DbAction::Open(DocId::Row(target.clone(), id.clone())));
@@ -836,14 +875,13 @@ impl DbUi {
     }
 }
 
-/// The property whose choices are shown as the labels of a card.
-fn labels_of<'a>(schema: &'a database::Schema, gprop: &Property) -> Option<&'a Property> {
-    schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id)
-}
-
 /// The labels of a card as dots of their colour before the title; the name shows on hover.
 fn label_dots(ui: &mut Ui, labels: &Property, value: &PropValue, pal: &Palette) {
-    let PropValue::Multi(chosen) = value else { return };
+    let chosen = match value {
+        PropValue::Multi(v) => v.clone(),
+        PropValue::Select(s) => vec![s.clone()],
+        _ => return,
+    };
     for o in labels.options.iter().filter(|o| chosen.contains(&o.name)) {
         let (rect, r) = ui.allocate_exact_size(egui::vec2(9.0, 18.0), Sense::hover());
         ui.painter().circle_filled(rect.center(), 4.0, pal.option_tokens(&o.color).2);
@@ -857,7 +895,7 @@ pub(super) fn meta(ui: &mut Ui, icon: Icon, text: &str, color: Color32, label: &
     let width = 13.0 + if text.is_empty() { 0.0 } else { galley.size().x + 4.0 };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 16.0), Sense::hover());
     let at = egui::Rect::from_center_size(rect.left_center() + egui::vec2(6.5, 0.0), Vec2::splat(13.0));
-    crate::icons::paint(ui.painter(), at, icon, color, pal.popup_bg);
+    crate::icons::paint(ui.painter(), at, icon, color, card_fill(pal));
     ui.painter().galley(egui::pos2(rect.left() + 17.0, rect.center().y - galley.size().y / 2.0), galley, color);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, label));
     r.on_hover_text(label);

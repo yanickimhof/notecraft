@@ -79,8 +79,11 @@ impl NcApp {
         if consume(cmd_shift, Key::L) {
             self.prefs.theme = if self.pal.dark { ThemeChoice::Light } else { ThemeChoice::Dark };
         }
-        let redo = consume(cmd_shift, Key::Z) || consume(cmd, Key::Y);
-        let undo = !redo && consume(cmd, Key::Z);
+        // with another page over the open one, or a card over its board, these keys are not for the text
+        // out of sight
+        let hidden = self.today_open || self.tag_view.is_some() || self.dbui.editing();
+        let redo = !hidden && (consume(cmd_shift, Key::Z) || consume(cmd, Key::Y));
+        let undo = !hidden && !redo && consume(cmd, Key::Z);
         if undo || redo {
             if let Some(t) = self.current.clone() {
                 let key = t.key();
@@ -150,7 +153,8 @@ impl NcApp {
                 self.go_forward();
             }
             if self.today_open {
-                ui.label(RichText::new(self.t("nav_today")).size(14.0).color(pal.text));
+                let title = self.dbui.hub_title();
+                ui.label(RichText::new(self.t(title)).size(14.0).color(pal.text));
             }
             // breadcrumbs
             let crumbs: Vec<(Target, String, String)> = match (&self.ws, &self.current) {

@@ -13,6 +13,8 @@ pub(super) struct OpenCard {
     title: String,
     /// `None` when the page holds more than plain text, which only the page editor can change.
     description: Option<String>,
+    /// The title and the description as the card had them when read: only what was typed is written.
+    read: (String, Option<String>),
     new_item: String,
     /// The month shown by the date menu, as the first day of it.
     month: Option<jiff::civil::Date>,
@@ -54,27 +56,54 @@ impl DbUi {
             row: rid.to_string(),
             title: row.meta.title.clone(),
             description: description_of(&row.blocks),
+            read: (row.meta.title.clone(), description_of(&row.blocks)),
             new_item: String::new(),
             month: None,
         });
     }
 
+    /// Something is being typed or chosen over a board: the keys of the page below stay out of it.
+    pub fn editing(&self) -> bool {
+        self.card.is_some() || self.composer.is_some() || self.week_composer.is_some()
+    }
+
+    /// Keep what was typed in the open card, which stays open.
+    pub fn keep_open_card(&mut self, ws: &mut Workspace) {
+        if let Some(card) = &mut self.card {
+            Self::keep_card_texts(ws, card, &mut Vec::new());
+        }
+    }
+
+    /// The page is left: keep the open card, and close it with whatever was being typed on a board.
+    pub fn leave(&mut self, ws: &mut Workspace) {
+        self.keep_open_card(ws);
+        self.card = None;
+        self.composer = None;
+        self.week_composer = None;
+        self.renaming = None;
+        self.new_list = None;
+        self.keys_shown = false;
+        self.cursor = None;
+    }
+
     /// Write what was typed in the title and the description, when it differs from the card.
-    fn keep_card_texts(ws: &mut Workspace, card: &OpenCard, actions: &mut Vec<DbAction>) {
-        let Some(row) = ws.dbs.get(&card.db).and_then(|d| d.rows.get(&card.row)) else { return };
-        if row.meta.locked {
+    fn keep_card_texts(ws: &mut Workspace, card: &mut OpenCard, actions: &mut Vec<DbAction>) {
+        if ws.is_locked(&DocId::Row(card.db.clone(), card.row.clone())) {
             return;
         }
+        let Some(row) = ws.dbs.get(&card.db).and_then(|d| d.rows.get(&card.row)) else { return };
         let title = card.title.trim();
-        let new_title = !title.is_empty() && title != row.meta.title;
+        let new_title = !title.is_empty() && card.title != card.read.0 && title != row.meta.title;
         let new_text = card
             .description
             .as_ref()
+            .filter(|_| card.description != card.read.1)
             .filter(|d| description_of(&row.blocks).is_some_and(|old| old.trim_end() != d.trim_end()));
         if !new_title && new_text.is_none() {
             return;
         }
         let (title, text) = (title.to_string(), new_text.cloned());
+        card.read = (card.title.clone(), card.description.clone());
         save(ws, &card.db, &card.row, actions, |row| {
             if new_title {
                 row.meta.title = title;
@@ -100,7 +129,18 @@ impl DbUi {
         }
         let Some(mut card) = self.card.take() else { return };
         let Some(row) = ws.dbs.get(db).and_then(|d| d.rows.get(&card.row)) else { return };
-        let (rid, locked) = (card.row.clone(), row.meta.locked);
+        // changed elsewhere while nothing was typed here: show it
+        if card.title == card.read.0 && card.description == card.read.1 {
+            let now = (row.meta.title.clone(), description_of(&row.blocks));
+            if now.0 != card.read.0 || now.1.as_deref().map(str::trim_end) != card.read.1.as_deref().map(str::trim_end)
+            {
+                card.title = now.0.clone();
+                card.description = now.1.clone();
+                card.read = now;
+            }
+        }
+        let rid = card.row.clone();
+        let locked = ws.is_locked(&DocId::Row(db.to_string(), rid.clone()));
         let screen = ctx.content_rect();
         let width = (screen.width() - 64.0).clamp(420.0, 640.0);
         let mut close = false;
@@ -113,7 +153,10 @@ impl DbUi {
             ui.set_width(width);
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!locked, |ui| {
-                    complete_circle(ui, ws, db, &rid, gprop, pal, lang, actions);
+                    if complete_circle(ui, ws, db, &rid, gprop, pal, lang) {
+                        self.remember(ws, db, &rid, "done_completed");
+                        super::keys::toggle_done(ws, db, &rid, actions);
+                    }
                 });
                 let title = egui::TextEdit::singleline(&mut card.title)
                     .font(FontId::proportional(20.0))
@@ -121,7 +164,7 @@ impl DbUi {
                     .hint_text(RichText::new(tr(lang, "untitled")).color(pal.text_faint))
                     .desired_width(ui.available_width() - 36.0);
                 if ui.add_enabled(!locked, title).lost_focus() {
-                    Self::keep_card_texts(ws, &card, actions);
+                    Self::keep_card_texts(ws, &mut card, actions);
                 }
                 if crate::widgets::icon_button(ui, "×", tr(lang, "close")).clicked() {
                     close = true;
@@ -149,53 +192,58 @@ impl DbUi {
             ui.separator();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let tool = |ui: &mut Ui, icon: Icon, key: &str, on: bool| {
-                    ui.add_enabled_ui(on, |ui| icon_tool(ui, pal, icon, tr(lang, key), pal.text_secondary)).inner
+                let word = |ui: &mut Ui, key: &str| {
+                    let text = RichText::new(tr(lang, key)).size(13.0).color(pal.text_secondary);
+                    ui.add(egui::Button::new(text).frame_when_inactive(false))
                 };
-                if tool(ui, Icon::Clip, "add_files", !locked).clicked() {
-                    attach(ws, db, &rid, lang, actions);
-                }
-                if tool(ui, Icon::File, "card_open_page", true).clicked() {
+                if word(ui, "card_open_page").clicked() {
                     actions.push(DbAction::Open(DocId::Row(db.to_string(), rid.clone())));
                     close = true;
                 }
-                if tool(ui, Icon::Copy, "card_duplicate", !locked).clicked() {
-                    Self::keep_card_texts(ws, &card, actions);
-                    if let Err(e) = ws.duplicate_row(db, &rid) {
-                        actions.push(DbAction::Error(e.to_string()));
-                    }
-                    close = true;
+                if ui.add_enabled_ui(!locked, |ui| word(ui, "add_files")).inner.clicked() {
+                    attach(ws, db, &rid, lang, actions);
                 }
-                if tool(ui, Icon::Stamp, "card_save_template", !locked).clicked() {
-                    Self::keep_card_texts(ws, &card, actions);
-                    match save_as_template(ws, db, &rid) {
-                        Ok(name) => actions.push(DbAction::Note(format!("{} {name}", tr(lang, "template_saved")))),
-                        Err(e) => actions.push(DbAction::Error(e.to_string())),
+                let more = ui.add_enabled_ui(!locked, |ui| word(ui, "card_more")).inner;
+                egui::Popup::menu(&more).show(|ui| {
+                    if ui.button(tr(lang, "card_duplicate")).clicked() {
+                        Self::keep_card_texts(ws, &mut card, actions);
+                        if let Err(e) = ws.duplicate_row(db, &rid) {
+                            actions.push(DbAction::Error(e.to_string()));
+                        }
+                        close = true;
                     }
-                }
-                let others: Vec<(String, String)> =
-                    crate::tasks::boards(ws).into_iter().filter(|(id, _)| id != db).collect();
-                if !others.is_empty() && !locked {
-                    let r = tool(ui, Icon::Move, "card_move", true);
-                    egui::Popup::menu(&r).show(|ui| {
+                    if ui.button(tr(lang, "card_save_template")).clicked() {
+                        Self::keep_card_texts(ws, &mut card, actions);
+                        match save_as_template(ws, db, &rid) {
+                            Ok(name) => {
+                                actions.push(DbAction::Note(format!("{} {name}", tr(lang, "template_saved"))));
+                            }
+                            Err(e) => actions.push(DbAction::Error(e.to_string())),
+                        }
+                        ui.close();
+                    }
+                    let archived = ws.dbs[db].rows[&rid].meta.archived;
+                    if ui.button(tr(lang, if archived { "card_restore" } else { "card_archive" })).clicked() {
+                        self.remember(ws, db, &rid, if archived { "done_restored" } else { "done_archived" });
+                        set_archived(ws, db, &rid, !archived, actions);
+                        close = true;
+                    }
+                    let others: Vec<(String, String)> =
+                        crate::tasks::boards(ws).into_iter().filter(|(id, _)| id != db).collect();
+                    if !others.is_empty() {
+                        ui.separator();
+                        ui.label(small(tr(lang, "card_move"), pal));
                         for (id, title) in &others {
                             if ui.button(title).clicked() {
-                                Self::keep_card_texts(ws, &card, actions);
+                                Self::keep_card_texts(ws, &mut card, actions);
                                 if let Err(e) = crate::tasks::move_card(ws, db, &rid, id) {
                                     actions.push(DbAction::Error(e.to_string()));
                                 }
                                 close = true;
-                                ui.close();
                             }
                         }
-                    });
-                }
-                let archived = ws.dbs[db].rows[&rid].meta.archived;
-                let key = if archived { "card_restore" } else { "card_archive" };
-                if tool(ui, Icon::Archive, key, !locked).clicked() {
-                    set_archived(ws, db, &rid, !archived, actions);
-                    close = true;
-                }
+                    }
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add_enabled_ui(!locked, |ui| {
@@ -204,6 +252,7 @@ impl DbUi {
                         .inner
                         .clicked()
                     {
+                        self.remember(ws, db, &rid, "done_trashed");
                         if let Err(e) = ws.trash_doc(&DocId::Row(db.to_string(), rid.clone())) {
                             actions.push(DbAction::Error(e.to_string()));
                         }
@@ -214,10 +263,10 @@ impl DbUi {
         });
         if close || (modal.should_close() && !menu_open) {
             if ws.dbs[db].rows.get(&rid).is_some_and(|r| r.meta.trashed.is_none()) {
-                Self::keep_card_texts(ws, &card, actions);
+                Self::keep_card_texts(ws, &mut card, actions);
             }
         } else if let Some(other) = go_to {
-            Self::keep_card_texts(ws, &card, actions);
+            Self::keep_card_texts(ws, &mut card, actions);
             self.open_card(ws, db, &other);
         } else {
             self.card = Some(card);
@@ -287,7 +336,7 @@ impl DbUi {
         let (db, rid) = (card.db.clone(), card.row.clone());
         let (db, rid) = (db.as_str(), rid.as_str());
         let schema = ws.dbs[db].schema.clone();
-        let labels = schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id);
+        let labels = labels_prop(&schema, &gprop.id);
         let start = schema.properties.iter().find(|p| p.kind == PropKind::Date && is_start(p));
         let due = due_prop(&schema);
         let today = jiff::ZonedDateTime::now().date();
@@ -331,7 +380,7 @@ impl DbUi {
                 }
                 let (mut text, color) = day.map_or((String::new(), pal.text), |d| day_label(d, today, pal, lang));
                 if let Some(t) = raw_date(ws, db, rid, prop).as_deref().and_then(time_in) {
-                    text = format!("{text} · {t}");
+                    text = format!("{text} {t}");
                 }
                 let r = chip(ui, pal, icon, &text, None, color, tr(lang, key));
                 crate::widgets::sticky_popup(&r, Id::unique((key, rid)), 230.0, |ui| {
@@ -423,7 +472,7 @@ impl DbUi {
         actions: &mut Vec<DbAction>,
     ) {
         let schema = ws.dbs[db].schema.clone();
-        let labels = schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != gprop.id);
+        let labels = labels_prop(&schema, &gprop.id);
         let start = schema.properties.iter().find(|p| p.kind == PropKind::Date && is_start(p));
         let shown = [labels, due_prop(&schema), start, super::quick::priority_prop(&schema)];
         let depends = depends_prop(&schema, db).map(|p| p.id.clone());
@@ -677,7 +726,101 @@ pub(super) fn is_start(p: &Property) -> bool {
 /// The field holding the deadline: one named as such, else the only other date.
 pub(crate) fn due_prop(schema: &database::Schema) -> Option<&Property> {
     let dates = || schema.properties.iter().filter(|p| p.kind == PropKind::Date && !is_start(p));
-    dates().find(|p| DUE.contains(&p.name.as_str())).or_else(|| dates().next())
+    // a "Birthday" or a "Signed on" is a date, not a deadline
+    dates()
+        .find(|p| DUE.contains(&p.name.as_str()))
+        .or_else(|| dates().find(|p| DEADLINES.contains(&p.name.to_lowercase().as_str())))
+}
+
+/// Other names under which a date is taken as the deadline.
+const DEADLINES: [&str; 12] = [
+    "date",
+    "deadline",
+    "échéance",
+    "due",
+    "due date",
+    "date limite",
+    "when",
+    "quand",
+    "jour",
+    "day",
+    "planned",
+    "prévu",
+];
+
+/// The property whose choices are the labels of a card: one named so, else the first multiple choice.
+pub(super) fn labels_prop<'a>(schema: &'a database::Schema, skip: &str) -> Option<&'a Property> {
+    let named = |p: &&Property| {
+        p.id != skip && matches!(p.kind, PropKind::MultiSelect | PropKind::Select) && LABELS.contains(&p.name.as_str())
+    };
+    let any = || schema.properties.iter().find(|p| p.kind == PropKind::MultiSelect && p.id != skip);
+    schema.properties.iter().find(named).or_else(any)
+}
+
+/// What a card says by the part it plays, whatever the fields of its board are called.
+#[derive(Default)]
+pub(crate) struct Roles {
+    group: Option<StatusGroup>,
+    due: Option<String>,
+    labels: Vec<String>,
+    priority: Option<u8>,
+}
+
+pub(crate) fn roles(schema: &database::Schema, row: &database::Row) -> Roles {
+    let status = schema.properties.iter().find(|p| p.kind == PropKind::Status);
+    let labels = labels_prop(schema, "").map(|p| match row.value(p) {
+        PropValue::Select(s) if !s.is_empty() => vec![s],
+        PropValue::Multi(v) => v,
+        _ => Vec::new(),
+    });
+    Roles {
+        group: status.and_then(|p| p.option(&row.value(p).display())).and_then(|o| o.group),
+        due: due_prop(schema).and_then(|p| match row.value(p) {
+            PropValue::Date(s) => Some(s),
+            _ => None,
+        }),
+        labels: labels.unwrap_or_default(),
+        priority: super::quick::level_of(schema, row),
+    }
+}
+
+/// Give a card arriving on a board what it was missing for lack of a field of the same name.
+pub(crate) fn set_roles(ws: &mut Workspace, db: &str, rid: &str, roles: Roles) -> notecraft_core::Result<()> {
+    let mut actions = Vec::new();
+    let schema = &ws.dbs[db].schema;
+    let status = schema.properties.iter().find(|p| p.kind == PropKind::Status).cloned();
+    if let Some(p) = status {
+        let wanted = roles.group.unwrap_or(StatusGroup::ToDo);
+        let there = values_of(ws, db, rid, &p).first().and_then(|n| p.option(n)).and_then(|o| o.group);
+        if there != Some(wanted) {
+            if let Some(o) = p.options.iter().find(|o| o.group == Some(wanted)).or_else(|| p.options.first()) {
+                set_row_value(ws, db, rid, &p, PropValue::Select(o.name.clone()), &mut actions);
+            }
+        }
+    }
+    let there = roles_of(ws, db, rid);
+    let lang = if ws.dbs[db].schema.properties.iter().any(|p| p.name == "Échéance") { Lang::Fr } else { Lang::En };
+    let due = roles.due.filter(|_| there.due.is_none());
+    let labels = if there.labels.is_empty() { roles.labels } else { Vec::new() };
+    let typed = crate::capture::Typed {
+        time: due.as_deref().and_then(time_in).map(str::to_string),
+        labels,
+        priority: roles.priority.filter(|_| there.priority.is_none()),
+        ..Default::default()
+    };
+    let day = due.as_deref().and_then(|d| d.get(..10)).and_then(|d| d.parse().ok());
+    super::quick::apply(ws, db, rid, &typed, day, lang, &mut actions);
+    match actions.into_iter().find_map(|a| match a {
+        DbAction::Error(e) => Some(e),
+        _ => None,
+    }) {
+        Some(e) => Err(notecraft_core::Error::NotFound(e)),
+        None => Ok(()),
+    }
+}
+
+fn roles_of(ws: &Workspace, db: &str, rid: &str) -> Roles {
+    ws.dbs.get(db).and_then(|d| d.rows.get(rid).map(|r| roles(&d.schema, r))).unwrap_or_default()
 }
 
 /// Add a standard field to the board, the first time it is used.
@@ -890,11 +1033,12 @@ fn save_as_template(ws: &mut Workspace, db: &str, rid: &str) -> notecraft_core::
         .filter(|p| matches!(p.kind, PropKind::Date | PropKind::Status | PropKind::UniqueId))
         .map(|p| p.name.clone())
         .collect();
-    let older: Vec<String> =
-        d.templates.iter().filter(|(_, t)| t.meta.title == row.meta.title).map(|(id, _)| id.clone()).collect();
-    for id in older {
-        ws.delete_template(db, &id)?;
-    }
+    let older: Vec<String> = d
+        .templates
+        .iter()
+        .filter(|(_, t)| !row.meta.title.is_empty() && t.meta.title == row.meta.title)
+        .map(|(id, _)| id.clone())
+        .collect();
     let id = ws.add_template(db, &row.meta.title)?;
     if let Some(t) = ws.dbs.get_mut(db).and_then(|d| d.templates.get_mut(&id)) {
         t.meta.properties = row.meta.properties.clone();
@@ -908,6 +1052,9 @@ fn save_as_template(ws: &mut Workspace, db: &str, rid: &str) -> notecraft_core::
         }
     }
     ws.save_template(db, &id)?;
+    for id in older {
+        ws.delete_template(db, &id)?;
+    }
     Ok(row.meta.title)
 }
 
@@ -933,6 +1080,10 @@ pub(super) fn add_label(ws: &mut Workspace, db: &str, rid: &str, pid: &str, name
         }
     }
     let Some(p) = ws.dbs[db].schema.prop(pid).cloned() else { return };
+    if p.kind == PropKind::Select {
+        set_row_value(ws, db, rid, &p, PropValue::Select(name.to_string()), actions);
+        return;
+    }
     let mut selected = values_of(ws, db, rid, &p);
     if !selected.iter().any(|v| v == name) {
         selected.push(name.to_string());
@@ -978,30 +1129,40 @@ fn date_ui(
     }
 }
 
-/// The round mark next to the title: done or not.
+/// The round mark next to the title: done or not. True when it was clicked.
 fn complete_circle(
     ui: &mut Ui,
-    ws: &mut Workspace,
+    ws: &Workspace,
     db: &str,
     rid: &str,
     gprop: &Property,
     pal: &Palette,
     lang: Lang,
-    actions: &mut Vec<DbAction>,
-) {
-    let in_group = |g: StatusGroup| gprop.options.iter().find(|o| o.group.unwrap_or(StatusGroup::ToDo) == g);
-    let Some(complete) = in_group(StatusGroup::Complete) else { return };
+) -> bool {
+    if !gprop.options.iter().any(|o| o.group == Some(StatusGroup::Complete)) {
+        return false;
+    }
     let current = values_of(ws, db, rid, gprop);
     let done = current.iter().any(|v| gprop.option(v).is_some_and(|o| o.group == Some(StatusGroup::Complete)));
     let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(24.0), Sense::click());
     crate::widgets::a11y(&r, tr(lang, "card_complete"));
     paint_round_mark(ui, rect.center(), 10.0, done, r.hovered(), pal);
-    if r.on_hover_text(tr(lang, "card_complete")).clicked() {
-        let target = if done { in_group(StatusGroup::ToDo) } else { Some(complete) };
-        if let Some(o) = target {
-            set_row_value(ws, db, rid, gprop, PropValue::Select(o.name.clone()), actions);
-        }
+    r.on_hover_text(tr(lang, "card_complete")).clicked()
+}
+
+/// The same mark laid over the corner of a card, while the pointer is on it. Asked after the card
+/// itself, so that the click is the mark's. True when it was clicked.
+pub(super) fn corner_mark(ui: &mut Ui, card: egui::Rect, id: Id, title: &str, pal: &Palette, lang: Lang) -> bool {
+    if !ui.rect_contains_pointer(card) {
+        return false;
     }
+    let centre = card.right_top() + egui::vec2(-16.0, 17.0);
+    let rect = egui::Rect::from_center_size(centre, egui::Vec2::splat(22.0));
+    let r = ui.interact(rect, id.with("done"), Sense::click());
+    crate::widgets::a11y(&r, &format!("{}: {title}", tr(lang, "card_complete")));
+    ui.painter().circle_filled(centre, 11.0, super::board::card_fill(pal));
+    paint_round_mark(ui, centre, 8.0, false, r.hovered(), pal);
+    r.on_hover_text(tr(lang, "card_complete")).clicked()
 }
 
 pub(super) fn paint_round_mark(ui: &Ui, center: egui::Pos2, radius: f32, done: bool, hovered: bool, pal: &Palette) {
@@ -1103,7 +1264,7 @@ fn attach(ws: &mut Workspace, db: &str, rid: &str, lang: Lang, actions: &mut Vec
     set_row_value(ws, db, rid, &p, PropValue::Multi(files), actions);
 }
 
-/// A rounded chip: its icon, and its value when it has one.
+/// A rounded chip: its icon, then its value, or its name while it has none.
 fn chip(
     ui: &mut Ui,
     pal: &Palette,
@@ -1113,30 +1274,25 @@ fn chip(
     color: Color32,
     label: &str,
 ) -> egui::Response {
-    let galley = (!text.is_empty()).then(|| {
-        let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(13.0), color);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(220.0);
-        ui.painter().layout_job(job)
-    });
-    let text_width = galley.as_ref().map_or(0.0, |g| g.size().x + 6.0);
+    let (shown, color) = if text.is_empty() { (label, pal.text_secondary) } else { (text, color) };
+    let mut job = egui::text::LayoutJob::simple_singleline(shown.to_string(), FontId::proportional(13.0), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(220.0);
+    let galley = ui.painter().layout_job(job);
     let dot_width = if dot.is_some() { 12.0 } else { 0.0 };
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(32.0 + text_width + dot_width, 28.0), Sense::click());
+    let width = 40.0 + galley.size().x + dot_width;
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 28.0), Sense::click());
     let fill = if r.hovered() { pal.active } else { pal.sidebar };
     ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS), fill);
     let icon_rect = egui::Rect::from_center_size(rect.left_center() + egui::vec2(16.0, 0.0), egui::Vec2::splat(15.0));
-    let tint = if text.is_empty() { pal.text_faint } else { color };
-    crate::icons::paint(ui.painter(), icon_rect, icon, tint, fill);
+    crate::icons::paint(ui.painter(), icon_rect, icon, color, fill);
     let mut x = rect.left() + 30.0;
     if let Some(dot) = dot {
         ui.painter().circle_filled(egui::pos2(x + 4.0, rect.center().y), 4.0, dot);
         x += 12.0;
     }
-    if let Some(g) = galley {
-        ui.painter().galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, color);
-    }
+    ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
     crate::widgets::a11y(&r, label);
-    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-    r.on_hover_text(label)
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// An icon that does something, named on hover.
@@ -1158,21 +1314,48 @@ fn date_of(ws: &Workspace, db: &str, rid: &str, prop: Option<&Property>) -> Opti
     }
 }
 
-/// A date as people say it, and the colour that tells how urgent it is.
+/// A date as people say it, the same wherever it is shown: "Today", "Tomorrow", "Mon 4 Jan".
+pub(super) fn day_text(day: jiff::civil::Date, today: jiff::civil::Date, lang: Lang) -> String {
+    const DAYS: [[&str; 7]; 2] =
+        [["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]];
+    const MONTHS: [[&str; 12]; 2] = [
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+        ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."],
+    ];
+    let l = usize::from(lang == Lang::Fr);
+    if day == today {
+        tr(lang, "card_today").to_string()
+    } else if Some(day) == today.tomorrow().ok() {
+        tr(lang, "card_tomorrow").to_string()
+    } else if Some(day) == today.yesterday().ok() {
+        tr(lang, "card_yesterday").to_string()
+    } else {
+        let week = DAYS[l][usize::from(day.weekday().to_monday_zero_offset().unsigned_abs())];
+        let month = MONTHS[l][usize::from(day.month().unsigned_abs().saturating_sub(1))];
+        let text = format!("{week} {} {month}", day.day());
+        if day.year() == today.year() {
+            text
+        } else {
+            format!("{text} {}", day.year())
+        }
+    }
+}
+
+/// A date and the colour that tells how urgent it is: red once past, plain today, quiet otherwise.
 pub(super) fn day_label(
     day: jiff::civil::Date,
     today: jiff::civil::Date,
     pal: &Palette,
     lang: Lang,
 ) -> (String, Color32) {
-    if day == today {
-        (tr(lang, "card_today").to_string(), pal.accent)
-    } else if Some(day) == today.tomorrow().ok() {
-        (tr(lang, "card_tomorrow").to_string(), pal.text)
+    let color = if day < today {
+        pal.danger
+    } else if day == today {
+        pal.text
     } else {
-        let text = format!("{:02}.{:02}.{}", day.day(), day.month(), day.year());
-        (text, if day < today { pal.danger } else { pal.text })
-    }
+        pal.text_secondary
+    };
+    (day_text(day, today, lang), color)
 }
 
 /// Quick choices, then a small month to pick any other day.

@@ -884,6 +884,8 @@ fn compare_values(prop: &Property, a: &PropValue, b: &PropValue) -> Ordering {
 /// keep their creation order.
 pub fn sorted_rows(db: &Database, view: &View) -> Vec<String> {
     let mut rows: Vec<&Row> = db.live_rows().filter(|r| row_passes(&db.schema, r, &view.filter)).collect();
+    let rank: std::collections::HashMap<&str, usize> =
+        view.order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
     rows.sort_by(|a, b| {
         for s in &view.sorts {
             if let Some(p) = db.schema.prop(&s.prop) {
@@ -900,7 +902,7 @@ pub fn sorted_rows(db: &Database, view: &View) -> Vec<String> {
             if view.kind != ViewKind::Board {
                 return Ordering::Equal;
             }
-            let at = |r: &Row| view.order.iter().position(|id| *id == r.meta.id).unwrap_or(usize::MAX);
+            let at = |r: &Row| rank.get(r.meta.id.as_str()).copied().unwrap_or(usize::MAX);
             at(a).cmp(&at(b))
         };
         manual().then_with(|| a.meta.created.cmp(&b.meta.created)).then(a.meta.id.cmp(&b.meta.id))

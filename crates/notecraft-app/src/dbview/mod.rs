@@ -22,9 +22,11 @@ mod dashboard;
 mod links;
 mod quick;
 mod today;
+pub(crate) use card::{roles, set_roles};
 pub(crate) use today::add_task;
 #[cfg(test)]
 mod ui_tests;
+mod undo;
 mod views;
 pub use cells::*;
 mod chart;
@@ -60,6 +62,14 @@ pub struct DbUi {
     cursor_reveal: bool,
     /// The list of keys is open.
     keys_shown: bool,
+    /// A window of the app lies over the page: single keys are not for what is under it.
+    pub covered: bool,
+    /// The card under the keys was reached by the pointer, and is let go when the pointer leaves it.
+    cursor_by_mouse: bool,
+    /// The last thing done to a card, to take it back.
+    undo: Option<undo::Undo>,
+    /// The field for a new board is open.
+    naming_board: bool,
     /// The card open over its board.
     card: Option<card::OpenCard>,
     /// Name of the list being added to a board.

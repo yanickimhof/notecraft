@@ -122,8 +122,15 @@ impl NcApp {
         let inbox = self.prefs.task_inbox.clone();
         let Some(ws) = self.ws.as_mut() else { return };
         let mut actions = Vec::new();
+        let mut kept = Vec::new();
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            crate::dbview::add_task(ws, line, &inbox, lang, &mut actions);
+            if crate::dbview::add_task(ws, line, &inbox, lang, &mut actions).is_none() {
+                kept.push(line);
+            }
+        }
+        // what could not be added stays in the window
+        if !kept.is_empty() {
+            self.quick_note = Some((kept.join("\n"), false));
         }
         if actions.is_empty() {
             self.notify(tr(lang, "task_added").to_string());
@@ -159,6 +166,8 @@ impl NcApp {
             p.blocks.extend(note_blocks(&stamp, text));
         }
         if let Err(e) = ws.save_page(&id) {
+            // the note stays in its window rather than be lost
+            self.quick_note = Some((text.to_string(), false));
             return self.notify(e.to_string());
         }
         // the first time, the page goes to the favourites so it is one click away

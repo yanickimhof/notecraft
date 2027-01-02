@@ -264,6 +264,8 @@ pub struct NcApp {
     /// The page of a tag is shown in place of the open page.
     pub tag_view: Option<crate::tags_ui::TagView>,
     pub today_open: bool,
+    /// The page shown last frame: leaving it closes what was open over it.
+    shown_view: Option<(bool, bool, Option<Target>)>,
     #[allow(dead_code)]
     pub settings_tab: crate::settings::Tab,
     pub vault: crate::vault_ui::VaultUi,
@@ -369,6 +371,7 @@ impl NcApp {
             graph_open: false,
             tag_view: None,
             today_open: false,
+            shown_view: None,
             graph: None,
             importing: None,
             last_reminder_check: Instant::now() - std::time::Duration::from_secs(60),
@@ -541,6 +544,9 @@ impl NcApp {
             let msg = self.t("workspace_too_broad").to_string();
             self.notify(msg);
             return;
+        }
+        if let Some(ws) = self.ws.as_mut() {
+            self.dbui.leave(ws);
         }
         self.flush_save();
         self.forget_decrypted();
@@ -1183,6 +1189,21 @@ impl eframe::App for NcApp {
                     }))
                     .show(ui, |ui| self.tab_bar(ui));
             }
+            let view = (self.today_open, self.tag_view.is_some(), self.current.clone());
+            if self.shown_view.as_ref().is_some_and(|old| *old != view) {
+                if let Some(ws) = self.ws.as_mut() {
+                    self.dbui.leave(ws);
+                }
+            }
+            self.shown_view = Some(view);
+            self.dbui.covered = self.finder.is_some()
+                || self.settings_open
+                || self.trash_open
+                || self.reminders_open
+                || self.graph_open
+                || self.move_doc.is_some()
+                || self.reminder_edit.is_some()
+                || self.present.is_some();
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(self.pal.bg)).show(ui, |ui| self.main_view(ui));
         }
 
@@ -1215,6 +1236,9 @@ impl eframe::App for NcApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if let Some(ws) = self.ws.as_mut() {
+            self.dbui.keep_open_card(ws);
+        }
         self.flush_save();
         self.save_open_copies();
         if self.shot.is_none() {

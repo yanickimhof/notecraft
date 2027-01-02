@@ -1,6 +1,6 @@
 //! "Today": what is due today or overdue, across every board, and one place to type new tasks.
 
-use super::card::{due_prop, paint_round_mark, time_in};
+use super::card::{day_text, due_prop, paint_round_mark, time_in};
 use super::quick::{level_of, titled, understood};
 use super::*;
 use crate::capture::{self, Typed};
@@ -172,19 +172,29 @@ impl DbUi {
             }
         }
         let found = tasks(ws, today);
+        // the name of a board is only worth saying when the list mixes several
+        let mixed = found.windows(2).any(|w| w[0].db != w[1].db);
         let (mut open, mut done) = (None, None);
         egui::ScrollArea::vertical().id_salt("today-page").auto_shrink([false, false]).show(ui, |ui| {
             let avail = ui.available_width();
-            let widest = if self.hub_tab == super::hub::HubTab::Week { 1600.0 } else { 760.0 };
-            let col = (avail - 48.0).clamp(320.0, widest);
-            ui.add_space(52.0);
+            let narrow = (avail - 48.0).clamp(320.0, 640.0);
+            ui.add_space(48.0);
+            // the tabs stay where they are, whatever the page under them takes
+            ui.horizontal_top(|ui| {
+                ui.add_space(((avail - narrow) / 2.0).max(16.0));
+                ui.vertical(|ui| {
+                    ui.set_width(narrow);
+                    self.hub_tabs(ui, pal, lang);
+                });
+            });
+            ui.add_space(20.0);
+            let week = self.hub_tab == super::hub::HubTab::Week;
+            let col = if week { (avail - 48.0).clamp(320.0, 1440.0) } else { narrow };
             ui.horizontal_top(|ui| {
                 ui.add_space(((avail - col) / 2.0).max(16.0));
                 ui.vertical(|ui| {
                     ui.set_width(col);
                     ui.style_mut().interaction.selectable_labels = false;
-                    self.hub_tabs(ui, pal, lang);
-                    ui.add_space(12.0);
                     match self.hub_tab {
                         super::hub::HubTab::Week => {
                             open = self.week_ui(ui, ws, pal, lang, actions);
@@ -193,58 +203,7 @@ impl DbUi {
                         super::hub::HubTab::Boards => return self.boards_ui(ui, ws, pal, lang, actions),
                         super::hub::HubTab::Today => {}
                     }
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut self.today_text)
-                            .id_salt("today-add")
-                            .hint_text(RichText::new(tr(lang, "today_add")).color(pal.text_faint))
-                            .margin(egui::Margin::same(10))
-                            .desired_width(f32::INFINITY),
-                    );
-                    // N goes to the field when nothing else is being typed
-                    if self.card.is_none()
-                        && ui.memory(|m| m.focused()).is_none()
-                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::N))
-                    {
-                        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
-                        field.request_focus();
-                    }
-                    if field.changed() {
-                        self.today_note = None;
-                    }
-                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        let line = self.today_text.trim().to_string();
-                        if !line.is_empty() {
-                            if let Some(added) = add_task(ws, &line, &self.task_inbox, lang, actions) {
-                                // a task for another day does not show here: say where it went
-                                self.today_note = (added.day > today).then(|| {
-                                    let day = format!("{:02}.{:02}", added.day.day(), added.day.month());
-                                    format!("{} {} · {day}", tr(lang, "task_added"), added.board)
-                                });
-                            }
-                            self.today_text.clear();
-                            field.request_focus();
-                        }
-                    }
-                    ui.add_space(4.0);
-                    let read = typed(ws, &self.today_text, today);
-                    let said = understood(&read, today, pal, lang);
-                    if !said.is_empty() {
-                        ui.label(RichText::new(said.join("  ·  ")).size(13.0).color(pal.accent));
-                    } else if let Some(note) = &self.today_note {
-                        ui.label(RichText::new(note).size(13.0).color(pal.text_secondary));
-                    } else if let Some(current) = inbox_of(ws, &self.task_inbox) {
-                        let boards = crate::tasks::boards(ws);
-                        let name = boards.iter().find(|(id, _)| *id == current).map_or("", |(_, t)| t.as_str());
-                        let label = format!("{} {name}  ▾", tr(lang, "today_into"));
-                        ui.menu_button(RichText::new(label).size(13.0).color(pal.text_secondary), |ui| {
-                            for (id, title) in &boards {
-                                if ui.selectable_label(*id == current, title).clicked() {
-                                    self.task_inbox = id.clone();
-                                    ui.close();
-                                }
-                            }
-                        });
-                    }
+                    self.today_field(ui, ws, today, pal, lang, actions);
                     let mut section = None;
                     for t in &found {
                         if section != Some(t.when) {
@@ -266,17 +225,30 @@ impl DbUi {
                                 done = Some((t.db.clone(), t.row.clone()));
                             }
                             let name = if t.title.is_empty() { tr(lang, "untitled") } else { &t.title };
-                            let mut date =
-                                t.due.map(|d| format!("{:02}.{:02}", d.day(), d.month())).unwrap_or_default();
-                            if let Some(time) = &t.time {
-                                date = format!("{date}  {time}");
+                            // under "Today" the day goes without saying
+                            let mut said = Vec::new();
+                            if mixed {
+                                said.push((t.board.clone(), pal.text_secondary));
                             }
-                            let line = egui::Button::new(titled(t.level, name, 14.0, pal))
+                            if let Some(d) = t.due.filter(|_| t.when == When::Late) {
+                                said.push((day_text(d, today, lang), pal.danger));
+                            }
+                            if let Some(time) = &t.time {
+                                let colour = if t.when == When::Late { pal.danger } else { pal.text_secondary };
+                                said.push((time.clone(), colour));
+                            }
+                            let mut line = egui::Button::new(titled(t.level, name, 14.0, pal))
                                 .frame_when_inactive(false)
-                                .min_size(egui::vec2(ui.available_width(), 28.0))
-                                .right_text(
-                                    RichText::new(format!("{}   {date}", t.board)).size(12.0).color(pal.text_faint),
-                                );
+                                .min_size(egui::vec2(ui.available_width(), 32.0));
+                            if !said.is_empty() {
+                                let mut job = egui::text::LayoutJob::default();
+                                for (n, (text, color)) in said.into_iter().enumerate() {
+                                    let font_id = egui::FontId::proportional(12.0);
+                                    let format = egui::TextFormat { font_id, color, ..Default::default() };
+                                    job.append(&text, if n == 0 { 0.0 } else { 12.0 }, format);
+                                }
+                                line = line.right_text(job);
+                            }
                             if ui.add(line).clicked() {
                                 open = Some((t.db.clone(), t.row.clone()));
                             }
@@ -284,7 +256,7 @@ impl DbUi {
                     }
                     if found.is_empty() {
                         ui.add_space(20.0);
-                        ui.label(RichText::new(tr(lang, "today_empty")).color(pal.text_faint));
+                        ui.label(RichText::new(tr(lang, "today_empty")).color(pal.text_secondary));
                     }
                 });
             });
@@ -293,6 +265,7 @@ impl DbUi {
         if let Some((db, rid)) = done {
             let status = status_of(&ws.dbs[&db].schema).cloned();
             if let Some(p) = status {
+                self.remember(ws, &db, &rid, "done_completed");
                 if let Some(o) = p.options.iter().find(|o| o.group == Some(StatusGroup::Complete)) {
                     set_row_value(ws, &db, &rid, &p, PropValue::Select(o.name.clone()), actions);
                 }
@@ -302,6 +275,90 @@ impl DbUi {
             self.open_card(ws, &db, &rid);
         }
         self.hub_card(ui, ws, pal, lang, actions);
+        self.undo_ui(ui.ctx(), ws, pal, lang, actions);
+    }
+
+    /// The one field where tasks are typed, and under it where the task goes and what was understood.
+    fn today_field(
+        &mut self,
+        ui: &mut Ui,
+        ws: &mut Workspace,
+        today: jiff::civil::Date,
+        pal: &Palette,
+        lang: Lang,
+        actions: &mut Vec<DbAction>,
+    ) {
+        let id = Id::unique("today-add");
+        let edge = if ui.memory(|m| m.has_focus(id)) { pal.accent } else { pal.border };
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut self.today_text)
+                .id(id)
+                .hint_text(RichText::new(tr(lang, "today_add")).color(pal.text_faint))
+                .frame(
+                    egui::Frame::NONE
+                        .stroke(egui::Stroke::new(1.0, edge))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
+                        .inner_margin(egui::Margin::same(10)),
+                )
+                .desired_width(f32::INFINITY),
+        );
+        // N goes to the field when nothing else is being typed
+        if self.card.is_none()
+            && !self.covered
+            && ui.memory(|m| m.top_modal_layer()).is_none()
+            && ui.memory(|m| m.focused()).is_none()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::N))
+        {
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+            field.request_focus();
+        }
+        if field.changed() {
+            self.today_note = None;
+        }
+        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let line = self.today_text.trim().to_string();
+            if !line.is_empty() {
+                if let Some(added) = add_task(ws, &line, &self.task_inbox, lang, actions) {
+                    // a task for another day does not show here: say where it went
+                    self.today_note = (added.day > today).then(|| {
+                        let day = day_text(added.day, today, lang);
+                        format!("{} {} · {day}", tr(lang, "task_added"), added.board)
+                    });
+                    self.today_text.clear();
+                }
+                field.request_focus();
+            }
+        }
+        ui.add_space(4.0);
+        let mut read = typed(ws, &self.today_text, today);
+        let named = read.board.take();
+        let said = understood(&read, today, pal, lang);
+        ui.horizontal_wrapped(|ui| {
+            if said.is_empty() && named.is_none() {
+                if let Some(note) = &self.today_note {
+                    ui.label(RichText::new(note).size(13.0).color(pal.text_secondary));
+                    return;
+                }
+            }
+            // where the task goes stays in sight while it is typed
+            if let Some(current) = inbox_of(ws, &self.task_inbox) {
+                let boards = crate::tasks::boards(ws);
+                let usual = boards.iter().find(|(id, _)| *id == current).map_or("", |(_, t)| t.as_str());
+                let name = named.as_deref().unwrap_or(usual);
+                let label = format!("{} {name}  ▾", tr(lang, "today_into"));
+                ui.menu_button(RichText::new(label).size(13.0).color(pal.text_secondary), |ui| {
+                    for (id, title) in &boards {
+                        if ui.selectable_label(*id == current, title).clicked() {
+                            self.task_inbox = id.clone();
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            if !said.is_empty() {
+                ui.label(RichText::new(said.join("  ·  ")).size(13.0).color(pal.accent));
+            }
+        });
     }
 }
 

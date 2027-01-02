@@ -50,6 +50,7 @@ impl NcApp {
 
     pub fn go_back(&mut self) {
         if self.tag_view.take().is_some() || std::mem::take(&mut self.today_open) {
+            self.pull_card_boxes();
             return;
         }
         if let Some(t) = self.back.pop() {

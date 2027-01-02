@@ -42,6 +42,11 @@ impl NcApp {
         let current_changed =
             current_doc.as_ref().is_some_and(|d| changed.iter().any(|p| ws.doc_for_path(p).as_ref() == Some(d)));
         let mut message = None;
+        // the page as last read, to tell which boxes were ticked elsewhere
+        let seen = match (&self.base, &current_doc) {
+            (Some((Target::Doc(d), b)), Some(cur)) if d == cur => b.clone(),
+            _ => Vec::new(),
+        };
         if let Some((dirty_target, _)) = self.dirty.clone() {
             match (&dirty_target, &current_doc) {
                 (Target::Doc(d), Some(cur)) if d == cur && current_changed => {
@@ -65,6 +70,12 @@ impl NcApp {
         let Some(ws) = self.ws.as_mut() else { return };
         if let Err(e) = ws.reload() {
             message = Some(e.to_string());
+        }
+        // a box ticked from outside completes its card, as a tick in the app does
+        if let Some(d) = current_doc.as_ref().filter(|_| current_changed) {
+            if let Err(e) = crate::tasks::push_checks(ws, d, &seen) {
+                message = Some(e.to_string());
+            }
         }
         if message.is_none() && current_changed {
             message = Some(tr(lang, "updated_from_disk").to_string());
