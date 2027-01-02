@@ -221,7 +221,12 @@ pub fn cell_editor(
                             .calendar_week(false),
                     );
                     if d != before {
-                        set_row_value(ws, db, rid, p, PropValue::Date(d.to_string()), actions);
+                        let time = match ws.dbs[db].rows.get(rid).map(|r| r.value(p)) {
+                            Some(PropValue::Date(s)) => super::card::time_in(&s).map(str::to_string),
+                            _ => None,
+                        };
+                        let value = super::card::with_time(d, time.as_deref());
+                        set_row_value(ws, db, rid, p, PropValue::Date(value), actions);
                     }
                     if ui.rect_contains_pointer(ui.max_rect())
                         && crate::widgets::icon_button(ui, "×", tr(lang, "clear")).clicked()

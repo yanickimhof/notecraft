@@ -376,8 +376,9 @@ mod tests {
     #[test]
     fn retention_is_hourly_then_daily_weekly_yearly_and_manual_ones_stay() {
         let (_d, _root, base) = setup();
-        // a round hour, so that "same hour" below is the same slot whatever the clock says
-        let now = jiff::Timestamp::now().as_second().div_euclid(3600) * 3600 + 1800;
+        // the middle of a day, so that "same hour" and "same week" below are the same slot whatever the
+        // clock says: weeks are counted from a Thursday midnight
+        let now = jiff::Timestamp::now().as_second().div_euclid(86_400) * 86_400 + 43_200 + 1800;
         // last day: one per hour (two in the same hour -> the newer stays)
         mk(&base, now, "h1", 0, AUTO_REASON, &["a.md"]);
         mk(&base, now - 600, "h1b", 0, AUTO_REASON, &["a.md"]);

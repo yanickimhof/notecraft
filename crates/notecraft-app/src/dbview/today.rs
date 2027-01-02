@@ -1,6 +1,6 @@
 //! "Today": what is due today or overdue, across every board, and one place to type new tasks.
 
-use super::card::due_prop;
+use super::card::{due_prop, paint_round_mark, time_in};
 use super::*;
 
 /// Names under which a board is taken as the inbox when none was chosen; the first two name a new one.
@@ -15,6 +15,7 @@ enum When {
 struct Task {
     when: When,
     due: Option<jiff::civil::Date>,
+    time: Option<String>,
     db: String,
     row: String,
     title: String,
@@ -49,9 +50,11 @@ fn tasks(ws: &Workspace, today: jiff::civil::Date) -> Vec<Task> {
                 Some(x) if x == today => When::Today,
                 _ => continue,
             };
+            let time = due.map(|p| row.value(p).display()).and_then(|s| time_in(&s).map(str::to_string));
             found.push(Task {
                 when,
                 due: date,
+                time,
                 db: id.clone(),
                 row: row.meta.id.clone(),
                 title: row.meta.title.clone(),
@@ -59,9 +62,8 @@ fn tasks(ws: &Workspace, today: jiff::civil::Date) -> Vec<Task> {
             });
         }
     }
-    found.sort_by(|a, b| {
-        (a.when, a.due, a.title.to_lowercase(), &a.row).cmp(&(b.when, b.due, b.title.to_lowercase(), &b.row))
-    });
+    // by day, then by hour, the cards without one last
+    found.sort_by_key(|t| (t.when, t.due, t.time.is_none(), t.time.clone(), t.title.to_lowercase(), t.row.clone()));
     found
 }
 
@@ -189,13 +191,16 @@ impl DbUi {
                         ui.horizontal(|ui| {
                             let (rect, check) = ui.allocate_exact_size(egui::Vec2::splat(22.0), Sense::click());
                             crate::widgets::a11y(&check, &format!("{}: {}", tr(lang, "card_complete"), t.title));
-                            let ring = if check.hovered() { pal.accent } else { pal.text_faint };
-                            ui.painter().circle_stroke(rect.center(), 8.0, Stroke::new(1.5, ring));
+                            paint_round_mark(ui, rect.center(), 8.0, false, check.hovered(), pal);
                             if check.clicked() {
                                 done = Some((t.db.clone(), t.row.clone()));
                             }
                             let name = if t.title.is_empty() { tr(lang, "untitled") } else { &t.title };
-                            let date = t.due.map(|d| format!("{:02}.{:02}", d.day(), d.month())).unwrap_or_default();
+                            let mut date =
+                                t.due.map(|d| format!("{:02}.{:02}", d.day(), d.month())).unwrap_or_default();
+                            if let Some(time) = &t.time {
+                                date = format!("{date}  {time}");
+                            }
                             let line = egui::Button::new(RichText::new(name).color(pal.text))
                                 .frame_when_inactive(false)
                                 .min_size(egui::vec2(ui.available_width(), 28.0))

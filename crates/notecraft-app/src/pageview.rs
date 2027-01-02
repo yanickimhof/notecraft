@@ -632,9 +632,8 @@ impl NcApp {
         let mut db_titles: Vec<String> =
             ws.dbs.values().filter(|d| d.schema.trashed.is_none()).map(|d| d.schema.title.clone()).collect();
         db_titles.sort();
-        // tasks are not encrypted: a protected page offers no board
-        let protected = matches!(target, Target::Doc(DocId::Page(id)) if ws.is_encrypted(id));
-        let boards = if protected { Vec::new() } else { crate::tasks::boards(ws) };
+        // from a protected page the card only gets a neutral title: see tasks::tie_line
+        let boards = crate::tasks::boards(ws);
         let ws_cell = std::cell::RefCell::new(&mut *ws);
         let dbui_cell = std::cell::RefCell::new(&mut self.dbui);
         let db_actions = std::cell::RefCell::new(Vec::new());

@@ -1,7 +1,7 @@
 //! A line of a page sent to a board as a task. The line stays and shows where it went.
 
 use crate::app::{NcApp, Target};
-use crate::i18n::tr;
+use crate::i18n::{tr, Lang};
 use notecraft_core::blocks::{Block, BlockKind};
 use notecraft_core::database::{PropKind, PropValue, Property, StatusGroup};
 use notecraft_core::{inline, DocId, Workspace};
@@ -19,8 +19,88 @@ pub fn boards(ws: &Workspace) -> Vec<(String, String)> {
     found
 }
 
+/// The start of the address a line keeps to the card it became.
+pub const CARD_URL: &str = "notecraft://card/";
+
+/// The database and the card a line is tied to.
+pub fn card_of(text: &str) -> Option<(&str, &str)> {
+    let rest = &text[text.find(CARD_URL)? + CARD_URL.len()..];
+    rest[..rest.find(')')?].split_once('/')
+}
+
+/// The status of the database, and whether the card is completed.
+fn state_of(ws: &Workspace, db: &str, rid: &str) -> Option<(Property, bool)> {
+    let d = ws.dbs.get(db).filter(|d| d.schema.trashed.is_none() && !d.schema.locked)?;
+    let row = d.rows.get(rid).filter(|r| r.meta.trashed.is_none())?;
+    let status = d.schema.properties.iter().find(|p| p.kind == PropKind::Status)?;
+    let group = status.option(&row.value(status).display()).and_then(|o| o.group);
+    Some((status.clone(), group == Some(StatusGroup::Complete)))
+}
+
+/// Boxes ticked or unticked since `before` move their cards to the completed list, or back.
+/// A box nobody touched never overrides what happened to its card elsewhere.
+pub fn push_checks(ws: &mut Workspace, doc: &DocId, before: &[Block]) -> notecraft_core::Result<()> {
+    let ticked = |blocks: &[Block], rid: &str| {
+        blocks.iter().find_map(|b| match b.kind {
+            BlockKind::Todo { checked } if card_of(&b.text).is_some_and(|c| c.1 == rid) => Some(checked),
+            _ => None,
+        })
+    };
+    let Some(blocks) = ws.blocks_mut(doc) else { return Ok(()) };
+    let lines: Vec<(String, String, bool)> = blocks
+        .iter()
+        .filter_map(|b| match b.kind {
+            BlockKind::Todo { checked } => card_of(&b.text).map(|(db, rid)| (db.into(), rid.into(), checked)),
+            _ => None,
+        })
+        .collect();
+    for (db, rid, checked) in lines {
+        if ticked(before, &rid).is_none_or(|was| was == checked) {
+            continue;
+        }
+        let Some((status, done)) = state_of(ws, &db, &rid) else { continue };
+        if done == checked {
+            continue;
+        }
+        let group = if checked { StatusGroup::Complete } else { StatusGroup::ToDo };
+        let Some(name) = status.options.iter().find(|o| o.group == Some(group)).map(|o| o.name.clone()) else {
+            continue;
+        };
+        if let Some(row) = ws.dbs.get_mut(&db).and_then(|d| d.rows.get_mut(&rid)) {
+            row.set_value(&status, PropValue::Select(name));
+            row.touch();
+        }
+        ws.save_row(&db, &rid)?;
+    }
+    Ok(())
+}
+
+/// Tick or untick the boxes of a text after their cards. True when something changed.
+pub fn pull_checks(ws: &mut Workspace, doc: &DocId) -> bool {
+    let Some(blocks) = ws.blocks_mut(doc) else { return false };
+    let lines: Vec<(usize, bool, String, String)> = blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| match b.kind {
+            BlockKind::Todo { checked } => card_of(&b.text).map(|(db, rid)| (i, checked, db.into(), rid.into())),
+            _ => None,
+        })
+        .collect();
+    let wanted: Vec<(usize, bool)> = lines
+        .into_iter()
+        .filter_map(|(i, checked, db, rid)| {
+            state_of(ws, &db, &rid).filter(|(_, done)| *done != checked).map(|(_, done)| (i, done))
+        })
+        .collect();
+    let Some(blocks) = ws.blocks_mut(doc) else { return false };
+    for (i, checked) in &wanted {
+        blocks[*i].kind = BlockKind::Todo { checked: *checked };
+    }
+    !wanted.is_empty()
+}
+
 /// A card in the first list of `db`, titled after the line, with a note of where it comes from.
-fn add_task(ws: &mut Workspace, db: &str, line: &str, from: &str) -> notecraft_core::Result<()> {
+fn add_task(ws: &mut Workspace, db: &str, line: &str, from: &str) -> notecraft_core::Result<String> {
     let status = ws.dbs[db].schema.properties.iter().find(|p| p.kind == PropKind::Status).cloned();
     let rid = ws.add_row(db, None, &inline::strip(line))?;
     if let Some(row) = ws.dbs.get_mut(db).and_then(|d| d.rows.get_mut(&rid)) {
@@ -32,7 +112,8 @@ fn add_task(ws: &mut Workspace, db: &str, line: &str, from: &str) -> notecraft_c
         }
         row.touch();
     }
-    ws.save_row(db, &rid)
+    ws.save_row(db, &rid)?;
+    Ok(rid)
 }
 
 /// The same day one step later; `None` for an unknown rhythm.
@@ -102,7 +183,8 @@ pub fn renew(ws: &mut Workspace, db: &str) -> notecraft_core::Result<()> {
             if let Some(p) = &due {
                 let from = row.value(p).display().get(..10).and_then(|s| s.parse().ok()).unwrap_or(today);
                 if let Some(day) = next_day(from, &repeat, today) {
-                    row.set_value(p, PropValue::Date(day.to_string()));
+                    let time = row.value(p).display().get(10..).unwrap_or_default().to_string();
+                    row.set_value(p, PropValue::Date(format!("{day}{time}")));
                 }
             }
             for b in &mut row.blocks {
@@ -182,28 +264,47 @@ impl NcApp {
         let lang = self.prefs.lang;
         let Some(target) = self.current.clone() else { return };
         let Some(ws) = self.ws.as_mut() else { return };
-        if !ws.dbs.contains_key(db) || matches!(&target, Target::Doc(DocId::Page(id)) if ws.is_encrypted(id)) {
-            return;
-        }
-        let from = match &target {
-            Target::Doc(DocId::Page(id)) => ws.pages.get(id).filter(|p| !p.meta.title.is_empty()),
-            _ => None,
-        }
-        .map_or(String::new(), |p| format!("{} [[{}]]", tr(lang, "task_from"), p.meta.title));
-        let board = ws.dbs[db].schema.title.clone();
-        let Some(blocks) = NcApp::blocks_mut(ws, &target) else { return };
-        let Some(text) = blocks.iter().find(|b| b.id == block).map(|b| b.text.clone()) else { return };
-        if let Err(e) = add_task(ws, db, &text, &from) {
-            return self.notify(e.to_string());
-        }
-        if let Some(b) = NcApp::blocks_mut(ws, &target).and_then(|bs| bs.iter_mut().find(|b| b.id == block)) {
-            if !board.is_empty() {
-                b.text = format!("{} → [[{board}]]", b.text);
+        match tie_line(ws, &target, block, db, lang) {
+            Ok(board) => {
+                self.mark_dirty();
+                self.notify(format!("{} {board}", tr(lang, "task_added")));
             }
+            Err(why) if why.is_empty() => {}
+            Err(why) => self.notify(why),
         }
-        self.mark_dirty();
-        self.notify(format!("{} {board}", tr(lang, "task_added")));
     }
+}
+
+/// Make a card in `db` from a line of `target` and tie the two; gives the name of the board.
+fn tie_line(ws: &mut Workspace, target: &Target, block: u64, db: &str, lang: Lang) -> Result<String, String> {
+    if !ws.dbs.contains_key(db) {
+        return Err(String::new());
+    }
+    // the words of a protected page never leave it: the card only gets a neutral title and a way back
+    let sealed = matches!(target, Target::Doc(DocId::Page(id)) if ws.is_encrypted(id));
+    let from = match target {
+        Target::Doc(DocId::Page(id)) => ws.pages.get(id).filter(|p| !p.meta.title.is_empty()),
+        _ => None,
+    }
+    .map_or(String::new(), |p| format!("{} [[{}]]", tr(lang, "task_from"), p.meta.title));
+    let board = ws.dbs[db].schema.title.clone();
+    let board = if board.is_empty() { tr(lang, "untitled").to_string() } else { board };
+    let found = NcApp::blocks_mut(ws, target)
+        .and_then(|bs| bs.iter().find(|b| b.id == block).map(|b| b.text.clone()))
+        .ok_or_else(String::new)?;
+    if card_of(&found).is_some() {
+        return Err(tr(lang, "task_already").to_string());
+    }
+    let title = if sealed { tr(lang, "task_protected").to_string() } else { found };
+    let rid = add_task(ws, db, &title, &from).map_err(|e| e.to_string())?;
+    if let Some(b) = NcApp::blocks_mut(ws, target).and_then(|bs| bs.iter_mut().find(|b| b.id == block)) {
+        // the line becomes a box that follows its card
+        if !matches!(b.kind, BlockKind::Todo { .. }) {
+            b.kind = BlockKind::Todo { checked: false };
+        }
+        b.text = format!("{} [→ {board}]({CARD_URL}{db}/{rid})", b.text);
+    }
+    Ok(board)
 }
 
 #[cfg(test)]
@@ -245,6 +346,51 @@ mod tests {
         let row = ws.dbs[&b].live_rows().next().unwrap();
         let there = ws.dbs[&b].schema.properties.iter().find(|p| p.kind == PropKind::Status).unwrap();
         assert_eq!((row.meta.title.as_str(), row.value(there).display()), ("Call", "Done".into()));
+    }
+
+    #[test]
+    fn a_box_and_its_card_are_ticked_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+        let db = ws.create_database(None, "T").unwrap();
+        let rid = add_task(&mut ws, &db, "Call", "").unwrap();
+        let page = ws.create_page(None, "Notes").unwrap();
+        let line = format!("Call [→ T]({CARD_URL}{db}/{rid})");
+        assert_eq!(card_of(&line), Some((db.as_str(), rid.as_str())));
+        let doc = DocId::Page(page);
+        let open = vec![Block::new(BlockKind::Todo { checked: false }, &line)];
+        *ws.blocks_mut(&doc).unwrap() = vec![Block::new(BlockKind::Todo { checked: true }, &line)];
+        push_checks(&mut ws, &doc, &[]).unwrap();
+        assert_eq!(state_of(&ws, &db, &rid).map(|s| s.1), Some(false), "a box nobody ticked");
+        push_checks(&mut ws, &doc, &open).unwrap();
+        assert_eq!(state_of(&ws, &db, &rid).map(|s| s.1), Some(true));
+        ws.blocks_mut(&doc).unwrap()[0].kind = BlockKind::Todo { checked: false };
+        assert!(pull_checks(&mut ws, &doc), "the card says done");
+        assert!(matches!(ws.blocks_mut(&doc).unwrap()[0].kind, BlockKind::Todo { checked: true }));
+        assert!(!pull_checks(&mut ws, &doc));
+    }
+
+    #[test]
+    fn a_protected_line_never_reaches_its_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::open(dir.path().join("w")).unwrap();
+        let db = ws.create_database(None, "T").unwrap();
+        let page = ws.create_page(None, "Sealed").unwrap();
+        let doc = DocId::Page(page.clone());
+        let line = Block::new(BlockKind::Paragraph, "the words to keep inside");
+        let id = line.id;
+        *ws.blocks_mut(&doc).unwrap() = vec![line];
+        ws.save(&doc).unwrap();
+        ws.encrypt_page(&page, "only-for-this-test").unwrap();
+        let target = Target::Doc(doc.clone());
+        assert_eq!(tie_line(&mut ws, &target, id, &db, Lang::En), Ok("T".to_string()));
+        let row = ws.dbs[&db].live_rows().next().unwrap();
+        assert_eq!(row.meta.title, "Protected task");
+        assert!(row.blocks.iter().all(|b| !b.text.contains("keep inside")));
+        let kept = &ws.blocks_mut(&doc).unwrap()[0];
+        assert!(matches!(kept.kind, BlockKind::Todo { checked: false }));
+        assert!(kept.text.starts_with("the words to keep inside [→ T](notecraft://card/"));
+        assert!(tie_line(&mut ws, &target, id, &db, Lang::En).is_err(), "only one card for a line");
     }
 
     #[test]

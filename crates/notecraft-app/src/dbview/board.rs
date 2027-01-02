@@ -260,7 +260,12 @@ impl DbUi {
                                                 let date = due.and_then(|p| match row.value(p) {
                                                     PropValue::Date(d) => {
                                                         let done = is_done(ws, db, rid, status.as_ref());
-                                                        due_label(&d, today, done, lang)
+                                                        due_label(&d, today, done, lang).map(|(text, urgency)| {
+                                                            match super::card::time_in(&d) {
+                                                                Some(t) => (format!("{text} {t}"), urgency),
+                                                                None => (text, urgency),
+                                                            }
+                                                        })
                                                     }
                                                     _ => None,
                                                 });
@@ -746,7 +751,7 @@ fn label_dots(ui: &mut Ui, labels: &Property, value: &PropValue, pal: &Palette) 
 }
 
 /// One fact about a card: a small icon and, when it helps, a few characters.
-fn meta(ui: &mut Ui, icon: Icon, text: &str, color: Color32, label: &str, pal: &Palette) {
+pub(super) fn meta(ui: &mut Ui, icon: Icon, text: &str, color: Color32, label: &str, pal: &Palette) {
     let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(12.0), color);
     let width = 13.0 + if text.is_empty() { 0.0 } else { galley.size().x + 4.0 };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 16.0), Sense::hover());
@@ -757,7 +762,7 @@ fn meta(ui: &mut Ui, icon: Icon, text: &str, color: Color32, label: &str, pal: &
     r.on_hover_text(label);
 }
 
-fn thin_bar(ui: &mut Ui, pal: &Palette, done: usize, total: usize) {
+pub(super) fn thin_bar(ui: &mut Ui, pal: &Palette, done: usize, total: usize) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(2), pal.active);
     let mut fill = rect;

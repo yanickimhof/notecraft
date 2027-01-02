@@ -726,7 +726,9 @@ impl NcApp {
         let r = match &t {
             Target::Doc(d) => {
                 ws.touch(d);
-                ws.save(d)
+                let before = self.base.as_ref().filter(|(of, _)| *of == t).map_or(&[][..], |(_, b)| b);
+                let checks = crate::tasks::push_checks(ws, d, before);
+                ws.save(d).and(checks)
             }
             Target::Template(db, tpl) => ws.save_template(db, tpl),
         };
@@ -859,6 +861,11 @@ impl NcApp {
                             Ok(id) => self.navigate(Target::Doc(DocId::Page(id))),
                             Err(e) => self.notify(e.to_string()),
                         }
+                    }
+                }
+                Action::OpenUrl(u) if u.starts_with(crate::tasks::CARD_URL) => {
+                    if let Some((db, rid)) = crate::tasks::card_of(&format!("{u})")) {
+                        self.navigate(Target::Doc(DocId::Row(db.into(), rid.into())));
                     }
                 }
                 Action::OpenUrl(u) => open_external(&u),

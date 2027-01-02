@@ -323,7 +323,8 @@ Any database with a **Status** works as a task board. The one above is one: open
 - **Move**: drag a card from one list to another, or a list by its title. A click on a list title renames it.
 - **Card**: a click opens it with description, checklist, attachments, labels, due date, reminder, repetition and dependencies.
 - **Today** (sidebar): what is overdue or due today, across all boards. **Week**: drag a task to another day. **My boards**: what is left to do, and where to make a new board.
-- **From a note**: on a line of an unprotected page, **⌘/**, then "Task in" and the board.
+- **From a note**: on a line of a page, **⌘/**, then "Task in" and the board. The line becomes a box tied to its card: tick one, the other follows. From a protected page the card gets a neutral title and the words stay in the page.
+- **Hour**: a due date can carry a time, shown and sorted in Today and Week.
 
 ## Find
 

@@ -10,6 +10,8 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - Today page with a week planner and the list of boards
 - A line of a page can be sent to a board as a task
 - The tour of a new workspace explains tasks and boards
+- A line sent to a board keeps a box that is ticked together with its card; from a protected page the card gets a neutral title and the words stay in the page
+- An hour on a due date, shown and sorted in Today and in the week
 - Progress bar for each board, and a percentage set by hand on cards without a checklist
 - The card of a task is a single quiet column: chips with icons open their choices, sections show only when used
 

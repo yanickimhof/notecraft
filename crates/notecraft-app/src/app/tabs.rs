@@ -9,6 +9,8 @@ impl NcApp {
         self.tag_view = None;
         self.today_open = false;
         if self.current.as_ref() == Some(&target) {
+            // cards may have changed on the Today page since this text was last shown
+            self.pull_card_boxes();
             return;
         }
         self.flush_save();
@@ -20,6 +22,7 @@ impl NcApp {
         }
         self.forward.clear();
         self.current = Some(target);
+        self.pull_card_boxes();
         self.editor.reset_for_doc();
         self.show_other_version = false;
         self.snapshot_base();
@@ -37,6 +40,14 @@ impl NcApp {
         }
     }
 
+    /// Boxes tied to cards show what happened to the cards since this text was last open.
+    fn pull_card_boxes(&mut self) {
+        let Some(Target::Doc(doc)) = self.current.clone() else { return };
+        if self.ws.as_mut().is_some_and(|ws| crate::tasks::pull_checks(ws, &doc)) {
+            self.mark_dirty();
+        }
+    }
+
     pub fn go_back(&mut self) {
         if self.tag_view.take().is_some() || std::mem::take(&mut self.today_open) {
             return;
@@ -47,6 +58,7 @@ impl NcApp {
                 self.forward.push(c);
             }
             self.current = Some(t);
+            self.pull_card_boxes();
             self.editor.reset_for_doc();
             self.snapshot_base();
         }
@@ -61,6 +73,7 @@ impl NcApp {
                 self.back.push(c);
             }
             self.current = Some(t);
+            self.pull_card_boxes();
             self.editor.reset_for_doc();
             self.snapshot_base();
         }
@@ -92,6 +105,7 @@ impl NcApp {
         }
         if tabs.len() >= 2 {
             self.current = Some(tabs[active].clone());
+            self.pull_card_boxes();
             self.tabs = tabs;
             self.active_tab = active;
         }

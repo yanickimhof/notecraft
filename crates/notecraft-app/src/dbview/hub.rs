@@ -1,6 +1,7 @@
 //! Beside "Today": the week as a planner, and the list of boards.
 
-use super::card::{due_prop, in_board_order};
+use super::board::{meta, thin_bar};
+use super::card::{due_prop, in_board_order, time_in, with_time};
 use super::*;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -20,6 +21,7 @@ struct Entry {
     title: String,
     board: String,
     due: Option<jiff::civil::Date>,
+    time: Option<String>,
 }
 
 /// Every open card of every board, with its due date.
@@ -34,20 +36,24 @@ fn entries(ws: &Workspace) -> Vec<Entry> {
             if group == Some(StatusGroup::Complete) {
                 continue;
             }
-            let date = due.and_then(|p| match row.value(p) {
-                PropValue::Date(s) => s.get(..10).and_then(|s| s.parse().ok()),
-                _ => None,
-            });
+            let raw = due.map(|p| row.value(p));
+            let (date, time) = match &raw {
+                Some(PropValue::Date(s)) => (s.get(..10).and_then(|s| s.parse().ok()), time_in(s).map(str::to_string)),
+                _ => (None, None),
+            };
             found.push(Entry {
                 db: id.clone(),
                 row: row.meta.id.clone(),
                 title: row.meta.title.clone(),
                 board: board.clone(),
                 due: date,
+                time,
             });
         }
     }
-    found.sort_by(|a, b| (a.title.to_lowercase(), &a.row).cmp(&(b.title.to_lowercase(), &b.row)));
+    // by hour, the cards without one last
+    let order = |e: &Entry| (e.time.is_none(), e.time.clone(), e.title.to_lowercase(), e.row.clone());
+    found.sort_by_key(order);
     found
 }
 
@@ -66,7 +72,7 @@ impl DbUi {
             for (tab, key) in [(HubTab::Today, "nav_today"), (HubTab::Week, "hub_week"), (HubTab::Boards, "hub_boards")]
             {
                 let on = self.hub_tab == tab;
-                let size = if on { 30.0 } else { 20.0 };
+                let size = if on { 28.0 } else { 20.0 };
                 let colour = if on { pal.text } else { pal.text_faint };
                 let text = RichText::new(tr(lang, key)).size(size).color(colour);
                 if ui.add(egui::Button::new(text).frame(false)).clicked() {
@@ -104,6 +110,14 @@ impl DbUi {
         ui.add_space(8.0);
         let days = [None].into_iter().chain((0..7).map(|n| start.checked_add(jiff::Span::new().days(n)).ok()));
         let width = ((ui.available_width() - 7.0 * 6.0) / 8.0).clamp(96.0, 200.0);
+        // every day is as tall as the fullest one
+        let fullest = (0..7)
+            .map(|n| start.checked_add(jiff::Span::new().days(n)).ok())
+            .chain([None])
+            .map(|day| found.iter().filter(|e| e.due == day).count())
+            .max()
+            .unwrap_or(0);
+        let tall = (fullest as f32 * 66.0 + 32.0).max(320.0);
         egui::ScrollArea::horizontal().id_salt("week").show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -115,7 +129,7 @@ impl DbUi {
                     let (_, dropped) = ui.dnd_drop_zone::<Planned, ()>(frame, |ui| {
                         ui.vertical(|ui| {
                             ui.set_width(width - 12.0);
-                            ui.set_min_height(320.0);
+                            ui.set_min_height(tall);
                             let name = day.map_or_else(
                                 || tr(lang, "hub_no_date").to_string(),
                                 |d| format!("{} {:02}.{:02}", weekday(lang, d), d.day(), d.month()),
@@ -124,16 +138,30 @@ impl DbUi {
                             for e in found.iter().filter(|e| e.due == day) {
                                 let id = Id::unique(("planned", &e.db, &e.row));
                                 let title = if e.title.is_empty() { tr(lang, "untitled") } else { &e.title };
-                                let chip = egui::Button::new(RichText::new(title).size(13.0).color(pal.text))
+                                let rect = egui::Frame::NONE
                                     .fill(pal.popup_bg)
                                     .stroke(Stroke::new(1.0, pal.border))
-                                    .corner_radius(CornerRadius::same(8))
-                                    .wrap()
-                                    .min_size(egui::vec2(ui.available_width(), 30.0))
-                                    .sense(Sense::click_and_drag());
-                                let r = ui.push_id(id, |ui| ui.add(chip)).inner.on_hover_text(&e.board);
+                                    .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
+                                    .inner_margin(egui::Margin::same(8))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.style_mut().interaction.selectable_labels = false;
+                                        ui.add(
+                                            egui::Label::new(RichText::new(title).size(13.0).color(pal.text)).wrap(),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            if let Some(t) = &e.time {
+                                                meta(ui, crate::icons::Icon::Clock, t, pal.text_secondary, t, pal);
+                                            }
+                                            ui.add(egui::Label::new(small(&e.board, pal)).truncate());
+                                        });
+                                    })
+                                    .response
+                                    .rect;
+                                let r = ui.interact(rect, id, Sense::click_and_drag());
+                                crate::widgets::a11y(&r, title);
                                 r.dnd_set_drag_payload(Planned(e.db.clone(), e.row.clone()));
-                                if r.clicked() {
+                                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                     open = Some((e.db.clone(), e.row.clone()));
                                 }
                             }
@@ -177,13 +205,32 @@ impl DbUi {
             if let Some(percent) = percent {
                 detail = format!("{detail} · {percent}%");
             }
-            let line = egui::Button::new(RichText::new(name).size(15.0).color(pal.text))
-                .frame_when_inactive(false)
-                .min_size(egui::vec2(ui.available_width(), 36.0))
-                .right_text(RichText::new(detail).size(12.0).color(pal.text_faint));
-            if ui.add(line).clicked() {
+            let rect = egui::Frame::NONE
+                .fill(pal.popup_bg)
+                .stroke(Stroke::new(1.0, pal.border))
+                .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.style_mut().interaction.selectable_labels = false;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).size(14.0).color(pal.text));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(small(&detail, pal));
+                        });
+                    });
+                    if let Some(percent) = percent {
+                        thin_bar(ui, pal, percent, 100);
+                    }
+                })
+                .response
+                .rect;
+            let r = ui.interact(rect, Id::unique(("hub-board", &id)), Sense::click());
+            crate::widgets::a11y(&r, name);
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 actions.push(DbAction::Open(DocId::Database(id.clone())));
             }
+            ui.add_space(6.0);
         }
         ui.add_space(12.0);
         let r = ui.add(
@@ -237,7 +284,11 @@ fn weekday(lang: Lang, d: jiff::civil::Date) -> &'static str {
 /// Give a card the due date `day`, or take it off.
 fn reschedule(ws: &mut Workspace, db: &str, rid: &str, day: Option<jiff::civil::Date>, actions: &mut Vec<DbAction>) {
     let Some(p) = ws.dbs.get(db).and_then(|d| due_prop(&d.schema)).cloned() else { return };
-    let value = day.map_or(PropValue::Empty, |d| PropValue::Date(d.to_string()));
+    let time = match ws.dbs[db].rows.get(rid).map(|r| r.value(&p)) {
+        Some(PropValue::Date(s)) => time_in(&s).map(str::to_string),
+        _ => None,
+    };
+    let value = day.map_or(PropValue::Empty, |d| PropValue::Date(with_time(d, time.as_deref())));
     set_row_value(ws, db, rid, &p, value, actions);
 }
 

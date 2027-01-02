@@ -308,10 +308,16 @@ impl DbUi {
                 if key == "card_start" && day.is_none() {
                     continue;
                 }
-                let (text, color) = day.map_or((String::new(), pal.text), |d| day_label(d, today, pal, lang));
+                let (mut text, color) = day.map_or((String::new(), pal.text), |d| day_label(d, today, pal, lang));
+                if let Some(t) = raw_date(ws, db, rid, prop).as_deref().and_then(time_in) {
+                    text = format!("{text} · {t}");
+                }
                 let r = chip(ui, pal, icon, &text, None, color, tr(lang, key));
                 crate::widgets::sticky_popup(&r, Id::unique((key, rid)), 230.0, |ui| {
                     date_menu(ui, ws, db, rid, prop, names, &mut card.month, pal, lang, actions);
+                    if let Some(p) = prop.filter(|_| key == "card_due") {
+                        time_ui(ui, ws, db, rid, p, pal, lang, actions);
+                    }
                     if key == "card_due" && date_of(ws, db, rid, start).is_none() {
                         ui.separator();
                         ui.label(small(tr(lang, "card_start"), pal));
@@ -568,6 +574,79 @@ const LABELS: [&str; 2] = ["Étiquettes", "Labels"];
 const DUE: [&str; 3] = ["Échéance", "Due date", "Due"];
 const START: [&str; 3] = ["Début", "Start date", "Start"];
 const FILES: [&str; 2] = ["Pièces jointes", "Attachments"];
+
+/// The time of day written after a date, if any: `2027-01-05T14:00`.
+pub(crate) fn time_in(date: &str) -> Option<&str> {
+    date.get(11..16).filter(|t| t.parse::<jiff::civil::Time>().is_ok())
+}
+
+/// A date with the time of day it had, or was just given.
+pub(super) fn with_time(day: jiff::civil::Date, time: Option<&str>) -> String {
+    time.map_or_else(|| day.to_string(), |t| format!("{day}T{t}"))
+}
+
+/// What the card holds in `prop`, as written.
+fn raw_date(ws: &Workspace, db: &str, rid: &str, prop: Option<&Property>) -> Option<String> {
+    match ws.dbs[db].rows.get(rid)?.value(prop?) {
+        PropValue::Date(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// "9", "9h30", "09:30" or "1430" as `HH:MM`.
+fn read_time(text: &str) -> Option<String> {
+    let digits = text.trim().replace(['h', 'H', '.'], ":");
+    let (h, m) = match digits.split_once(':') {
+        Some((h, m)) => (h.to_string(), if m.is_empty() { "0".into() } else { m.to_string() }),
+        None if digits.len() > 2 => (digits.get(..digits.len() - 2)?.into(), digits.get(digits.len() - 2..)?.into()),
+        None => (digits.clone(), "0".into()),
+    };
+    let (h, m): (u8, u8) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then(|| format!("{h:02}:{m:02}"))
+}
+
+/// The hour of a dated card: a few usual ones, or typed.
+#[allow(clippy::too_many_arguments)]
+fn time_ui(
+    ui: &mut Ui,
+    ws: &mut Workspace,
+    db: &str,
+    rid: &str,
+    p: &Property,
+    pal: &Palette,
+    lang: Lang,
+    actions: &mut Vec<DbAction>,
+) {
+    let Some(raw) = raw_date(ws, db, rid, Some(p)) else { return };
+    let Some(day) = raw.get(..10).and_then(|d| d.parse::<jiff::civil::Date>().ok()) else { return };
+    let current = time_in(&raw);
+    let mut picked: Option<Option<String>> = None;
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        for t in ["09:00", "12:00", "14:00", "17:00"] {
+            let text = RichText::new(t).size(13.0).color(pal.text_secondary);
+            if ui.add(egui::Button::selectable(current == Some(t), text)).clicked() {
+                picked = Some((current != Some(t)).then(|| t.to_string()));
+            }
+        }
+    });
+    let id = Id::unique(("card-time", db, rid));
+    let mut typed: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+    let field = egui::TextEdit::singleline(&mut typed)
+        .hint_text(RichText::new(current.unwrap_or(tr(lang, "card_time"))).color(pal.text_faint))
+        .desired_width(f32::INFINITY);
+    let r = ui.add(field);
+    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if let Some(t) = read_time(&typed) {
+            picked = Some(Some(t));
+        }
+        typed.clear();
+    }
+    ui.data_mut(|d| d.insert_temp(id, typed));
+    if let Some(time) = picked {
+        set_row_value(ws, db, rid, p, PropValue::Date(with_time(day, time.as_deref())), actions);
+    }
+}
 
 /// A start date is not a deadline.
 pub(super) fn is_start(p: &Property) -> bool {
@@ -828,7 +907,8 @@ fn date_ui(
             let day = today.checked_add(jiff::Span::new().days(days)).unwrap_or(today);
             let text = RichText::new(tr(lang, key)).size(13.0).color(pal.text_secondary);
             if ui.add(egui::Button::selectable(current == Some(day), text)).clicked() {
-                next = Some(PropValue::Date(day.to_string()));
+                let time = raw_date(ws, db, rid, prop);
+                next = Some(PropValue::Date(with_time(day, time.as_deref().and_then(time_in))));
             }
         }
         if current.is_some() && crate::widgets::icon_button(ui, "×", tr(lang, "clear")).clicked() {
@@ -869,7 +949,7 @@ fn complete_circle(
     }
 }
 
-fn paint_round_mark(ui: &Ui, center: egui::Pos2, radius: f32, done: bool, hovered: bool, pal: &Palette) {
+pub(super) fn paint_round_mark(ui: &Ui, center: egui::Pos2, radius: f32, done: bool, hovered: bool, pal: &Palette) {
     if done {
         ui.painter().circle_filled(center, radius, pal.accent);
         let points = [(-0.45, 0.0), (-0.12, 0.34), (0.48, -0.32)].map(|(x, y)| center + egui::vec2(x, y) * radius);
@@ -1105,7 +1185,9 @@ fn date_menu(
     if let Some(day) = picked {
         let prop = prop.cloned().or_else(|| new_field(ws, db, PropKind::Date, names, lang, actions));
         if let Some(p) = prop {
-            set_row_value(ws, db, rid, &p, PropValue::Date(day.to_string()), actions);
+            let time = raw_date(ws, db, rid, Some(&p));
+            let value = with_time(day, time.as_deref().and_then(time_in));
+            set_row_value(ws, db, rid, &p, PropValue::Date(value), actions);
         }
     }
 }
@@ -1113,6 +1195,19 @@ fn date_menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_hour_is_read_as_people_type_it_and_kept_with_the_day() {
+        for (typed, read) in [("9", "09:00"), ("9h30", "09:30"), ("1430", "14:30"), ("14:05", "14:05"), ("8h", "08:00")]
+        {
+            assert_eq!(read_time(typed).as_deref(), Some(read), "{typed}");
+        }
+        assert!(read_time("25:00").is_none() && read_time("noon").is_none() && read_time("").is_none());
+        let day: jiff::civil::Date = "2027-01-05".parse().unwrap();
+        assert_eq!(with_time(day, Some("14:00")), "2027-01-05T14:00");
+        assert_eq!(time_in("2027-01-05T14:00"), Some("14:00"));
+        assert_eq!(time_in("2027-01-05"), None);
+    }
 
     #[test]
     fn only_a_plain_page_is_edited_from_the_card() {

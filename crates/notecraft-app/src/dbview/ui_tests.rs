@@ -544,7 +544,8 @@ fn the_week_and_the_boards_are_shown_beside_today() {
     h.get_by_label("Week").click();
     h.run();
     assert!(h.query_by_label("No date").is_some());
-    assert!(h.query_by_label("Paint").is_some());
+    // the card and the words on it carry the same name
+    assert!(h.query_all_by_label("Paint").next().is_some());
     h.get_by_label("My boards").click();
     h.run();
     assert!(h.query_by_label_contains("1 to do").is_some() || h.query_by_label_contains("Home").is_some());
