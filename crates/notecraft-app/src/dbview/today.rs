@@ -218,7 +218,7 @@ impl DbUi {
                             ui.add_space(4.0);
                         }
                         ui.horizontal(|ui| {
-                            let (rect, check) = ui.allocate_exact_size(egui::Vec2::splat(22.0), Sense::click());
+                            let (rect, check) = ui.allocate_exact_size(egui::vec2(22.0, 32.0), Sense::click());
                             crate::widgets::a11y(&check, &format!("{}: {}", tr(lang, "card_complete"), t.title));
                             paint_round_mark(ui, rect.center(), 8.0, false, check.hovered(), pal);
                             if check.clicked() {
@@ -237,18 +237,17 @@ impl DbUi {
                                 let colour = if t.when == When::Late { pal.danger } else { pal.text_secondary };
                                 said.push((time.clone(), colour));
                             }
-                            let mut line = egui::Button::new(titled(t.level, name, 14.0, pal))
-                                .frame_when_inactive(false)
-                                .min_size(egui::vec2(ui.available_width(), 32.0));
-                            if !said.is_empty() {
-                                let mut job = egui::text::LayoutJob::default();
-                                for (n, (text, color)) in said.into_iter().enumerate() {
-                                    let font_id = egui::FontId::proportional(12.0);
-                                    let format = egui::TextFormat { font_id, color, ..Default::default() };
-                                    job.append(&text, if n == 0 { 0.0 } else { 12.0 }, format);
-                                }
-                                line = line.right_text(job);
+                            let mut job = egui::text::LayoutJob::default();
+                            for (n, (text, color)) in said.into_iter().enumerate() {
+                                let font_id = egui::FontId::proportional(12.0);
+                                let format = egui::TextFormat { font_id, color, ..Default::default() };
+                                job.append(&text, if n == 0 { 0.0 } else { 12.0 }, format);
                             }
+                            // the words on the right, even none, keep the title on the left
+                            let line = egui::Button::new(titled(t.level, name, 14.0, pal))
+                                .frame_when_inactive(false)
+                                .min_size(egui::vec2(ui.available_width(), 32.0))
+                                .right_text(job);
                             if ui.add(line).clicked() {
                                 open = Some((t.db.clone(), t.row.clone()));
                             }

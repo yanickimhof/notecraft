@@ -45,6 +45,30 @@ A workspace is a folder you choose. Each page is a Markdown file inside it.
 - **Views**: Table, Board, List, Calendar, Gallery, Chart, Timeline, Dashboard.
 - **Filters, sorting, grouping and templates**. Every row is also a full page.
 
+## Tasks
+
+A task is a card, and a card is a page. **Today** (in the side bar) shows what is late and what is due, with the **Week** and **My boards** beside it.
+
+- **Type it in plain words**, in English or French: `call the office tomorrow 2pm #work !1` sets the day, the hour, the label and the priority. `@board` picks the board, and words in quotes stay as written. What was understood is shown under the field before you press Enter.
+- **Finish it** with the round mark, in Today, in the week, or on the corner of a card while the pointer is on it.
+- **Undo** from the note at the bottom, or with ⌘Z, for a few seconds after a card was completed, dated, archived or trashed.
+- **Open a card** to set its status, labels, priority, date, reminder, repetition, steps and files. **More** holds Duplicate, Save as template, Move to and Archive.
+- **Templates**: a card saved as a template is offered under the field of a new card.
+
+### Keys on a board
+
+| Keys | Action |
+|---|---|
+| ↑ ↓ ← → | Go from card to card |
+| ⇧ and an arrow | Move the card |
+| Enter, E | Open the card |
+| Space | Mark complete |
+| N | New card in this list |
+| T, M | Due today, tomorrow |
+| 1 2 3, 0 | Priority, no priority |
+| Esc | Let go of the card |
+| ? | Show these keys |
+
 ## Share and export
 
 All of these are in the page menu (•••).

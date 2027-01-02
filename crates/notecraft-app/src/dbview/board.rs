@@ -675,10 +675,17 @@ impl DbUi {
     /// The title field at the bottom of a column. Returns a title to turn into a card: on Enter the
     /// field stays for the next one, on Escape or a click elsewhere it goes away.
     fn composer_field(&mut self, ui: &mut Ui, pal: &Palette, lang: Lang) -> Option<String> {
+        // it looks like the card it is about to become
         let field = egui::TextEdit::singleline(&mut self.composer_text)
             .hint_text(RichText::new(tr(lang, "card_title")).color(pal.text_faint))
-            .desired_width(CARD_WIDTH + 24.0)
-            .margin(egui::Margin::same(12));
+            .frame(
+                egui::Frame::NONE
+                    .fill(card_fill(pal))
+                    .stroke(Stroke::new(1.0, pal.accent))
+                    .corner_radius(CornerRadius::same(crate::theme::RADIUS_BOX))
+                    .inner_margin(egui::Margin::same(12)),
+            )
+            .desired_width(CARD_WIDTH);
         let r = ui.add(field);
         if std::mem::take(&mut self.composer_focus) {
             r.request_focus();

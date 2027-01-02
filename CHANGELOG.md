@@ -19,10 +19,19 @@ Notable changes by version, in the format of [Keep a Changelog](https://keepacha
 - Card templates: keep a card as a template, then start a new one from it
 - A board worked from the keyboard; "?" lists the keys
 - A card typed straight into a day of the week
+- A card ticked from its corner, and what was done to a card taken back with Undo or ⌘Z
 
 ### Changed
 - Lists are renamed with a click on their title; a card shows its labels as dots of colour
 - One scale of corners and text sizes across the app; board columns share one height
+- Today, Week and My boards keep their place; dates read the same everywhere ("Today 14:00", "Mon 11 Jan")
+- Clearer cards and columns in light and dark; the chips of a card say what they are
+
+### Fixed
+- A locked board or card is left unchanged by the task views and keys
+- An open card no longer overwrites changes made outside, and what was typed is kept on quitting
+- Sending a line to a board or moving a card to another board keeps links and fields
+- Dates and hours are no longer read out of the words of a title
 
 ## [0.9.7] - 2027-01-01
 

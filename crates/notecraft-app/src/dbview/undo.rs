@@ -26,6 +26,16 @@ impl DbUi {
         let Some(d) = ws.dbs.get(db) else { return };
         let Some(before) = d.rows.get(rid).cloned() else { return };
         let known = d.rows.keys().cloned().collect();
+        // ticking a card that is done opens it again
+        let status = d.schema.properties.iter().find(|p| p.kind == PropKind::Status);
+        let reopened = status.is_some_and(|p| {
+            let value = before.value(p).display();
+            p.option(&value).is_some_and(|o| o.group == Some(StatusGroup::Complete))
+        });
+        let said = match said {
+            "done_completed" if reopened => "done_reopened",
+            other => other,
+        };
         self.undo = Some(Undo { db: db.to_string(), before, known, said, at: Instant::now() });
     }
 

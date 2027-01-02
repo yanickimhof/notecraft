@@ -1281,7 +1281,9 @@ fn chip(
     let dot_width = if dot.is_some() { 12.0 } else { 0.0 };
     let width = 40.0 + galley.size().x + dot_width;
     let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 28.0), Sense::click());
-    let fill = if r.hovered() { pal.active } else { pal.sidebar };
+    // in the dark the side bar is as dark as the card: the chip needs a ground of its own
+    let rest = if pal.dark { Color32::from_rgb(0x2C, 0x2C, 0x2C) } else { pal.sidebar };
+    let fill = if r.hovered() { pal.active } else { rest };
     ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS), fill);
     let icon_rect = egui::Rect::from_center_size(rect.left_center() + egui::vec2(16.0, 0.0), egui::Vec2::splat(15.0));
     crate::icons::paint(ui.painter(), icon_rect, icon, color, fill);
@@ -1333,7 +1335,9 @@ pub(super) fn day_text(day: jiff::civil::Date, today: jiff::civil::Date, lang: L
         let week = DAYS[l][usize::from(day.weekday().to_monday_zero_offset().unsigned_abs())];
         let month = MONTHS[l][usize::from(day.month().unsigned_abs().saturating_sub(1))];
         let text = format!("{week} {} {month}", day.day());
-        if day.year() == today.year() {
+        // the year only when it is not obvious: a day a few weeks back needs none
+        let near = today.since(day).is_ok_and(|s| s.get_days().abs() < 90);
+        if day.year() == today.year() || near {
             text
         } else {
             format!("{text} {}", day.year())

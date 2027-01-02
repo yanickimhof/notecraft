@@ -201,6 +201,10 @@ impl DbUi {
                                                 let text = day_text(d, today, lang);
                                                 ui.label(RichText::new(text).size(12.0).color(pal.danger));
                                             }
+                                            if column != Column::Late && e.due.is_some_and(|d| d < today) {
+                                                let text = tr(lang, "due_late");
+                                                ui.label(RichText::new(text).size(12.0).color(pal.danger));
+                                            }
                                             if let Some(t) = &e.time {
                                                 let past = e.due.is_some_and(|d| d < today);
                                                 let colour = if past { pal.danger } else { pal.text_secondary };
